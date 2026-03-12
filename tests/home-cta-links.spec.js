@@ -25,19 +25,27 @@ const waitForHashTarget = async (
     }), selector);
 
     if (state.hash === hash && Math.abs(state.top) <= maxOffsetPx) {
-      return state;
+      return {
+        ...state,
+        elapsedMs: Date.now() - started,
+      };
     }
 
     await page.waitForTimeout(100);
   }
 
-  return page.evaluate((targetSelector) => ({
+  const state = await page.evaluate((targetSelector) => ({
     hash: window.location.hash,
     top: Math.round(
       document.querySelector(targetSelector)?.getBoundingClientRect().top ?? 9999
     ),
     scrollY: Math.round(window.scrollY),
   }), selector);
+
+  return {
+    ...state,
+    elapsedMs: Date.now() - started,
+  };
 };
 
 test("hero CTAs still work after one has already been used", async ({
