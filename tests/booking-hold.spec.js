@@ -47,6 +47,7 @@ const test = base.extend({
         paymentRecord: id => call("paymentRecord", id),
         patchPaymentRecord: (id, set) => call("patchPaymentRecord", id, set),
         seedParkedRecords: (id, variants) => call("seedParkedRecords", id, variants),
+        setPaymentGeneration: (id, generation) => call("setPaymentGeneration", id, generation),
       });
     } finally {
       if (child.exitCode === null) {
@@ -281,6 +282,35 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         expect((await native.reconcile()).status).toBe(200);
         expect(await native.paymentRecord(held._id)).toMatchObject({ status: "needs_recovery", recoveryReason: "dodo_amount_mismatch",
           recoveryOwnerReviewRequired: true, providerRecoveryTerminal: true, providerPaymentState: "succeeded" });
+        expect((await native.getHold(held._id)).phase).toBe("payment_pending");
+        const other = await context.newPage();
+        await other.goto("/booking");
+        await expectOnlyElevenOffered(other);
+        await other.close();
+      } finally {
+        await native.restoreClock();
+        await native.setPaymentStatus(null);
+      }
+    });
+
+    test("a payment parked by an earlier check that a later failover generation owns is left to that generation and keeps its slot", async ({ page, context, flow, native }) => {
+      await routeToNative(context, native, await native.nextSlotDate());
+      try {
+        const held = await startDodoCheckout(page, flow, native);
+        await native.setPaymentStatus("failed", { overcharge: 445 });
+        await native.holdRunsOut(held._id);
+        await native.patchPaymentRecord(held._id, { status: "needs_recovery", recoveryReason: "dodo_amount_mismatch",
+          providerRecoveryTerminal: true, providerRecoveryTerminalReason: "dodo_amount_mismatch", nextRecoveryAt: "",
+          reconciliationRecoveryTerminal: null });
+        await native.setPaymentGeneration(held._id, 1);
+        const lookedUp = (await native.evidence()).providerRequests.length;
+        expect((await native.reconcile()).status).toBe(200);
+        const record = await native.paymentRecord(held._id);
+        expect(record).toMatchObject({ status: "needs_recovery", cutoverGeneration: 1,
+          providerRecoveryTerminal: true, providerRecoveryTerminalReason: "dodo_amount_mismatch" });
+        expect(record.events.map(event => event.reason)).not.toContain("dodo_capture_check_park_resumed");
+        expect((await native.evidence()).providerRequests.slice(lookedUp)
+          .filter(request => request.path.includes(record.providerOrderId))).toEqual([]);
         expect((await native.getHold(held._id)).phase).toBe("payment_pending");
         const other = await context.newPage();
         await other.goto("/booking");

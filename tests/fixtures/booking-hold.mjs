@@ -298,6 +298,15 @@ export async function createBookingHoldFixture() {
       }
       return ids;
     };
+    const setPaymentGeneration = async (holdId, generation) => {
+      const { _id } = await paymentRecord(holdId);
+      await database.sql.begin(async sql => {
+        await sql`set local session_replication_role = replica`;
+        await sql`update migration.source_documents
+          set payload = jsonb_set(payload, '{cutoverGeneration}', to_jsonb(${generation}::int))
+          where legacy_sanity_id = ${_id}`;
+      });
+    };
     const expireHold = async (holdId, expiredForMs = 1000) => {
       const expiresAt = new RealDate(RealDate.now() - expiredForMs).toISOString();
       await database.sql.begin(async sql => {
@@ -345,7 +354,7 @@ export async function createBookingHoldFixture() {
     };
     return { baseURL, post, get, hold, start, nextSlotDate, commerce, content, sql: database.sql, details, evidence, save, stop,
       setPaymentStatus, holdRunsOut, restoreClock, advanceClock, reconcile, paymentSucceeded, setPackageSlots, restoreSettings,
-      paymentRecord, patchPaymentRecord, seedParkedRecords, createBooking, setHoldPhase, snapshot, setSlots, slotAt, nearSlot, extraSlot, resetRateLimits, rateWindow, expireHold,
+      paymentRecord, patchPaymentRecord, seedParkedRecords, setPaymentGeneration, createBooking, setHoldPhase, snapshot, setSlots, slotAt, nearSlot, extraSlot, resetRateLimits, rateWindow, expireHold,
       commandCount, setFault, clearFault, setRequestHook: database.setRequestHook };
   } catch (error) { await stop(); throw error; }
 }
@@ -357,7 +366,7 @@ if (process.argv.includes("--worker")) {
   process.once("SIGINT", shutdown);
   process.once("disconnect", () => { fixture.stop(); });
   const forwardedMethods = ["get", "setPaymentStatus", "holdRunsOut", "restoreClock", "advanceClock", "reconcile", "paymentSucceeded",
-    "paymentRecord", "patchPaymentRecord", "seedParkedRecords",
+    "paymentRecord", "patchPaymentRecord", "seedParkedRecords", "setPaymentGeneration",
     "setPackageSlots", "restoreSettings", "createBooking", "setHoldPhase", "snapshot", "setSlots", "nearSlot", "extraSlot",
     "resetRateLimits", "rateWindow", "expireHold", "commandCount", "setFault", "clearFault"];
   process.on("message", async ({ id, method, args = [] }) => {

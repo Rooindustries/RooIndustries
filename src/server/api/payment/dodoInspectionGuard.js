@@ -312,13 +312,13 @@ export const resumeExhaustedDodoRecord = async ({ client, record, mode, dodoEnab
   }
 };
 
-export const resumeParkedDodoCaptureChecks = async ({ client, patchRecord }) => {
+export const resumeParkedDodoCaptureChecks = async ({ client, patchRecord, ownsRecord }) => {
   const parked = await client.fetch(
     `*[_type == $type && provider == $provider && status == $status && providerRecoveryTerminal == $terminal && providerRecoveryTerminalReason in $reasons && reconciliationRecoveryTerminal in $open && recoveryOwnerReviewRequired in $open][0...50]`,
     { type: PAYMENT_RECORD_TYPE, provider: "dodo", status: PAYMENT_STATUS_NEEDS_RECOVERY, terminal: true, reasons: CAPTURE_ONLY_CHECK_REASONS, open: [false, null] }
   );
   for (const record of Array.isArray(parked) ? parked : []) {
-    if (hasExplicitOwnerReview(record)) continue;
+    if (hasExplicitOwnerReview(record) || !ownsRecord(record)) continue;
     const inspection = await inspectDodoCheckout({ record });
     if (inspection.retryable === false && inspection.state !== "disabled") {
       await escalateDodoMismatchToOwnerReview({ client, record, reason: inspection.reason,

@@ -4896,6 +4896,9 @@ export const reconcilePaymentSessions = async ({
   );
   const primaryBackend =
     resolveStoreBackend(policy.commercePrimaryBackend);
+  const ownsRecord = (current) => selectPaymentAuthority({ backendOwner: current.backendOwner,
+    cutoverGeneration: current.cutoverGeneration, policy }) === backend &&
+    Number(current.cutoverGeneration || 0) <= currentGeneration;
   const dodoEnabled = resolvePaymentProviders()?.dodo?.enabled === true;
   const fetchRecoveryRecords = (runId = null) => client.fetch(
     RECOVERY_RECORDS_GROQ,
@@ -4944,7 +4947,7 @@ export const reconcilePaymentSessions = async ({
     runId = startedRun?.run_id || null;
     if (!runId) throw Object.assign(new Error("Unable to start reconcile cleanup run."), { code: "reconcile_run_start_failed", status: 503 });
   }
-  if (dodoEnabled) await resumeParkedDodoCaptureChecks({ client, patchRecord: patchPaymentRecord });
+  if (dodoEnabled) await resumeParkedDodoCaptureChecks({ client, patchRecord: patchPaymentRecord, ownsRecord });
   const records = await fetchRecoveryRecords(runId);
 
   for (const record of Array.isArray(records) ? records : []) {
@@ -5714,9 +5717,7 @@ export const reconcilePaymentSessions = async ({
       for (let attempt = 0; attempt < 5; attempt += 1) {
         try {
           const current = await getPaymentRecordById(client, record._id);
-          if (!current || selectPaymentAuthority({ backendOwner: current.backendOwner,
-              cutoverGeneration: current.cutoverGeneration, policy }) !== backend ||
-              Number(current.cutoverGeneration || 0) > currentGeneration ||
+          if (!current || !ownsRecord(current) ||
               (isPaymentTerminalStatus(current.status) &&
               current.status !== PAYMENT_STATUS_NEEDS_RECOVERY &&
               !shouldRetryEmailPartialDispatch({ record: current, source: "reconcile" }) &&
