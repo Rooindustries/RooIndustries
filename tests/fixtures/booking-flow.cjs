@@ -456,23 +456,24 @@ const productionHostFixtures = {
   }, { auto: true }],
 };
 
-const summaryHeading = "h3[normalize-space()='Booking Summary' or normalize-space()='Upgrade Summary']";
+const summaryHeading = "*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6 or @role='heading']"
+  + "[normalize-space()='Booking Summary' or normalize-space()='Upgrade Summary']";
 
-const checkoutSummary = `xpath=//div[${summaryHeading}]`;
+const totalTerm = "dt[normalize-space()='Total' or normalize-space()='Subtotal']";
 
-const singleSummaryBody = page => page.locator(`xpath=//body[count(.//div[${summaryHeading}])=1]`);
+const singleSummaryPage = page => page.locator(`xpath=/*[count(//${summaryHeading})=1]`);
 
-const totalValue = summary => summary.locator("dl > div")
-  .filter({ has: summary.page().locator("dt", { hasText: /^(Total|Subtotal)$/ }) })
-  .locator("dd > span:last-child")
+const checkoutSummary = root => root.locator(`xpath=//${summaryHeading}/parent::*`);
+
+const totalValue = summary => summary
+  .locator(`xpath=self::*[count(.//${totalTerm})=1]//${totalTerm}/following-sibling::*[1][self::dd]/*[last()]`)
   .filter({ visible: true });
 
-const checkoutTotal = page => totalValue(singleSummaryBody(page).locator(checkoutSummary));
+const checkoutTotal = page => totalValue(checkoutSummary(singleSummaryPage(page)));
 
 const expectConfirmedTotal = (page, total) => expect(
-  totalValue(singleSummaryBody(page)
-    .filter({ hasNot: page.getByRole("region", { name: "Updated checkout price" }) })
-    .locator(checkoutSummary)
+  totalValue(checkoutSummary(singleSummaryPage(page)
+    .filter({ hasNot: page.getByRole("region", { name: "Updated checkout price" }) }))
     .filter({ has: page.getByText("Price confirmed for this session.", { exact: true }).filter({ visible: true }) })),
   `${total} USD confirmed for this session with no price notice`,
 ).toHaveText(`${total} USD`);
