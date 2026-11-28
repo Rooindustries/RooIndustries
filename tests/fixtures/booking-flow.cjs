@@ -456,18 +456,22 @@ const productionHostFixtures = {
   }, { auto: true }],
 };
 
-const checkoutTotal = page => page.locator("dl > div")
-  .filter({ has: page.locator("dt", { hasText: /^(Total|Subtotal)$/ }) })
+const checkoutSummary = "xpath=//div[h3[normalize-space()='Booking Summary' or normalize-space()='Upgrade Summary']]";
+
+const totalValue = summary => summary.locator("dl > div")
+  .filter({ has: summary.page().locator("dt", { hasText: /^(Total|Subtotal)$/ }) })
   .locator("dd > span:last-child")
   .filter({ visible: true });
 
+const checkoutTotal = page => totalValue(page.locator(checkoutSummary));
+
 const expectConfirmedTotal = (page, total) => expect(
-  page.locator("body")
-    .filter({ has: checkoutTotal(page).and(page.getByText(`${total} USD`, { exact: true })) })
-    .filter({ has: page.getByText("Price confirmed for this session.", { exact: true }).filter({ visible: true }) })
-    .filter({ hasNot: page.getByRole("region", { name: "Updated checkout price" }) }),
+  totalValue(page.locator("body")
+    .filter({ hasNot: page.getByRole("region", { name: "Updated checkout price" }) })
+    .locator(checkoutSummary)
+    .filter({ has: page.getByText("Price confirmed for this session.", { exact: true }).filter({ visible: true }) })),
   `${total} USD confirmed for this session with no price notice`,
-).toBeVisible();
+).toHaveText(`${total} USD`);
 
 module.exports = {
   test, expect, checkoutTotal, expectConfirmedTotal, overhaulPrice, cookieBanner, declineCookies, acceptCookies, cookieSettingsReady, openCookieSettings,
