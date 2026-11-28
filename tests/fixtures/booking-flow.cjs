@@ -466,7 +466,7 @@ const singleSummaryPage = page => page.locator(`xpath=/*[count(//${summaryHeadin
 const checkoutSummary = root => root.locator(`xpath=//${summaryHeading}/parent::*`);
 
 const totalValue = summary => summary
-  .locator(`xpath=self::*[count(.//${totalTerm})=1]//${totalTerm}/following-sibling::*[1][self::dd]/*[last()]`)
+  .locator(`xpath=self::*[count(.//${totalTerm})=1]//${totalTerm}/following-sibling::*[1][self::dd]/*[last()][self::span]`)
   .filter({ visible: true });
 
 const checkoutTotal = page => totalValue(checkoutSummary(singleSummaryPage(page)));
