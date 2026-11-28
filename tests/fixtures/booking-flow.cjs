@@ -456,17 +456,21 @@ const productionHostFixtures = {
   }, { auto: true }],
 };
 
-const checkoutSummary = "xpath=//div[h3[normalize-space()='Booking Summary' or normalize-space()='Upgrade Summary']]";
+const summaryHeading = "h3[normalize-space()='Booking Summary' or normalize-space()='Upgrade Summary']";
+
+const checkoutSummary = `xpath=//div[${summaryHeading}]`;
+
+const singleSummaryBody = page => page.locator(`xpath=//body[count(.//div[${summaryHeading}])=1]`);
 
 const totalValue = summary => summary.locator("dl > div")
   .filter({ has: summary.page().locator("dt", { hasText: /^(Total|Subtotal)$/ }) })
   .locator("dd > span:last-child")
   .filter({ visible: true });
 
-const checkoutTotal = page => totalValue(page.locator(checkoutSummary));
+const checkoutTotal = page => totalValue(singleSummaryBody(page).locator(checkoutSummary));
 
 const expectConfirmedTotal = (page, total) => expect(
-  totalValue(page.locator("body")
+  totalValue(singleSummaryBody(page)
     .filter({ hasNot: page.getByRole("region", { name: "Updated checkout price" }) })
     .locator(checkoutSummary)
     .filter({ has: page.getByText("Price confirmed for this session.", { exact: true }).filter({ visible: true }) })),
