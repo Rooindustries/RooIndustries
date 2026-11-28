@@ -71,6 +71,11 @@ export async function createBookingHoldFixture() {
       NEXT_PUBLIC_SUPABASE_URL: database.origin, NEXT_PUBLIC_SUPABASE_ANON_KEY: database.token });
     let checkoutCount = 0;
     let paymentStatus = null;
+    let overcharge = 0;
+    let paymentCurrency = "USD";
+    let lookupsBeforeOutage = Infinity;
+    let refundStatus = null;
+    const lookups = new Map();
     const sessions = new Map();
     database.setProviderHandler(async request => {
       evidence.providerRequests.push(request);
@@ -82,6 +87,12 @@ export async function createBookingHoldFixture() {
         const id = `session_fixture_${++checkoutCount}`;
         sessions.set(id, request.body);
         return { body: { session_id: id, checkout_url: `https://test.checkout.dodopayments.com/session/${id}` } };
+      }
+      const lookupId = request.method === "GET" && request.path.match(/^\/(?:checkouts|payments)\/(?:payment_)?(.+)$/)?.[1];
+      if (lookupId) {
+        const seen = lookups.get(lookupId) || 0;
+        lookups.set(lookupId, seen + 1);
+        if (seen >= lookupsBeforeOutage) return { status: 503, body: { message: "Synthetic provider outage" } };
       }
       if (request.path.startsWith("/checkouts/") && request.method === "GET") {
         const id = request.path.split("/").pop();
@@ -96,13 +107,13 @@ export async function createBookingHoldFixture() {
           checkout_session_id: id,
           metadata: session.metadata,
           status: paymentStatus,
-          total_amount: session.product_cart[0].amount,
-          tax: 0,
-          currency: "USD",
+          total_amount: session.product_cart[0].amount + overcharge,
+          tax: overcharge ? null : 0,
+          currency: paymentCurrency,
           product_cart: session.product_cart,
           refunds: [],
           disputes: [],
-          refund_status: null,
+          refund_status: refundStatus,
           customer: session.customer,
         } };
       }
@@ -264,9 +275,40 @@ export async function createBookingHoldFixture() {
     }
     globalThis.Date = ShiftedDate;
     const restoreClock = () => { clockShiftMs = 0; };
-    const setPaymentStatus = status => { paymentStatus = status; };
-    const expireHold = async holdId => {
-      const expiresAt = new RealDate(RealDate.now() - 1000).toISOString();
+    const advanceClock = ms => { clockShiftMs += ms; };
+    const setPaymentStatus = (status, options) => {
+      paymentStatus = status;
+      overcharge = options?.overcharge || 0;
+      paymentCurrency = options?.currency || "USD";
+      lookupsBeforeOutage = options?.lookupsBeforeOutage ?? Infinity;
+      refundStatus = options?.refundStatus ?? null;
+      lookups.clear();
+    };
+    const paymentRecord = holdId => commerce.fetch(
+      '*[_type == "paymentRecord" && bookingPayload.slotHoldId == $id][0]', { id: holdId });
+    const patchPaymentRecord = async (holdId, set) => commerce.patch((await paymentRecord(holdId))._id).set(set).commit();
+    const seedParkedRecords = async (holdId, variants) => {
+      const { _rev, _createdAt, _updatedAt, ...record } = await paymentRecord(holdId);
+      const ids = variants.map((_, index) => `paymentRecord.review.${record._id.slice(-8)}.${String(index).padStart(3, "0")}`);
+      for (const [index, _id] of ids.entries()) {
+        await commerce.create({ ...record, _id, providerOrderId: `${record.providerOrderId}_review_${index}`, providerPaymentId: "",
+          sessionScope: "", providerIdempotencyKey: "",
+          bookingPayload: { ...record.bookingPayload, slotHoldId: "" }, status: "needs_recovery", recoveryReason: "dodo_amount_mismatch",
+          providerRecoveryTerminal: true, providerRecoveryTerminalReason: "dodo_amount_mismatch", nextRecoveryAt: "", ...variants[index] });
+      }
+      return ids;
+    };
+    const setPaymentGeneration = async (holdId, generation) => {
+      const { _id } = await paymentRecord(holdId);
+      await database.sql.begin(async sql => {
+        await sql`set local session_replication_role = replica`;
+        await sql`update migration.source_documents
+          set payload = jsonb_set(payload, '{cutoverGeneration}', to_jsonb(${generation}::int))
+          where legacy_sanity_id = ${_id}`;
+      });
+    };
+    const expireHold = async (holdId, expiredForMs = 1000) => {
+      const expiresAt = new RealDate(RealDate.now() - expiredForMs).toISOString();
       await database.sql.begin(async sql => {
         await sql`set local session_replication_role = replica`;
         await sql`update migration.source_documents
@@ -277,14 +319,13 @@ export async function createBookingHoldFixture() {
           where hold_id = (select id from commerce.slot_holds where legacy_sanity_id = ${holdId})`;
       });
     };
-    const holdRunsOut = async holdId => {
+    const holdRunsOut = async (holdId, expiredForMs) => {
       clockShiftMs = 21 * 60_000;
-      await expireHold(holdId);
+      await expireHold(holdId, expiredForMs);
     };
     const reconcile = () => post("/api/payment/reconcile", {}, "Bearer fixture-only-cron");
     const paymentSucceeded = async holdId => {
-      const record = await commerce.fetch(
-        '*[_type == "paymentRecord" && bookingPayload.slotHoldId == $id][0]', { id: holdId });
+      const record = await paymentRecord(holdId);
       const body = { business_id: "business_fixture", type: "payment.succeeded",
         timestamp: new Date().toISOString(), data: { payment_id: `payment_${record.providerOrderId}` } };
       const eventId = `fixture_paid_${record._id}`;
@@ -312,8 +353,8 @@ export async function createBookingHoldFixture() {
       return post("/api/payment/start", { provider: "dodo", bookingPayload, quoteFingerprint: quote.body.quoteFingerprint });
     };
     return { baseURL, post, get, hold, start, nextSlotDate, commerce, content, sql: database.sql, details, evidence, save, stop,
-      setPaymentStatus, holdRunsOut, restoreClock, reconcile, paymentSucceeded, setPackageSlots, restoreSettings,
-      createBooking, setHoldPhase, snapshot, setSlots, slotAt, nearSlot, extraSlot, resetRateLimits, rateWindow, expireHold,
+      setPaymentStatus, holdRunsOut, restoreClock, advanceClock, reconcile, paymentSucceeded, setPackageSlots, restoreSettings,
+      paymentRecord, patchPaymentRecord, seedParkedRecords, setPaymentGeneration, createBooking, setHoldPhase, snapshot, setSlots, slotAt, nearSlot, extraSlot, resetRateLimits, rateWindow, expireHold,
       commandCount, setFault, clearFault, setRequestHook: database.setRequestHook };
   } catch (error) { await stop(); throw error; }
 }
@@ -324,7 +365,8 @@ if (process.argv.includes("--worker")) {
   process.once("SIGTERM", shutdown);
   process.once("SIGINT", shutdown);
   process.once("disconnect", () => { fixture.stop(); });
-  const forwardedMethods = ["get", "setPaymentStatus", "holdRunsOut", "restoreClock", "reconcile", "paymentSucceeded",
+  const forwardedMethods = ["get", "setPaymentStatus", "holdRunsOut", "restoreClock", "advanceClock", "reconcile", "paymentSucceeded",
+    "paymentRecord", "patchPaymentRecord", "seedParkedRecords", "setPaymentGeneration",
     "setPackageSlots", "restoreSettings", "createBooking", "setHoldPhase", "snapshot", "setSlots", "nearSlot", "extraSlot",
     "resetRateLimits", "rateWindow", "expireHold", "commandCount", "setFault", "clearFault"];
   process.on("message", async ({ id, method, args = [] }) => {

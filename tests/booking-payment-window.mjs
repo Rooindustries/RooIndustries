@@ -467,6 +467,45 @@ test('a payment that fails after the hold runs out frees the slot', async () => 
   assert.deepEqual(await bookingsAt(checkout.payload.startTimeUTC), []);
 });
 
+const unpaidRoutes = {
+  'signed webhook': (checkout, status) => fixture.dodoWebhook(`payment_${checkout.record.providerOrderId}`,
+    `payment.${status}`, `window_unpaid_mismatch_${status}_${checkout.record._id}`),
+  'return to /payment': checkout => fixture.post('/api/payment/finalize', {}, checkout.started.body.paymentAccessToken),
+  'cancel request': checkout => fixture.post('/api/payment/cancel', {}, checkout.started.body.paymentAccessToken),
+};
+for (const [route, answer] of Object.entries(unpaidRoutes)) {
+  for (const [status, recordStatus, holdPhase] of [['failed', 'failed', 'active'], ['cancelled', 'abandoned', 'released']]) {
+    test(`a ${status} Dodo payment for the wrong amount closes from the ${route} and lets go of its slot`, async () => {
+      fixture.setPaymentAmountOverrides({ status, total_amount: 1 });
+      const checkout = await startCheckoutBeforeExpiry();
+      const response = await answer(checkout, status);
+      assert.equal(response.status, 200, JSON.stringify(response));
+      const record = await fixture.commerce.getDocument(checkout.record._id);
+      assert.equal(record.status, recordStatus);
+      assert.equal(record.providerPaymentState, status);
+      assert.notEqual(record.recoveryOwnerReviewRequired, true);
+      assert.equal((await holdFor(checkout.payload)).phase, holdPhase);
+    });
+  }
+}
+
+for (const [status, expiredForMs] of [['requires_payment_method', 0], ['requires_customer_action', 1000], ['processing', 1000]]) {
+  test(`a customer back from a ${status} payment ${expiredForMs ? 'after the hold ran out' : 'with time left on the hold'} keeps the checkout open and the slot held`, async () => {
+    fixture.setPaymentAmountOverrides({ status });
+    const checkout = await startCheckoutBeforeExpiry();
+    if (expiredForMs) await holdRunsOut(checkout, expiredForMs);
+    const returned = await fixture.post('/api/payment/finalize', {}, checkout.started.body.paymentAccessToken);
+    assert.equal(returned.status, 202, JSON.stringify(returned));
+    assert.equal(returned.body.terminalOutcomeComplete, false);
+    assert.equal((await cron()).status, 200);
+    const record = await fixture.commerce.getDocument(checkout.record._id);
+    assert.equal(record.status, 'started');
+    assert.equal(record.providerPaymentState, status);
+    assert.equal((await holdFor(checkout.payload)).phase, 'payment_pending');
+    assert.equal(await isOffered(checkout.payload), false);
+  });
+}
+
 const cronUntilRecoveryStops = async checkout => {
   for (let run = 0; run < 14; run += 1) {
     const record = await fixture.commerce.getDocument(checkout.record._id);
@@ -737,9 +776,9 @@ test('a payment that failed our checks while processing keeps its slot once Dodo
   const checkout = await startCheckoutBeforeExpiry();
   await holdRunsOut(checkout);
   assert.equal((await cron()).status, 200);
-  const closed = await fixture.commerce.getDocument(checkout.record._id);
-  assert.equal(closed.providerRecoveryTerminal, true);
-  assert.equal(closed.providerPaymentState, 'processing');
+  const pending = await fixture.commerce.getDocument(checkout.record._id);
+  assert.notEqual(pending.providerRecoveryTerminal, true);
+  assert.equal(pending.providerPaymentState, 'processing');
   fixture.setPaymentAmountOverrides({ status: 'succeeded', total_amount: 1 });
   const paid = await fixture.dodoWebhook(
     `payment_${checkout.record.providerOrderId}`,
@@ -756,7 +795,7 @@ test('a payment that failed our checks while processing keeps its slot once Dodo
 
 for (const [status, recorded] of [
   ['processing', 'processing'],
-  ['', 'unknown'],
+  ['', undefined],
 ]) {
   test(`the cron learns a "${status}" payment that failed our checks went through with no webhook`, async () => {
     fixture.setPaymentAmountOverrides({ status, total_amount: 1 });
@@ -998,7 +1037,7 @@ test('a late processing webhook cannot undo a recorded success on a payment that
   fixture.setPaymentAmountOverrides({ status: 'processing', total_amount: 1 });
   assert.equal(
     (await fixture.dodoWebhook(paymentId, 'payment.processing', `window_order_late_${checkout.record._id}`)).status,
-    409,
+    503,
   );
   assert.equal((await fixture.commerce.getDocument(checkout.record._id)).providerPaymentState, 'succeeded');
   await holdRunsOut(checkout, 25 * 60 * 60_000);
