@@ -45,7 +45,7 @@ const test = base.extend({
         paymentSucceeded: id => call("paymentSucceeded", id),
         paymentRecord: id => call("paymentRecord", id),
         patchPaymentRecord: (id, set) => call("patchPaymentRecord", id, set),
-        seedOwnerReviews: (id, count) => call("seedOwnerReviews", id, count),
+        seedParkedRecords: (id, variants) => call("seedParkedRecords", id, variants),
       });
     } finally {
       if (child.exitCode === null) {
@@ -157,21 +157,26 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     });
 
     for (const parked of [false, true]) {
-      test(`a Dodo attempt that failed in another currency with an untaxed total${parked ? " and was parked by an earlier check behind 50 checkouts in owner review" : ""} frees its slot once its hold runs out`, async ({ page, context, flow, native }) => {
+      test(`a Dodo attempt that failed in another currency for more than its quote${parked ? " and was parked by an earlier check behind 50 checkouts in owner review" : ""} frees its slot once its hold runs out`, async ({ page, context, flow, native }) => {
         await routeToNative(context, native, await native.nextSlotDate());
         try {
           const held = await startDodoCheckout(page, flow, native);
-          await native.setPaymentStatus("failed", { untaxedTotal: 445, currency: "EUR" });
+          await native.setPaymentStatus("failed", { overcharge: 445, currency: "EUR" });
           await native.holdRunsOut(held._id);
           if (parked) {
             await native.patchPaymentRecord(held._id, { status: "needs_recovery", recoveryReason: "dodo_amount_mismatch",
-              providerRecoveryTerminal: true, providerRecoveryTerminalReason: "dodo_amount_mismatch", nextRecoveryAt: "" });
+              providerRecoveryTerminal: true, providerRecoveryTerminalReason: "dodo_amount_mismatch", nextRecoveryAt: "",
+              reconciliationRecoveryTerminal: false });
           }
-          const reviews = parked ? await native.seedOwnerReviews(held._id, 50) : [];
+          const kept = parked ? await native.seedParkedRecords(held._id, [
+            ...Array.from({ length: 50 }, () => ({ recoveryOwnerReviewRequired: true, reconciliationRecoveryTerminal: false })),
+            { reconciliationRecoveryTerminal: true },
+            { recoveryReason: "captured_payment_release_requires_review" },
+          ]) : [];
           expect((await native.reconcile()).status).toBe(200);
-          for (const id of reviews) {
+          for (const id of kept) {
             const review = await native.getHold(id);
-            expect(review).toMatchObject({ status: "needs_recovery", providerRecoveryTerminal: true, recoveryOwnerReviewRequired: true });
+            expect(review).toMatchObject({ status: "needs_recovery", providerRecoveryTerminal: true, providerRecoveryTerminalReason: "dodo_amount_mismatch" });
             expect(review.events.map(event => event.reason)).not.toContain("dodo_capture_check_park_resumed");
           }
           const record = await native.paymentRecord(held._id);
@@ -194,7 +199,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await routeToNative(context, native, await native.nextSlotDate());
       try {
         const held = await startDodoCheckout(page, flow, native);
-        await native.setPaymentStatus("succeeded", { untaxedTotal: 445 });
+        await native.setPaymentStatus("succeeded", { overcharge: 445 });
         await native.holdRunsOut(held._id);
         for (let run = 0; run < 2; run += 1) {
           expect((await native.reconcile()).status).toBe(200);

@@ -71,7 +71,7 @@ export async function createBookingHoldFixture() {
       NEXT_PUBLIC_SUPABASE_URL: database.origin, NEXT_PUBLIC_SUPABASE_ANON_KEY: database.token });
     let checkoutCount = 0;
     let paymentStatus = null;
-    let addedTax = 0;
+    let overcharge = 0;
     let paymentCurrency = "USD";
     const sessions = new Map();
     database.setProviderHandler(async request => {
@@ -98,8 +98,8 @@ export async function createBookingHoldFixture() {
           checkout_session_id: id,
           metadata: session.metadata,
           status: paymentStatus,
-          total_amount: session.product_cart[0].amount + addedTax,
-          tax: addedTax ? null : 0,
+          total_amount: session.product_cart[0].amount + overcharge,
+          tax: overcharge ? null : 0,
           currency: paymentCurrency,
           product_cart: session.product_cart,
           refunds: [],
@@ -268,21 +268,20 @@ export async function createBookingHoldFixture() {
     const restoreClock = () => { clockShiftMs = 0; };
     const setPaymentStatus = (status, options) => {
       paymentStatus = status;
-      addedTax = options?.untaxedTotal || 0;
+      overcharge = options?.overcharge || 0;
       paymentCurrency = options?.currency || "USD";
     };
     const paymentRecord = holdId => commerce.fetch(
       '*[_type == "paymentRecord" && bookingPayload.slotHoldId == $id][0]', { id: holdId });
     const patchPaymentRecord = async (holdId, set) => commerce.patch((await paymentRecord(holdId))._id).set(set).commit();
-    const seedOwnerReviews = async (holdId, count) => {
+    const seedParkedRecords = async (holdId, variants) => {
       const { _rev, _createdAt, _updatedAt, ...record } = await paymentRecord(holdId);
-      const ids = Array.from({ length: count }, (_, index) => `paymentRecord.review.${record._id.slice(-8)}.${String(index).padStart(3, "0")}`);
+      const ids = variants.map((_, index) => `paymentRecord.review.${record._id.slice(-8)}.${String(index).padStart(3, "0")}`);
       for (const [index, _id] of ids.entries()) {
         await commerce.create({ ...record, _id, providerOrderId: `${record.providerOrderId}_review_${index}`, providerPaymentId: "",
           sessionScope: "", providerIdempotencyKey: "",
           bookingPayload: { ...record.bookingPayload, slotHoldId: "" }, status: "needs_recovery", recoveryReason: "dodo_amount_mismatch",
-          recoveryOwnerReviewRequired: true, providerRecoveryTerminal: true, providerRecoveryTerminalReason: "dodo_amount_mismatch",
-          reconciliationRecoveryTerminal: true, nextRecoveryAt: "" });
+          providerRecoveryTerminal: true, providerRecoveryTerminalReason: "dodo_amount_mismatch", nextRecoveryAt: "", ...variants[index] });
       }
       return ids;
     };
@@ -333,7 +332,7 @@ export async function createBookingHoldFixture() {
     };
     return { baseURL, post, get, hold, start, nextSlotDate, commerce, content, sql: database.sql, details, evidence, save, stop,
       setPaymentStatus, holdRunsOut, restoreClock, reconcile, paymentSucceeded, setPackageSlots, restoreSettings,
-      paymentRecord, patchPaymentRecord, seedOwnerReviews, createBooking, setHoldPhase, snapshot, setSlots, slotAt, nearSlot, extraSlot, resetRateLimits, rateWindow, expireHold,
+      paymentRecord, patchPaymentRecord, seedParkedRecords, createBooking, setHoldPhase, snapshot, setSlots, slotAt, nearSlot, extraSlot, resetRateLimits, rateWindow, expireHold,
       commandCount, setFault, clearFault, setRequestHook: database.setRequestHook };
   } catch (error) { await stop(); throw error; }
 }
@@ -345,7 +344,7 @@ if (process.argv.includes("--worker")) {
   process.once("SIGINT", shutdown);
   process.once("disconnect", () => { fixture.stop(); });
   const forwardedMethods = ["get", "setPaymentStatus", "holdRunsOut", "restoreClock", "reconcile", "paymentSucceeded",
-    "paymentRecord", "patchPaymentRecord", "seedOwnerReviews",
+    "paymentRecord", "patchPaymentRecord", "seedParkedRecords",
     "setPackageSlots", "restoreSettings", "createBooking", "setHoldPhase", "snapshot", "setSlots", "nearSlot", "extraSlot",
     "resetRateLimits", "rateWindow", "expireHold", "commandCount", "setFault", "clearFault"];
   process.on("message", async ({ id, method, args = [] }) => {
