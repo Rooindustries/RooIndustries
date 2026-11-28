@@ -111,11 +111,20 @@ test('a production build fails when a migration name is recorded only under anot
   assertBlocked(await run('build'), `- ${file}\n`);
 });
 
+test('a production build passes when a legacy file is recorded under its own version', async () => {
+  await record([...without(legacy), { version: '20260714000000', name: 'harden_tourney_external_authority' }]);
+  const result = await run('prebuild');
+  assert.equal(result.status, 0, result.output);
+  assert.ok(result.output.includes(`[migrations] All ${files.length} migrations are in production's history.`), result.output);
+});
+
 test('a production build fails when a legacy file is missing from its recorded version or recorded there under another name', async () => {
   await record(without(legacy));
   assertBlocked(await run('build'), `- ${legacy}\n`);
   await record([...without(legacy), { version: '20260714193833', name: 'other_name' }]);
   assertBlocked(await run('build'), `- ${legacy} (production records 20260714193833 as other_name)`);
+  await record([...without(legacy), { version: '20260714000000', name: 'other_name' }]);
+  assertBlocked(await run('build'), `- ${legacy} (production records 20260714000000 as other_name)`);
 });
 
 test('the history function is service-role only, returns only version and name, and its rollback and reapply round-trip on the full chain', async () => {

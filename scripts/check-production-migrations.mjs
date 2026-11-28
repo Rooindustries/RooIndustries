@@ -47,11 +47,13 @@ const files = fs
   .filter((file) => file.endsWith(".sql"))
   .sort();
 const missing = files.flatMap((file) => {
-  const version = productionVersions.get(file.slice(0, 14)) ?? file.slice(0, 14);
+  const versions = [file.slice(0, 14), productionVersions.get(file.slice(0, 14))].filter(Boolean);
   const name = file.slice(15, -4);
-  if (!hostedByVersion.has(version)) return [file];
-  const hostedName = hostedByVersion.get(version);
-  return hostedName === name ? [] : [`${file} (production records ${version} as ${hostedName})`];
+  if (versions.some((version) => hostedByVersion.get(version) === name)) return [];
+  const renamed = versions
+    .filter((version) => hostedByVersion.has(version))
+    .map((version) => `production records ${version} as ${hostedByVersion.get(version)}`);
+  return [renamed.length > 0 ? `${file} (${renamed.join("; ")})` : file];
 });
 if (missing.length > 0) {
   block(
