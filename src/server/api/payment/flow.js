@@ -5587,6 +5587,7 @@ export const reconcilePaymentSessions = async ({
               reason: "provider_confirmed_unpaid",
               lastSeenState: "unpaid",
               releaseCouponReservation,
+              verifiedPriorPendingState: inspection.normalizedStatus === "requires_payment_method" ? "requires_payment_method" : "",
             });
             if (
               String(abandoned?.paymentRecord?.status || "").trim().toLowerCase() ===

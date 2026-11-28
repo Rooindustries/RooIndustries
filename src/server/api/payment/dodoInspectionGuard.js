@@ -1,5 +1,5 @@
 import { logSafeError } from "../../safeErrorLog.js";
-import { settledDodoPaymentState } from "./dodoProvider.js";
+import { inspectDodoCheckout, settledDodoPaymentState } from "./dodoProvider.js";
 import {
   buildCaptureLineageUpdates,
   exhaustedLiveDodoStateNeedsResume,
@@ -319,11 +319,21 @@ export const resumeParkedDodoCaptureChecks = async ({ client, patchRecord }) => 
   );
   for (const record of Array.isArray(parked) ? parked : []) {
     if (hasExplicitOwnerReview(record)) continue;
+    const inspection = await inspectDodoCheckout({ record });
+    if (inspection.retryable === false && inspection.state !== "disabled") {
+      await escalateDodoMismatchToOwnerReview({ client, record, reason: inspection.reason,
+        providerPaymentState: inspection.providerPaymentState || "", patchRecord });
+      continue;
+    }
+    if (inspection.noPaymentId !== true && !(inspection.coreValidated === true && inspection.recognizedStatus === true)) continue;
     try {
       await patchRecord({
         client,
         record,
-        set: { providerRecoveryTerminal: false, providerRecoveryTerminalReason: "", nextRecoveryAt: "" },
+        set: {
+          ...stateObsPatch(record, inspection.payment ? settledDodoPaymentState(inspection.payment) : ""),
+          providerRecoveryTerminal: false, providerRecoveryTerminalReason: "", nextRecoveryAt: "",
+        },
         event: buildPaymentRecordEvent({ status: PAYMENT_STATUS_NEEDS_RECOVERY, source: "reconcile",
           reason: "dodo_capture_check_park_resumed", data: { previousReason: record.providerRecoveryTerminalReason } }),
       });

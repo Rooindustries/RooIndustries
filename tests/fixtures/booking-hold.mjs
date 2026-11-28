@@ -73,6 +73,8 @@ export async function createBookingHoldFixture() {
     let paymentStatus = null;
     let overcharge = 0;
     let paymentCurrency = "USD";
+    let lookupsBeforeOutage = Infinity;
+    const lookups = new Map();
     const sessions = new Map();
     database.setProviderHandler(async request => {
       evidence.providerRequests.push(request);
@@ -84,6 +86,12 @@ export async function createBookingHoldFixture() {
         const id = `session_fixture_${++checkoutCount}`;
         sessions.set(id, request.body);
         return { body: { session_id: id, checkout_url: `https://test.checkout.dodopayments.com/session/${id}` } };
+      }
+      const lookupId = request.method === "GET" && request.path.match(/^\/(?:checkouts|payments)\/(?:payment_)?(.+)$/)?.[1];
+      if (lookupId) {
+        const seen = lookups.get(lookupId) || 0;
+        lookups.set(lookupId, seen + 1);
+        if (seen >= lookupsBeforeOutage) return { status: 503, body: { message: "Synthetic provider outage" } };
       }
       if (request.path.startsWith("/checkouts/") && request.method === "GET") {
         const id = request.path.split("/").pop();
@@ -270,6 +278,8 @@ export async function createBookingHoldFixture() {
       paymentStatus = status;
       overcharge = options?.overcharge || 0;
       paymentCurrency = options?.currency || "USD";
+      lookupsBeforeOutage = options?.lookupsBeforeOutage ?? Infinity;
+      lookups.clear();
     };
     const paymentRecord = holdId => commerce.fetch(
       '*[_type == "paymentRecord" && bookingPayload.slotHoldId == $id][0]', { id: holdId });
@@ -285,8 +295,8 @@ export async function createBookingHoldFixture() {
       }
       return ids;
     };
-    const expireHold = async holdId => {
-      const expiresAt = new RealDate(RealDate.now() - 1000).toISOString();
+    const expireHold = async (holdId, expiredForMs = 1000) => {
+      const expiresAt = new RealDate(RealDate.now() - expiredForMs).toISOString();
       await database.sql.begin(async sql => {
         await sql`set local session_replication_role = replica`;
         await sql`update migration.source_documents
@@ -297,9 +307,9 @@ export async function createBookingHoldFixture() {
           where hold_id = (select id from commerce.slot_holds where legacy_sanity_id = ${holdId})`;
       });
     };
-    const holdRunsOut = async holdId => {
+    const holdRunsOut = async (holdId, expiredForMs) => {
       clockShiftMs = 21 * 60_000;
-      await expireHold(holdId);
+      await expireHold(holdId, expiredForMs);
     };
     const reconcile = () => post("/api/payment/reconcile", {}, "Bearer fixture-only-cron");
     const paymentSucceeded = async holdId => {
