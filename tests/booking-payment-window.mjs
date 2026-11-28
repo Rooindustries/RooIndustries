@@ -467,6 +467,28 @@ test('a payment that fails after the hold runs out frees the slot', async () => 
   assert.deepEqual(await bookingsAt(checkout.payload.startTimeUTC), []);
 });
 
+const unpaidRoutes = {
+  'signed webhook': (checkout, status) => fixture.dodoWebhook(`payment_${checkout.record.providerOrderId}`,
+    `payment.${status}`, `window_unpaid_mismatch_${status}_${checkout.record._id}`),
+  'return to /payment': checkout => fixture.post('/api/payment/finalize', {}, checkout.started.body.paymentAccessToken),
+  'cancel request': checkout => fixture.post('/api/payment/cancel', {}, checkout.started.body.paymentAccessToken),
+};
+for (const [route, answer] of Object.entries(unpaidRoutes)) {
+  for (const [status, recordStatus, holdPhase] of [['failed', 'failed', 'active'], ['cancelled', 'abandoned', 'released']]) {
+    test(`a ${status} Dodo payment for the wrong amount closes from the ${route} and lets go of its slot`, async () => {
+      fixture.setPaymentAmountOverrides({ status, total_amount: 1 });
+      const checkout = await startCheckoutBeforeExpiry();
+      const response = await answer(checkout, status);
+      assert.equal(response.status, 200, JSON.stringify(response));
+      const record = await fixture.commerce.getDocument(checkout.record._id);
+      assert.equal(record.status, recordStatus);
+      assert.equal(record.providerPaymentState, status);
+      assert.notEqual(record.recoveryOwnerReviewRequired, true);
+      assert.equal((await holdFor(checkout.payload)).phase, holdPhase);
+    });
+  }
+}
+
 const cronUntilRecoveryStops = async checkout => {
   for (let run = 0; run < 14; run += 1) {
     const record = await fixture.commerce.getDocument(checkout.record._id);
