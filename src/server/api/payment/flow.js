@@ -5587,7 +5587,6 @@ export const reconcilePaymentSessions = async ({
               reason: "provider_confirmed_unpaid",
               lastSeenState: "unpaid",
               releaseCouponReservation,
-              verifiedPriorPendingState: inspection.normalizedStatus === "requires_payment_method" ? "requires_payment_method" : "",
             });
             if (
               String(abandoned?.paymentRecord?.status || "").trim().toLowerCase() ===
@@ -7122,6 +7121,12 @@ export const refreshDodoPayment = async ({
   }
   if ([PAYMENT_STATUS_BOOKED, PAYMENT_STATUS_EMAIL_PARTIAL, PAYMENT_STATUS_REFUNDED].includes(record.status)) {
     return { httpStatus: 200, body: buildPublicStatusBody(record, { includeRefreshedHold }) };
+  }
+  if (payment.status === "requires_payment_method" && !isFutureIso(record.sessionExpiresAt)) {
+    const result = await abandonStartedPaymentRecord({ client, record, reason: "dodo_checkout_expired",
+      verifiedPriorPendingState: payment.status,
+      extraTerminalSet: { providerPaymentState: "cancelled", providerPaymentId: payment.payment_id } });
+    return { httpStatus: result.httpStatus, body: buildPublicStatusBody(result.paymentRecord || record, { includeRefreshedHold }) };
   }
   if (source !== "webhook" && ALL_PENDING_AND_PARTIAL_DODO_STATES.has(String(payment.status || "").trim())) {
     await recordProviderPaymentState({

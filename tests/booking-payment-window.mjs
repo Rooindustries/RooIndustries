@@ -489,6 +489,23 @@ for (const [route, answer] of Object.entries(unpaidRoutes)) {
   }
 }
 
+for (const [status, expiredForMs] of [['requires_payment_method', 0], ['requires_customer_action', 1000], ['processing', 1000]]) {
+  test(`a customer back from a ${status} payment ${expiredForMs ? 'after the hold ran out' : 'with time left on the hold'} keeps the checkout open and the slot held`, async () => {
+    fixture.setPaymentAmountOverrides({ status });
+    const checkout = await startCheckoutBeforeExpiry();
+    if (expiredForMs) await holdRunsOut(checkout, expiredForMs);
+    const returned = await fixture.post('/api/payment/finalize', {}, checkout.started.body.paymentAccessToken);
+    assert.equal(returned.status, 202, JSON.stringify(returned));
+    assert.equal(returned.body.terminalOutcomeComplete, false);
+    assert.equal((await cron()).status, 200);
+    const record = await fixture.commerce.getDocument(checkout.record._id);
+    assert.equal(record.status, 'started');
+    assert.equal(record.providerPaymentState, status);
+    assert.equal((await holdFor(checkout.payload)).phase, 'payment_pending');
+    assert.equal(await isOffered(checkout.payload), false);
+  });
+}
+
 const cronUntilRecoveryStops = async checkout => {
   for (let run = 0; run < 14; run += 1) {
     const record = await fixture.commerce.getDocument(checkout.record._id);

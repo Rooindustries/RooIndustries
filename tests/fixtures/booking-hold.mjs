@@ -74,6 +74,7 @@ export async function createBookingHoldFixture() {
     let overcharge = 0;
     let paymentCurrency = "USD";
     let lookupsBeforeOutage = Infinity;
+    let refundStatus = null;
     const lookups = new Map();
     const sessions = new Map();
     database.setProviderHandler(async request => {
@@ -112,7 +113,7 @@ export async function createBookingHoldFixture() {
           product_cart: session.product_cart,
           refunds: [],
           disputes: [],
-          refund_status: null,
+          refund_status: refundStatus,
           customer: session.customer,
         } };
       }
@@ -274,11 +275,13 @@ export async function createBookingHoldFixture() {
     }
     globalThis.Date = ShiftedDate;
     const restoreClock = () => { clockShiftMs = 0; };
+    const advanceClock = ms => { clockShiftMs += ms; };
     const setPaymentStatus = (status, options) => {
       paymentStatus = status;
       overcharge = options?.overcharge || 0;
       paymentCurrency = options?.currency || "USD";
       lookupsBeforeOutage = options?.lookupsBeforeOutage ?? Infinity;
+      refundStatus = options?.refundStatus ?? null;
       lookups.clear();
     };
     const paymentRecord = holdId => commerce.fetch(
@@ -341,7 +344,7 @@ export async function createBookingHoldFixture() {
       return post("/api/payment/start", { provider: "dodo", bookingPayload, quoteFingerprint: quote.body.quoteFingerprint });
     };
     return { baseURL, post, get, hold, start, nextSlotDate, commerce, content, sql: database.sql, details, evidence, save, stop,
-      setPaymentStatus, holdRunsOut, restoreClock, reconcile, paymentSucceeded, setPackageSlots, restoreSettings,
+      setPaymentStatus, holdRunsOut, restoreClock, advanceClock, reconcile, paymentSucceeded, setPackageSlots, restoreSettings,
       paymentRecord, patchPaymentRecord, seedParkedRecords, createBooking, setHoldPhase, snapshot, setSlots, slotAt, nearSlot, extraSlot, resetRateLimits, rateWindow, expireHold,
       commandCount, setFault, clearFault, setRequestHook: database.setRequestHook };
   } catch (error) { await stop(); throw error; }
@@ -353,7 +356,7 @@ if (process.argv.includes("--worker")) {
   process.once("SIGTERM", shutdown);
   process.once("SIGINT", shutdown);
   process.once("disconnect", () => { fixture.stop(); });
-  const forwardedMethods = ["get", "setPaymentStatus", "holdRunsOut", "restoreClock", "reconcile", "paymentSucceeded",
+  const forwardedMethods = ["get", "setPaymentStatus", "holdRunsOut", "restoreClock", "advanceClock", "reconcile", "paymentSucceeded",
     "paymentRecord", "patchPaymentRecord", "seedParkedRecords",
     "setPackageSlots", "restoreSettings", "createBooking", "setHoldPhase", "snapshot", "setSlots", "nearSlot", "extraSlot",
     "resetRateLimits", "rateWindow", "expireHold", "commandCount", "setFault", "clearFault"];

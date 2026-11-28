@@ -331,7 +331,7 @@ export const resumeParkedDodoCaptureChecks = async ({ client, patchRecord }) => 
         client,
         record,
         set: {
-          ...stateObsPatch(record, inspection.payment ? settledDodoPaymentState(inspection.payment) : ""),
+          ...stateObsPatch(record, inspection.settledState),
           providerRecoveryTerminal: false, providerRecoveryTerminalReason: "", nextRecoveryAt: "",
         },
         event: buildPaymentRecordEvent({ status: PAYMENT_STATUS_NEEDS_RECOVERY, source: "reconcile",
