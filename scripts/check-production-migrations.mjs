@@ -7,8 +7,14 @@ if (envValue.readEnvValue(process.env, "VERCEL_ENV").toLowerCase() !== "producti
 
 const { createSupabaseAdminClient } = await import("../src/server/supabase/adminClient.js");
 
+const keys = ["SUPABASE_SECRET_KEY", "SUPABASE_SERVICE_ROLE_KEY"]
+  .map((name) => envValue.readOutsideEnvValue(process.env, name))
+  .filter(Boolean)
+  .flatMap((key) => [key, JSON.stringify(key).slice(1, -1)]);
+
 const block = (reason) => {
-  console.error(`[migrations] Production build blocked: ${reason}`);
+  const redacted = keys.reduce((text, key) => text.replaceAll(key, "[service key]"), String(reason));
+  console.error(`[migrations] Production build blocked: ${redacted}`);
   process.exit(1);
 };
 

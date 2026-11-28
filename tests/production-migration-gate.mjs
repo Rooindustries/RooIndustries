@@ -66,6 +66,7 @@ const run = async (script, env = {}, supabaseOrigin = fixture.origin) => {
     child.once('close', resolve);
   });
   assert.ok(!output.includes(key), 'The build printed the Supabase key');
+  assert.ok(!output.includes(JSON.stringify(key).slice(1, -1)), 'The build printed the escaped Supabase key');
   return { status, output };
 };
 
@@ -150,22 +151,31 @@ test('a production build fails when Supabase refuses the key', async () => {
   assertBlocked(await run('build', { SUPABASE_SECRET_KEY: forged }), 'Supabase refused the service key (HTTP 401');
 });
 
+test('a production build fails without printing a service key that is not a valid header value', async () => {
+  const malformed = `${fixture.token.slice(0, 20)}\n${fixture.token.slice(20)}`;
+  assertBlocked(await run('build', { SUPABASE_SECRET_KEY: malformed }), 'Supabase could not be reached (', 'is an invalid header value');
+});
+
 test('a production build fails when Supabase cannot be reached', async () => {
   const port = await freeTcpPort('127.0.0.1');
   assertBlocked(await run('build', {}, `http://127.0.0.1:${port}`), 'Supabase could not be reached (', 'ECONNREFUSED');
 });
 
-test('a production build fails on a history it cannot read', async () => {
+test('a production build fails on a history it cannot read, without printing a key the server echoes', async () => {
   let body;
+  let status = 200;
   const server = http.createServer((request, response) => {
-    response.writeHead(200, { 'content-type': 'application/json' });
-    response.end(JSON.stringify(body));
+    response.writeHead(status, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(body ?? { code: 'XX000', message: `${request.headers.apikey} ${JSON.stringify(request.headers.apikey)}` }));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   try {
     for (body of [{ version: files.at(-1).slice(0, 14) }, [...applied, { version: files.at(-1).slice(0, 14) }]]) {
       assertBlocked(await run('build', {}, `http://127.0.0.1:${server.address().port}`), 'Supabase returned an unexpected migration history.');
     }
+    [body, status] = [undefined, 500];
+    const echoed = `forged"key\\${'x'.repeat(32)}`;
+    assertBlocked(await run('build', { SUPABASE_SECRET_KEY: echoed }, `http://127.0.0.1:${server.address().port}`), 'could not be read (HTTP 500 XX000: ');
   } finally {
     await new Promise(resolve => server.close(resolve));
   }
