@@ -456,16 +456,13 @@ const productionHostFixtures = {
   }, { auto: true }],
 };
 
-const expectConfirmedTotal = async (page, total) => {
-  const totalText = page.getByText(`${total} USD`, { exact: true });
-  const confirmed = page.getByText("Price confirmed for this session.", { exact: true });
-  const notice = page.getByRole("region", { name: "Updated checkout price" });
-  await expect.poll(async () => ({
-    total: await totalText.isVisible(),
-    confirmed: await confirmed.isVisible(),
-    notices: await notice.count(),
-  })).toEqual({ total: true, confirmed: true, notices: 0 });
-};
+const expectConfirmedTotal = (page, total) => expect(
+  page.locator("body")
+    .filter({ has: page.getByText(`${total} USD`, { exact: true }).filter({ visible: true }) })
+    .filter({ has: page.getByText("Price confirmed for this session.", { exact: true }).filter({ visible: true }) })
+    .filter({ hasNot: page.getByRole("region", { name: "Updated checkout price" }) }),
+  `${total} USD confirmed for this session with no price notice`,
+).toBeVisible();
 
 module.exports = {
   test, expect, expectConfirmedTotal, overhaulPrice, cookieBanner, declineCookies, acceptCookies, cookieSettingsReady, openCookieSettings,
