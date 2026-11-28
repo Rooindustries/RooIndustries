@@ -456,16 +456,21 @@ const productionHostFixtures = {
   }, { auto: true }],
 };
 
+const checkoutTotal = page => page.locator("dl > div")
+  .filter({ has: page.locator("dt", { hasText: /^(Total|Subtotal)$/ }) })
+  .locator("dd > span:last-child")
+  .filter({ visible: true });
+
 const expectConfirmedTotal = (page, total) => expect(
   page.locator("body")
-    .filter({ has: page.getByText(`${total} USD`, { exact: true }).filter({ visible: true }) })
+    .filter({ has: checkoutTotal(page).and(page.getByText(`${total} USD`, { exact: true })) })
     .filter({ has: page.getByText("Price confirmed for this session.", { exact: true }).filter({ visible: true }) })
     .filter({ hasNot: page.getByRole("region", { name: "Updated checkout price" }) }),
   `${total} USD confirmed for this session with no price notice`,
 ).toBeVisible();
 
 module.exports = {
-  test, expect, expectConfirmedTotal, overhaulPrice, cookieBanner, declineCookies, acceptCookies, cookieSettingsReady, openCookieSettings,
+  test, expect, checkoutTotal, expectConfirmedTotal, overhaulPrice, cookieBanner, declineCookies, acceptCookies, cookieSettingsReady, openCookieSettings,
   settleIdle, bookingEventId, routePaidStart, checkoutStartCases, productionHostFixtures, openFreePayment,
   analyticsWaitLimitMs, recordCheckoutTimes, checkoutTimes, withinAnalyticsWait,
   installProductionOnlyScripts,

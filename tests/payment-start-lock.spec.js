@@ -1,6 +1,6 @@
 const { evaluateBrowserTask } = require("./fixtures/browser-task.cjs");
 const {
-  test, expect, expectConfirmedTotal, analyticsWaitLimitMs, recordCheckoutTimes, checkoutTimes, withinAnalyticsWait,
+  test, expect, checkoutTotal, expectConfirmedTotal, analyticsWaitLimitMs, recordCheckoutTimes, checkoutTimes, withinAnalyticsWait,
 } = require("./fixtures/booking-flow.cjs");
 const { holdChunks, holdRoute } = require("./fixtures/held-routes.cjs");
 
@@ -525,7 +525,7 @@ test("after a timed-out start that claimed the quote on the server, retry restor
   const changeMethod = page.getByRole("button", { name: "Change payment method", exact: true });
   await expect(changeMethod).toBeVisible();
   await expect(page.getByRole("button", { name: "Resume checkout", exact: true })).toBeVisible();
-  await expect(page.getByText("$84.99 USD", { exact: true })).toBeVisible();
+  await expect(checkoutTotal(page)).toHaveText("$84.99 USD");
   await expect(coupon).toHaveValue("");
 
   await changeMethod.click();

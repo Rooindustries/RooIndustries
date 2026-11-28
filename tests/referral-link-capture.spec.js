@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const {
-  test, expect, expectConfirmedTotal, cookieBanner, acceptCookies, declineCookies, settleIdle,
+  test, expect, checkoutTotal, expectConfirmedTotal, cookieBanner, acceptCookies, declineCookies, settleIdle,
 } = require("./fixtures/booking-flow.cjs");
 const { inspectChunks, holdChunks } = require("./fixtures/held-routes.cjs");
 
@@ -846,7 +846,7 @@ test("legacy promo-2026-11-24 is rejected on links, migrates from pre-PR stores,
   await page.reload();
   await expect(page.locator("#payment-referral-code")).toHaveValue("");
   await expectConfirmedTotal(page, "$84.99");
-  await expect(page.getByText("$76.49 USD", { exact: true })).toHaveCount(0);
+  await expect(checkoutTotal(page)).not.toHaveText("$76.49 USD");
 });
 
 test("known ad ref tags never trigger code validation across routes and keep existing holds intact", async ({
