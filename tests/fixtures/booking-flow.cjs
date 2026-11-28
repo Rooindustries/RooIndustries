@@ -456,8 +456,30 @@ const productionHostFixtures = {
   }, { auto: true }],
 };
 
+const summaryHeading = "*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6 or @role='heading']"
+  + "[normalize-space()='Booking Summary' or normalize-space()='Upgrade Summary']";
+
+const totalTerm = "dt[normalize-space()='Total' or normalize-space()='Subtotal']";
+
+const singleSummaryPage = page => page.locator(`xpath=/*[count(//${summaryHeading})=1]`);
+
+const checkoutSummary = root => root.locator(`xpath=//${summaryHeading}/parent::*`);
+
+const totalValue = summary => summary
+  .locator(`xpath=self::*[count(.//${totalTerm})=1]//${totalTerm}/following-sibling::*[1][self::dd]/*[last()][self::span]`)
+  .filter({ visible: true });
+
+const checkoutTotal = page => totalValue(checkoutSummary(singleSummaryPage(page)));
+
+const expectConfirmedTotal = (page, total) => expect(
+  totalValue(checkoutSummary(singleSummaryPage(page)
+    .filter({ hasNot: page.getByRole("region", { name: "Updated checkout price" }) }))
+    .filter({ has: page.getByText("Price confirmed for this session.", { exact: true }).filter({ visible: true }) })),
+  `${total} USD confirmed for this session with no price notice`,
+).toHaveText(`${total} USD`);
+
 module.exports = {
-  test, expect, overhaulPrice, cookieBanner, declineCookies, acceptCookies, cookieSettingsReady, openCookieSettings,
+  test, expect, checkoutTotal, expectConfirmedTotal, overhaulPrice, cookieBanner, declineCookies, acceptCookies, cookieSettingsReady, openCookieSettings,
   settleIdle, bookingEventId, routePaidStart, checkoutStartCases, productionHostFixtures, openFreePayment,
   analyticsWaitLimitMs, recordCheckoutTimes, checkoutTimes, withinAnalyticsWait,
   installProductionOnlyScripts,
