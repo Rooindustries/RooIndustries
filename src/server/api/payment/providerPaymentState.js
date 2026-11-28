@@ -48,6 +48,7 @@ const providerStateChange = (current, next, { allowTerminal = false } = {}) => {
   const cur = String(current || "").trim().toLowerCase();
   if (!state) return {};
   if (TERMINAL_UNPAID_STATES.has(state) && allowTerminal !== true) return {};
+  if (state === "requires_payment_method" && TERMINAL_UNPAID_STATES.has(cur)) return {};
   if (stageOf(state) < stageOf(cur)) return {};
   if (state === cur) return { providerStateCheckedAt: new Date().toISOString() };
   return { providerPaymentState: state, providerStateCheckedAt: new Date().toISOString() };

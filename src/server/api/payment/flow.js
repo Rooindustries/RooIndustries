@@ -19,6 +19,7 @@ import {
   escalateDodoMismatchToOwnerReview,
   persistDodoInspectionEvidence,
   resumeExhaustedDodoRecord,
+  resumeParkedDodoCaptureChecks,
   vetoDodoPendingCleanup,
 } from "./dodoInspectionGuard.js";
 import {
@@ -4895,6 +4896,9 @@ export const reconcilePaymentSessions = async ({
   );
   const primaryBackend =
     resolveStoreBackend(policy.commercePrimaryBackend);
+  const ownsRecord = (current) => selectPaymentAuthority({ backendOwner: current.backendOwner,
+    cutoverGeneration: current.cutoverGeneration, policy }) === backend &&
+    Number(current.cutoverGeneration || 0) <= currentGeneration;
   const dodoEnabled = resolvePaymentProviders()?.dodo?.enabled === true;
   const fetchRecoveryRecords = (runId = null) => client.fetch(
     RECOVERY_RECORDS_GROQ,
@@ -4943,6 +4947,7 @@ export const reconcilePaymentSessions = async ({
     runId = startedRun?.run_id || null;
     if (!runId) throw Object.assign(new Error("Unable to start reconcile cleanup run."), { code: "reconcile_run_start_failed", status: 503 });
   }
+  if (dodoEnabled) await resumeParkedDodoCaptureChecks({ client, patchRecord: patchPaymentRecord, ownsRecord });
   const records = await fetchRecoveryRecords(runId);
 
   for (const record of Array.isArray(records) ? records : []) {
@@ -5054,7 +5059,7 @@ export const reconcilePaymentSessions = async ({
         dodoInspection = await inspectDodoCheckout({ record });
         if (dodoInspection.retryable === false) {
           const isExplicitMismatch = dodoInspection.reason === "dodo_session_mismatch" || dodoInspection.reason === "dodo_payment_binding_mismatch";
-          if (isExplicitMismatch) {
+          if (dodoInspection.state !== "disabled") {
             await escalateDodoMismatchToOwnerReview({ client, record, reason: dodoInspection.reason, source: "reconcile", providerPaymentState: dodoInspection.providerPaymentState || "", patchRecord: patchPaymentRecord });
           } else {
             await patchPaymentRecord({ client, record, set: {
@@ -5712,9 +5717,7 @@ export const reconcilePaymentSessions = async ({
       for (let attempt = 0; attempt < 5; attempt += 1) {
         try {
           const current = await getPaymentRecordById(client, record._id);
-          if (!current || selectPaymentAuthority({ backendOwner: current.backendOwner,
-              cutoverGeneration: current.cutoverGeneration, policy }) !== backend ||
-              Number(current.cutoverGeneration || 0) > currentGeneration ||
+          if (!current || !ownsRecord(current) ||
               (isPaymentTerminalStatus(current.status) &&
               current.status !== PAYMENT_STATUS_NEEDS_RECOVERY &&
               !shouldRetryEmailPartialDispatch({ record: current, source: "reconcile" }) &&
@@ -7119,6 +7122,12 @@ export const refreshDodoPayment = async ({
   }
   if ([PAYMENT_STATUS_BOOKED, PAYMENT_STATUS_EMAIL_PARTIAL, PAYMENT_STATUS_REFUNDED].includes(record.status)) {
     return { httpStatus: 200, body: buildPublicStatusBody(record, { includeRefreshedHold }) };
+  }
+  if (payment.status === "requires_payment_method" && !isFutureIso(record.sessionExpiresAt)) {
+    const result = await abandonStartedPaymentRecord({ client, record, reason: "dodo_checkout_expired",
+      verifiedPriorPendingState: payment.status,
+      extraTerminalSet: { providerPaymentState: "cancelled", providerPaymentId: payment.payment_id } });
+    return { httpStatus: result.httpStatus, body: buildPublicStatusBody(result.paymentRecord || record, { includeRefreshedHold }) };
   }
   if (source !== "webhook" && ALL_PENDING_AND_PARTIAL_DODO_STATES.has(String(payment.status || "").trim())) {
     await recordProviderPaymentState({
