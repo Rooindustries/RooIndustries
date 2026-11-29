@@ -120,6 +120,39 @@ test("confirmed answers stay in the CDN for a day under the publish purge tag wh
   }
 });
 
+test("a server reuses its documents at an unchanged revision past 60 s and reads again after a publish", async ({ request, baseURL }) => {
+  test.setTimeout(180000);
+  const gate = createContentGate(request, baseURL);
+  const original = await gate.document(PACKAGE);
+  const sections = [PACKAGES, "/api/content/discord-banner", "/api/content/tools"];
+  const read = async (path) => {
+    const reader = gate.traced();
+    const response = await reader.content(path);
+    expect(response.status(), path).toBe(200);
+    expectCacheable(response);
+    return { response, documentReads: (await reader.contentReads()).length };
+  };
+  try {
+    await gate.publishElsewhere(original, { price: "$919.19" });
+    for (const path of sections) expect((await read(path)).documentReads, path).toBe(1);
+
+    await new Promise((resolve) => setTimeout(resolve, 61000));
+    const later = Object.fromEntries(await Promise.all(sections.map(async (path) => [path, await read(path)])));
+    expect(later[PACKAGES].documentReads).toBe(0);
+    expect(await priceOf(later[PACKAGES].response)).toBe("$919.19");
+    expect(later["/api/content/discord-banner"].documentReads).toBe(0);
+    expect(later["/api/content/tools"].documentReads).toBe(1);
+
+    await gate.publishElsewhere(await gate.document(PACKAGE), { price: "$929.29" });
+    const published = await read(PACKAGES);
+    expect(published.documentReads).toBe(1);
+    expect(await priceOf(published.response)).toBe("$929.29");
+    expect((await read("/api/content/discord-banner")).documentReads).toBe(1);
+  } finally {
+    await gate.restore(PACKAGE, original.document);
+  }
+});
+
 test("errors, bad requests and answers not confirmed in time are sent no-store and never kept", async ({ request, baseURL }) => {
   test.setTimeout(120000);
   const gate = createContentGate(request, baseURL);

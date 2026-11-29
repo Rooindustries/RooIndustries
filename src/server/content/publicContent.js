@@ -87,7 +87,7 @@ const readPublicContent = async ({ resource, query, params }) => {
     const revisions = new Set();
     const data = await createPublicContentClient({ resource, revisions }).fetch(query, params);
     if (revisions.size <= 1) {
-      return { data: await enrichSupabaseContentAssets({ data }), revision: revisions.size ? [...revisions][0] : null };
+      return { documents: data, data: await enrichSupabaseContentAssets({ data }), revision: revisions.size ? [...revisions][0] : null };
     }
   }
   throw Object.assign(new Error("Public content kept changing while it was read."), { status: 503, code: "PUBLIC_CONTENT_REVISION_MOVED" });
@@ -206,7 +206,7 @@ const startStoreRead = ({ resource, query, params, key, revision }) => {
       const check = await withinDeadline(checkRevision()).catch(() => null);
       const settled = check !== null && check.revision === entry.revision;
       if (settled && key) {
-        supabaseContentCache.set(key, { data: entry.data, revision: entry.revision, readAt: Date.now(), confirmedAt: Date.now() });
+        supabaseContentCache.set(key, { documents: entry.documents, data: entry.data, revision: entry.revision, readAt: Date.now(), confirmedAt: Date.now() });
       }
       return { ...entry, cacheable: settled && timely(check), confirmed: settled };
     })
@@ -244,9 +244,14 @@ const awaitStoreRead = (read, key) =>
 
 const loadAt = async ({ resource, query, params, key, check }) => {
   const entry = key ? supabaseContentCache.get(key) : null;
-  if (entry && entry.revision === check.revision && Date.now() - entry.readAt <= SUPABASE_CONTENT_CACHE_TTL_MS) {
-    entry.confirmedAt = Date.now();
-    return { data: entry.data, revision: entry.revision, cacheable: timely(check), confirmed: true };
+  if (entry && entry.revision === check.revision && (!ASSET_DEREFERENCE_RESOURCES.has(resource) || Date.now() - entry.readAt <= SUPABASE_CONTENT_CACHE_TTL_MS)) {
+    const reuse = { deadlineAt: Date.now() + PUBLIC_CONTENT_READ_DEADLINE_MS };
+    reuse.result = enrichSupabaseContentAssets({ data: entry.documents }).then((data) => {
+      entry.data = data;
+      entry.confirmedAt = Date.now();
+      return { data, revision: entry.revision, cacheable: timely(check), confirmed: true };
+    });
+    return awaitStoreRead(reuse, key);
   }
   return awaitStoreRead(startStoreRead({ resource, query, params, key, revision: check.revision }), key);
 };
