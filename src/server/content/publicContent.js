@@ -283,7 +283,7 @@ const readIndex = async (resource, check) => {
   const entry = await loadAt({ resource: index.resource, query: CONTENT_QUERIES[index.resource], params: {}, key: index.key, check });
   if (entry.stale) throw Object.assign(new Error("Public content store is unavailable."), { status: 503, code: "PUBLIC_CONTENT_STORE_UNAVAILABLE" });
   const complete = Array.isArray(entry.data) && entry.data.length < index.limit;
-  return { known: complete ? knownValues(resource, entry.data) : null, cacheable: entry.cacheable, confirmed: entry.confirmed };
+  return { known: complete ? knownValues(resource, entry.data) : null, revision: entry.revision, cacheable: entry.cacheable, confirmed: entry.confirmed };
 };
 
 const fallbackFor = (resource, params, error) => {
@@ -310,12 +310,10 @@ const loadSupabasePublicContent = async ({ resource, query, params }) => {
     return fallbackFor(resource, params, error);
   }
   const narrowed = index.known && narrowToKnown(resource, params, index.known);
-  const answer = !index.known
-    ? await loadAt({ resource, query, params, key: null, check })
-    : narrowed
-      ? await loadAt({ resource, query, params: narrowed, key: memoryKey(resource, narrowed), check })
-      : { data: null, revision: check.revision, cacheable: timely(check), confirmed: true };
-  return { ...answer, cacheable: answer.cacheable && index.cacheable, confirmed: answer.confirmed && index.confirmed };
+  if (index.known && !narrowed) return { data: null, revision: check.revision, cacheable: timely(check) && index.cacheable, confirmed: index.confirmed };
+  const answer = await loadAt({ resource, query, params: narrowed || params, key: narrowed ? memoryKey(resource, narrowed) : null, check });
+  const sameRevision = answer.revision === index.revision;
+  return { ...answer, cacheable: sameRevision && answer.cacheable && index.cacheable, confirmed: sameRevision && answer.confirmed && index.confirmed };
 };
 
 export const confirmPageRevision = async () => {

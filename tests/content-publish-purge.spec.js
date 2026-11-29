@@ -253,6 +253,40 @@ test("a package lookup whose index read overlaps a publish is sent no-store, and
   }
 });
 
+test("a package lookup whose index and answer are confirmed on either side of a publish is sent no-store, and the next request finds the renamed package", async ({ request, baseURL }) => {
+  test.setTimeout(120000);
+  const gate = createContentGate(request, baseURL);
+  const original = await gate.document(PACKAGE);
+  const suffix = randomUUID().slice(0, 8);
+  const before = `Before rename ${suffix}`;
+  const after = `After rename ${suffix}`;
+  const lookup = `/api/content/package?title=${encodeURIComponent(before)}&title=${encodeURIComponent(after)}`;
+  try {
+    await gate.publish(original, { title: before });
+    const straddling = gate.traced();
+    await straddling.rules([
+      { rpc: "^roo_read_public_content_revision$", action: "pass", times: 1 },
+      { rpc: "^roo_read_public_content_revision$", action: "hold", times: 1 },
+    ]);
+    const pending = straddling.content(lookup);
+    await straddling.waitForHold();
+    await gate.publish(await gate.document(PACKAGE), { title: after });
+    await straddling.release();
+    const missed = await pending;
+    expect(missed.status()).toBe(200);
+    expectNotCacheable(missed);
+    expect(missed.headers().etag).toBeUndefined();
+    expect((await missed.json()).data).toBeNull();
+
+    const found = await gate.traced().content(lookup);
+    expect(found.status()).toBe(200);
+    expectCacheable(found);
+    expect((await found.json()).data).toMatchObject({ title: after, price: original.document.price });
+  } finally {
+    await gate.restore(PACKAGE, original.document);
+  }
+});
+
 test("errors, bad requests and answers not confirmed in time are sent no-store and never kept", async ({ request, baseURL }) => {
   test.setTimeout(120000);
   const gate = createContentGate(request, baseURL);
