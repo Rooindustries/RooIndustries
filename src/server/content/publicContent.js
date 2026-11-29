@@ -87,7 +87,7 @@ const readPublicContent = async ({ resource, query, params }) => {
     const revisions = new Set();
     const data = await createPublicContentClient({ resource, revisions }).fetch(query, params);
     if (revisions.size <= 1) {
-      return { data: await enrichSupabaseContentAssets({ data }), revision: revisions.size ? [...revisions][0] : null };
+      return { documents: data, data: await enrichSupabaseContentAssets({ data }), revision: revisions.size ? [...revisions][0] : null };
     }
   }
   throw Object.assign(new Error("Public content kept changing while it was read."), { status: 503, code: "PUBLIC_CONTENT_REVISION_MOVED" });
@@ -195,18 +195,21 @@ const lastGoodCopy = (key) => {
   return { data: entry.data, revision: entry.revision, cacheable: false, stale: true, confirmed: false };
 };
 
-const startStoreRead = ({ resource, query, params, key, revision }) => {
+const startStoreRead = ({ resource, query, params, key, revision, kept }) => {
   const readKey = `${revision}|${resource}|${JSON.stringify(params)}`;
   const joined = supabaseContentReads.get(readKey);
   if (joined) return joined;
 
   const read = { deadlineAt: Date.now() + PUBLIC_CONTENT_READ_DEADLINE_MS };
-  read.result = readPublicContent({ resource, query, params })
+  const loaded = kept
+    ? enrichSupabaseContentAssets({ data: kept.documents }).then((data) => ({ documents: kept.documents, data, revision: kept.revision }))
+    : readPublicContent({ resource, query, params });
+  read.result = loaded
     .then(async (entry) => {
       const check = await withinDeadline(checkRevision()).catch(() => null);
       const settled = check !== null && check.revision === entry.revision;
       if (settled && key) {
-        supabaseContentCache.set(key, { data: entry.data, revision: entry.revision, readAt: Date.now(), confirmedAt: Date.now() });
+        supabaseContentCache.set(key, { documents: entry.documents, data: entry.data, revision: entry.revision, readAt: kept?.readAt ?? Date.now(), confirmedAt: Date.now() });
       }
       return { ...entry, cacheable: settled && timely(check), confirmed: settled };
     })
@@ -244,11 +247,8 @@ const awaitStoreRead = (read, key) =>
 
 const loadAt = async ({ resource, query, params, key, check }) => {
   const entry = key ? supabaseContentCache.get(key) : null;
-  if (entry && entry.revision === check.revision && Date.now() - entry.readAt <= SUPABASE_CONTENT_CACHE_TTL_MS) {
-    entry.confirmedAt = Date.now();
-    return { data: entry.data, revision: entry.revision, cacheable: timely(check), confirmed: true };
-  }
-  return awaitStoreRead(startStoreRead({ resource, query, params, key, revision: check.revision }), key);
+  const kept = entry && entry.revision === check.revision && (!ASSET_DEREFERENCE_RESOURCES.has(resource) || Date.now() - entry.readAt <= SUPABASE_CONTENT_CACHE_TTL_MS) ? entry : null;
+  return awaitStoreRead(startStoreRead({ resource, query, params, key, revision: check.revision, kept }), key);
 };
 
 const PACKAGES_INDEX = { resource: "packages-list", key: "packages-list", limit: 500 };
@@ -282,8 +282,8 @@ const readIndex = async (resource, check) => {
   const index = indexFor(resource);
   const entry = await loadAt({ resource: index.resource, query: CONTENT_QUERIES[index.resource], params: {}, key: index.key, check });
   if (entry.stale) throw Object.assign(new Error("Public content store is unavailable."), { status: 503, code: "PUBLIC_CONTENT_STORE_UNAVAILABLE" });
-  if (!Array.isArray(entry.data) || entry.data.length >= index.limit) return null;
-  return knownValues(resource, entry.data);
+  const complete = Array.isArray(entry.data) && entry.data.length < index.limit;
+  return { known: complete ? knownValues(resource, entry.data) : null, revision: entry.revision, cacheable: entry.cacheable, confirmed: entry.confirmed };
 };
 
 const fallbackFor = (resource, params, error) => {
@@ -303,16 +303,17 @@ const loadSupabasePublicContent = async ({ resource, query, params }) => {
     return fallbackFor(resource, params, error);
   }
   if (!indexFor(resource)) return loadAt({ resource, query, params, key: resource, check });
-  let known;
+  let index;
   try {
-    known = await readIndex(resource, check);
+    index = await readIndex(resource, check);
   } catch (error) {
     return fallbackFor(resource, params, error);
   }
-  if (!known) return loadAt({ resource, query, params, key: null, check });
-  const narrowed = narrowToKnown(resource, params, known);
-  if (!narrowed) return { data: null, revision: check.revision, cacheable: timely(check), confirmed: true };
-  return loadAt({ resource, query, params: narrowed, key: memoryKey(resource, narrowed), check });
+  const narrowed = index.known && narrowToKnown(resource, params, index.known);
+  if (index.known && !narrowed) return { data: null, revision: check.revision, cacheable: timely(check) && index.cacheable, confirmed: index.confirmed };
+  const answer = await loadAt({ resource, query, params: narrowed || params, key: narrowed ? memoryKey(resource, narrowed) : null, check });
+  const sameRevision = answer.revision === index.revision;
+  return { ...answer, cacheable: sameRevision && answer.cacheable && index.cacheable, confirmed: sameRevision && answer.confirmed && index.confirmed };
 };
 
 export const confirmPageRevision = async () => {

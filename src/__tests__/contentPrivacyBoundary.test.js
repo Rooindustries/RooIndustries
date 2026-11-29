@@ -163,7 +163,7 @@ describe("public content privacy boundary", () => {
     ]);
     await expect(request()).resolves.toEqual([{ _id: "benchmark-one" }]);
     expect(mockSupabaseFetch).toHaveBeenCalledTimes(1);
-    expect(mockEnrichSupabaseContentAssets).toHaveBeenCalledTimes(1);
+    expect(mockEnrichSupabaseContentAssets).toHaveBeenCalledTimes(2);
     expect(mockCreateSupabaseDocumentClient).toHaveBeenCalledWith({
       documentTypes: ["benchmark"],
       readDocuments: expect.any(Function),
