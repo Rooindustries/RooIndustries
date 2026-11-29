@@ -5,6 +5,8 @@ const { CONTENT_READ, createContentGate } = require("./fixtures/content-store-ga
 
 const PACKAGE = "tooling-package-0";
 const PACKAGES = "/api/content/packages-list";
+const BANNER = "/api/content/discord-banner";
+const BANNER_ID = "fixture-discordBanner";
 const NO_STORE = "no-store, max-age=0";
 const BROWSER_CACHE = "public, max-age=0, must-revalidate, s-maxage=60";
 const CDN_CACHE = "public, max-age=86400, stale-while-revalidate=31536000";
@@ -153,6 +155,76 @@ test("a server reuses its documents at an unchanged revision past 60 s and reads
   }
 });
 
+test("a reused answer whose asset merge fails or overlaps a publish is sent no-store, and the next request serves the publish", async ({ request, baseURL }) => {
+  test.setTimeout(180000);
+  const gate = createContentGate(request, baseURL);
+  const original = await gate.document(BANNER_ID);
+  const linkOf = async (response) => (await response.json()).data.link;
+  try {
+    await gate.publishElsewhere(original, { link: "https://discord.com/invite/before-overlap" });
+    const warm = await gate.traced().content(BANNER);
+    expectCacheable(warm);
+    expect(await linkOf(warm)).toBe("https://discord.com/invite/before-overlap");
+    await new Promise((resolve) => setTimeout(resolve, 61000));
+
+    const failing = gate.traced();
+    await failing.rules([{ rpc: "^roo_asset_manifest_for_refs$", action: "fail", times: 1 }]);
+    const kept = await failing.content(BANNER);
+    expect(kept.status()).toBe(200);
+    expectNotCacheable(kept);
+    expect(await linkOf(kept)).toBe("https://discord.com/invite/before-overlap");
+    expect(await failing.contentReads()).toEqual([]);
+
+    const overlapping = gate.traced();
+    await overlapping.rules([{ rpc: "^roo_asset_manifest_for_refs$", action: "hold", times: 1 }]);
+    const pending = overlapping.content(BANNER);
+    await overlapping.waitForHold();
+    await gate.publish(await gate.document(BANNER_ID), { link: "https://discord.com/invite/after-overlap" });
+    await overlapping.release();
+    const overlapped = await pending;
+    expect(overlapped.status()).toBe(200);
+    expectNotCacheable(overlapped);
+    expect(overlapped.headers().etag).toBeUndefined();
+    expect(await linkOf(overlapped)).toBe("https://discord.com/invite/before-overlap");
+    expect(await overlapping.contentReads()).toEqual([]);
+
+    const next = await gate.traced().content(BANNER);
+    expectCacheable(next);
+    expect(await linkOf(next)).toBe("https://discord.com/invite/after-overlap");
+  } finally {
+    await gate.restore(BANNER_ID, original.document);
+  }
+});
+
+test("reused answers that arrive together share one asset merge that outlives a missed deadline", async ({ request, baseURL }) => {
+  test.setTimeout(180000);
+  const gate = createContentGate(request, baseURL);
+  const warm = await gate.traced().content(BANNER);
+  expectCacheable(warm);
+  const saved = (await warm.json()).data;
+  await new Promise((resolve) => setTimeout(resolve, 61000));
+
+  const slow = gate.traced();
+  await slow.rules([{ rpc: "^roo_asset_manifest_for_refs$", action: "hold", times: 1 }]);
+  const answers = await Promise.all([slow.content(BANNER), slow.content(BANNER)]);
+  for (const answer of answers) {
+    expect(answer.status()).toBe(200);
+    expectNotCacheable(answer);
+    expect((await answer.json()).data).toEqual(saved);
+  }
+  expect((await slow.calls()).filter((rpc) => rpc === "roo_asset_manifest_for_refs")).toHaveLength(1);
+  expect(await slow.contentReads()).toEqual([]);
+  expect(await slow.keptAlive()).toEqual(["registered"]);
+
+  await slow.release();
+  await expect.poll(() => slow.keptAlive(), { timeout: 15000 }).toEqual(["registered", "settled"]);
+  const after = gate.traced();
+  const warmed = await after.content(BANNER);
+  expectCacheable(warmed);
+  expect((await warmed.json()).data).toEqual(saved);
+  expect((await after.calls()).filter((rpc) => rpc !== "roo_read_public_content_revision")).toEqual([]);
+});
+
 test("errors, bad requests and answers not confirmed in time are sent no-store and never kept", async ({ request, baseURL }) => {
   test.setTimeout(120000);
   const gate = createContentGate(request, baseURL);
@@ -183,7 +255,10 @@ test("errors, bad requests and answers not confirmed in time are sent no-store a
     expect(await warm.contentReads()).not.toEqual([]);
 
     const late = gate.traced();
-    await late.rules([{ rpc: "^roo_read_public_content_revision$", action: "hold", times: 1 }]);
+    await late.rules([
+      { rpc: "^roo_read_public_content_revision$", action: "pass", times: 1 },
+      { rpc: "^roo_read_public_content_revision$", action: "hold", times: 1 },
+    ]);
     const pending = late.content(PACKAGES);
     await late.waitForHold();
     await new Promise((resolve) => setTimeout(resolve, 2500));
@@ -318,10 +393,11 @@ test("a read with no saved copy that misses its deadline answers 503 no-store an
   expect(waited).toBeGreaterThanOrEqual(4500);
   expect(waited).toBeLessThan(8000);
   expect(await cold.contentReads()).toHaveLength(1);
-  expect(await cold.keptAlive()).toEqual(["registered"]);
+  const keptAlive = async () => (await cold.keptAlive()).sort();
+  expect(await keptAlive()).toEqual(["registered", "registered", "settled"]);
 
   await cold.release();
-  await expect.poll(() => cold.keptAlive(), { timeout: 15000 }).toEqual(["registered", "settled"]);
+  await expect.poll(keptAlive, { timeout: 15000 }).toEqual(["registered", "registered", "settled", "settled"]);
   const after = gate.traced();
   const warmed = await after.content(path);
   expect(warmed.status()).toBe(200);
