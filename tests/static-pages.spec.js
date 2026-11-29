@@ -25,7 +25,7 @@ const watchConsole = page => {
 
 const hydrationWarnings = messages => messages.filter(text => /hydrat|did not match|server rendered|server HTML|#418|#423|#425/i.test(text));
 
-const HEADING_ROUTES = [...PREBUILT_ROUTES.filter((route) => route !== "/tourney"), "/payment", "/thank-you", "/referrals/login", "/referrals/reset"];
+const HEADING_ROUTES = [...PREBUILT_ROUTES.filter((route) => route !== "/tourney"), "/thank-you", "/referrals/login", "/referrals/reset"];
 
 for (const [theme, viewport] of [["dark", { width: 1440, height: 900 }], ["default", { width: 390, height: 844 }]]) {
   for (const route of HEADING_ROUTES) {

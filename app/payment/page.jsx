@@ -5,9 +5,15 @@ import seo from "@/src/lib/seo";
 import contentServer from "@/src/lib/contentServer";
 
 export const metadata = seo.getMetadataForPath("/payment");
+export const dynamic = "force-static";
+export const revalidate = 60;
+export const maxDuration = 50;
 
-export default async function Page({ searchParams }) {
+export default async function Page() {
   preload("https://razorpay.com/assets/razorpay-logo.svg", { as: "image" });
-  const homePageData = await contentServer.fetchFlowPageHomeData();
-  return <RouteRenderer entry={Payment} pathname="/payment" searchParams={searchParams} initialHomeData={homePageData} />;
+  const homePageData = await contentServer.fetchHomePageData({
+    requireContent: process.env.NEXT_PHASE !== "phase-production-build",
+    page: "/payment",
+  });
+  return <RouteRenderer entry={Payment} pathname="/payment" searchParams={{}} initialHomeData={homePageData} />;
 }

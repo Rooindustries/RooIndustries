@@ -254,7 +254,7 @@ test.describe("rebuilds of the prebuilt home page", () => {
       const regenerated = await untilHomeStale(request);
       timeline.push({ step: "previous rebuild", at: regenerated.at });
       await sleepUntil(regenerated.at + 61000);
-      const warm = await request.get("/booking", { headers: { accept: "text/html" } });
+      const warm = await request.get("/thank-you", { headers: { accept: "text/html" } });
       expect(warm.ok()).toBe(true);
       timeline.push({ step: "content cache refilled by another page", at: Date.now() });
       await contentControl(request, baseURL, { patch: { _id: "tooling-hero", headingLine1: marker } });

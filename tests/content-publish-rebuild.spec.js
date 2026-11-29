@@ -22,7 +22,7 @@ const firstDocument = async (gate, ids) => {
 const forceFailedRebuild = async ({ request, baseURL, label, mode }) => {
   const gate = createContentGate(request, baseURL);
   const tally = { label, served5xx: 0, staleAsFresh: 0, stillOldAfterRecovery: 0, examples: [], finalNot200: [] };
-  if (mode === "warm") for (const path of ["/booking", "/payment", ...PAGES]) await read(request, path);
+  if (mode === "warm") for (const path of ["/thank-you", "/payment-success", ...PAGES]) await read(request, path);
   const refusals = async () => (await (await request.get(`${gate.control}/page-refusals`)).json()).length;
   const beforeRefusals = await refusals();
   const tag = randomUUID().slice(0, 8);

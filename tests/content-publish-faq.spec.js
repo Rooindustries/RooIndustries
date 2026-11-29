@@ -16,7 +16,7 @@ const refusals = async (request, gate) => (await (await request.get(`${gate.cont
 
 test("FAQ publishes its own change without embedding an unconfirmed hero", async ({ request, baseURL }) => {
   const gate = createContentGate(request, baseURL);
-  await read(request, "/booking");
+  await read(request, "/thank-you");
   await read(request, "/");
   await gate.rebuild(["/", "/faq"]);
   const hero = await gate.document("tooling-hero");
@@ -56,7 +56,7 @@ test("FAQ publishes its own change without embedding an unconfirmed hero", async
 for (const [id, type, failingPages] of [["tooling-contact", "contact", ["/contact"]], ["faq", "faqSection", ["/", "/faq"]]]) {
   test(`${type} outages log once while other pages keep rebuilding`, async ({ request, baseURL }) => {
     const gate = createContentGate(request, baseURL);
-    for (const path of ["/booking", ...PAGES]) await read(request, path);
+    for (const path of ["/thank-you", ...PAGES]) await read(request, path);
     const original = await gate.document(id);
     const before = (await refusals(request, gate)).length;
     const failing = gate.traced();

@@ -55,7 +55,7 @@ test("R2 a revision checked before publish cannot cache an old price after the s
   const priceA = `$${400 + Math.floor(Math.random() * 400)}.11`;
   const priceB = `$${400 + Math.floor(Math.random() * 400)}.22`;
   await gate.publish(pkg, { price: priceA });
-  await read(request, "/booking");
+  await read(request, "/thank-you");
   await render.rules([{ rpc: "^roo_read_public_content_revision$", action: "pass", times: 1 }, { rpc: "^roo_read_public_content_revision$", action: "hold", times: 1 }]);
   const count = await writesFor(request, gate, "/packages");
   trigger = read(request, "/packages", { ...render.headers, "x-roo-test-hold-page-store": "1" });
