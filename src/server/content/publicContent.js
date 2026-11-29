@@ -282,8 +282,8 @@ const readIndex = async (resource, check) => {
   const index = indexFor(resource);
   const entry = await loadAt({ resource: index.resource, query: CONTENT_QUERIES[index.resource], params: {}, key: index.key, check });
   if (entry.stale) throw Object.assign(new Error("Public content store is unavailable."), { status: 503, code: "PUBLIC_CONTENT_STORE_UNAVAILABLE" });
-  if (!Array.isArray(entry.data) || entry.data.length >= index.limit) return null;
-  return knownValues(resource, entry.data);
+  const complete = Array.isArray(entry.data) && entry.data.length < index.limit;
+  return { known: complete ? knownValues(resource, entry.data) : null, cacheable: entry.cacheable, confirmed: entry.confirmed };
 };
 
 const fallbackFor = (resource, params, error) => {
@@ -303,16 +303,19 @@ const loadSupabasePublicContent = async ({ resource, query, params }) => {
     return fallbackFor(resource, params, error);
   }
   if (!indexFor(resource)) return loadAt({ resource, query, params, key: resource, check });
-  let known;
+  let index;
   try {
-    known = await readIndex(resource, check);
+    index = await readIndex(resource, check);
   } catch (error) {
     return fallbackFor(resource, params, error);
   }
-  if (!known) return loadAt({ resource, query, params, key: null, check });
-  const narrowed = narrowToKnown(resource, params, known);
-  if (!narrowed) return { data: null, revision: check.revision, cacheable: timely(check), confirmed: true };
-  return loadAt({ resource, query, params: narrowed, key: memoryKey(resource, narrowed), check });
+  const narrowed = index.known && narrowToKnown(resource, params, index.known);
+  const answer = !index.known
+    ? await loadAt({ resource, query, params, key: null, check })
+    : narrowed
+      ? await loadAt({ resource, query, params: narrowed, key: memoryKey(resource, narrowed), check })
+      : { data: null, revision: check.revision, cacheable: timely(check), confirmed: true };
+  return { ...answer, cacheable: answer.cacheable && index.cacheable, confirmed: answer.confirmed && index.confirmed };
 };
 
 export const confirmPageRevision = async () => {

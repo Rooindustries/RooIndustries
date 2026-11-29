@@ -225,6 +225,34 @@ test("reused answers that arrive together share one asset merge that outlives a 
   expect((await after.calls()).filter((rpc) => rpc !== "roo_read_public_content_revision")).toEqual([]);
 });
 
+test("a package lookup whose index read overlaps a publish is sent no-store, and the next request finds the published title", async ({ request, baseURL }) => {
+  test.setTimeout(120000);
+  const gate = createContentGate(request, baseURL);
+  const original = await gate.document(PACKAGE);
+  const title = `Overlap package ${randomUUID().slice(0, 8)}`;
+  const lookup = `/api/content/package?title=${encodeURIComponent(title)}`;
+  try {
+    await gate.publishElsewhere(original, { price: "$939.39" });
+    const overlapping = gate.traced();
+    await overlapping.rules([{ rpc: CONTENT_READ, action: "hold", times: 1 }]);
+    const pending = overlapping.content(lookup);
+    await overlapping.waitForHold();
+    await gate.publishElsewhere(await gate.document(PACKAGE), { title });
+    await overlapping.release();
+    const missed = await pending;
+    expect(missed.status()).toBe(200);
+    expectNotCacheable(missed);
+    expect(missed.headers().etag).toBeUndefined();
+    expect((await missed.json()).data).toBeNull();
+
+    const found = await gate.traced().content(lookup);
+    expectCacheable(found);
+    expect((await found.json()).data).toMatchObject({ title });
+  } finally {
+    await gate.restore(PACKAGE, original.document);
+  }
+});
+
 test("errors, bad requests and answers not confirmed in time are sent no-store and never kept", async ({ request, baseURL }) => {
   test.setTimeout(120000);
   const gate = createContentGate(request, baseURL);
