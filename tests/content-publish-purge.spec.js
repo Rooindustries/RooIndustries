@@ -6,6 +6,8 @@ const { CONTENT_READ, createContentGate } = require("./fixtures/content-store-ga
 const PACKAGE = "tooling-package-0";
 const PACKAGES = "/api/content/packages-list";
 const NO_STORE = "no-store, max-age=0";
+const BROWSER_CACHE = "public, max-age=0, must-revalidate, s-maxage=60";
+const CDN_CACHE = "public, max-age=86400, stale-while-revalidate=31536000";
 const CONTENT_PURGE = { operation: "dangerouslyDeleteByTag", target: "public-content", options: null };
 const PAGE_MARK = { operation: "invalidateByTag", target: "_N_T_/layout", options: null };
 
@@ -19,10 +21,8 @@ const expectNotCacheable = (response) => {
 };
 
 const expectCacheable = (response) => {
-  expect(response.headers()["cache-control"]).toBe("public, max-age=0, must-revalidate, s-maxage=60");
-  expect(response.headers()["vercel-cdn-cache-control"]).toBe(
-    "public, max-age=60, stale-while-revalidate=31536000",
-  );
+  expect(response.headers()["cache-control"]).toBe(BROWSER_CACHE);
+  expect(response.headers()["vercel-cdn-cache-control"]).toBe(CDN_CACHE);
   expect(response.headers()["vercel-cache-tag"]).toBe("public-content");
 };
 
@@ -94,6 +94,74 @@ test("publishing a package price and a coupon purges the content API right away 
   } finally {
     await gate.cms("/api/admin/content/publish", { operation: "delete", type: "coupon", documentId: coupon.document._id, expectedRevision: couponRevision });
     await gate.restore(PACKAGE, pkg.document);
+  }
+});
+
+test("confirmed answers stay in the CDN for a day under the publish purge tag while browsers revalidate", async ({ request, baseURL }) => {
+  test.setTimeout(120000);
+  const gate = createContentGate(request, baseURL);
+  const { document } = await gate.document(PACKAGE);
+  const reader = gate.traced();
+  for (const path of [
+    "/api/content/discord-banner",
+    PACKAGES,
+    `/api/content/package?title=${encodeURIComponent(document.title)}`,
+    "/api/content/upgrade-link?slug=fixture-upgrade",
+  ]) {
+    const fresh = await reader.content(path);
+    expect(fresh.status(), path).toBe(200);
+    expectCacheable(fresh);
+    const etag = fresh.headers().etag;
+    expect(etag).toMatch(/^"[A-Za-z0-9_-]+"$/);
+    const unchanged = await request.get(path, { headers: { ...reader.headers, "if-none-match": etag } });
+    expect(unchanged.status(), path).toBe(304);
+    expectCacheable(unchanged);
+    expect(unchanged.headers().etag).toBe(etag);
+  }
+});
+
+test("errors, bad requests and answers not confirmed in time are sent no-store and never kept", async ({ request, baseURL }) => {
+  test.setTimeout(120000);
+  const gate = createContentGate(request, baseURL);
+  const reader = gate.traced();
+  for (const [path, status] of [
+    ["/api/content/no-such-section", 404],
+    ["/api/content/package", 400],
+    [`${PACKAGES}?page=2`, 400],
+    ["/api/content/upgrade-link?slug=fixture-upgrade&slug=other-upgrade", 400],
+  ]) {
+    const answer = await reader.content(path);
+    expect(answer.status(), path).toBe(status);
+    expectNotCacheable(answer);
+    expect((await answer.json()).ok).toBe(false);
+  }
+
+  const down = gate.traced();
+  await down.rules([{ rpc: ".", action: "fail" }]);
+  const failed = await down.content("/api/content/package?title=No%20saved%20copy");
+  expect(failed.status()).toBe(503);
+  expectNotCacheable(failed);
+
+  const original = await gate.document(PACKAGE);
+  try {
+    await gate.publishElsewhere(original, { price: "$909.09" });
+    const warm = gate.traced();
+    expectCacheable(await warm.content(PACKAGES));
+    expect(await warm.contentReads()).not.toEqual([]);
+
+    const late = gate.traced();
+    await late.rules([{ rpc: "^roo_read_public_content_revision$", action: "hold", times: 1 }]);
+    const pending = late.content(PACKAGES);
+    await late.waitForHold();
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    await late.release();
+    const unconfirmed = await pending;
+    expect(unconfirmed.status()).toBe(200);
+    expectNotCacheable(unconfirmed);
+    expect(unconfirmed.headers().etag).toBeUndefined();
+    expect(await priceOf(unconfirmed)).toBe("$909.09");
+  } finally {
+    await gate.restore(PACKAGE, original.document);
   }
 });
 
@@ -213,8 +281,7 @@ test("a read with no saved copy that misses its deadline answers 503 no-store an
   const unavailable = await cold.content(path);
   const waited = Date.now() - startedAt;
   expect(unavailable.status()).toBe(503);
-  expect(unavailable.headers()["cache-control"]).toBe(NO_STORE);
-  expect(unavailable.headers()["vercel-cache-tag"]).toBeUndefined();
+  expectNotCacheable(unavailable);
   expect(waited).toBeGreaterThanOrEqual(4500);
   expect(waited).toBeLessThan(8000);
   expect(await cold.contentReads()).toHaveLength(1);
