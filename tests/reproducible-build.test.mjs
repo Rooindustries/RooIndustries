@@ -43,8 +43,9 @@ const configFor = ({ dir, entry }, { stable = true, moduleIds } = {}) => {
 const ids = (json) => json.modules.map((module) => module.id).sort();
 
 test("module ids change with the checkout path without the plugin", async () => {
-  const first = await compile(configFor(await project("plain-one"), { stable: false }));
-  const second = await compile(configFor(await project("plain-elsewhere"), { stable: false }));
+  const longIds = (config) => ({ ...config, plugins: [new webpack.ids.DeterministicModuleIdsPlugin({ maxLength: 12 })] });
+  const first = await compile(longIds(configFor(await project("plain-one"), { stable: false, moduleIds: false })));
+  const second = await compile(longIds(configFor(await project("plain-elsewhere"), { stable: false, moduleIds: false })));
   assert.notDeepEqual(ids(first), ids(second));
 });
 
