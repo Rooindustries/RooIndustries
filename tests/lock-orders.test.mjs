@@ -1,0 +1,371 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { test } from "node:test";
+
+const MODULES = ["consentSignals", "consentChoice", "refShape", "clientRequest", "attributionConsentLock", "consent", "checkoutStartCount"];
+const COOKIE_LOCK = "roo_sales_attribution_cookie";
+const STATE_LOCK = "roo_consent_state_lock";
+const COUNTED_LOCK = "roo-checkouts-counted";
+
+const loadPage = () => {
+  let body = "";
+  for (const name of MODULES) {
+    let src = fs.readFileSync(new URL("../src/lib/" + name + ".js", import.meta.url), "utf8");
+    const exported = [];
+    src = src.replace(/^import \{([^}]*)\} from "\.\/(\w+)(?:\.js)?";$/gm, (_, names, from) => "const {" + names.replace(/ as /g, ": ") + "} = __" + from + ";");
+    src = src.replace(/^export const (\w+)/gm, (_, exportedName) => {
+      exported.push(exportedName);
+      return "const " + exportedName;
+    });
+    src = src.replace(/^export \{([^}]*)\};$/gm, (_, names) => {
+      exported.push(...names.split(",").map((part) => part.trim()));
+      return "";
+    });
+    assert.doesNotMatch(src, /^\s*(import|export)\b/m, name + " has an import or export this check cannot load");
+    body += "const __" + name + " = (() => {\n" + src + "\nreturn { " + exported.join(", ") + " };\n})();\n";
+  }
+  return new Function("window", "navigator", "document", "sessionStorage", "setTimeout", "clearTimeout", "Date", body + "return { ...__consent, ...__attributionConsentLock, ...__checkoutStartCount };");
+};
+
+class MemoryStorage {
+  constructor(entries = new Map()) {
+    this.entries = entries;
+  }
+  getItem(key) {
+    return this.entries.has(key) ? this.entries.get(key) : null;
+  }
+  setItem(key, value) {
+    this.entries.set(key, String(value));
+  }
+  removeItem(key) {
+    this.entries.delete(key);
+  }
+}
+
+const createBrowser = (openPage) => {
+  const browser = { now: Date.parse("2026-12-01T00:00:00Z"), pages: [], held: new Map(), queues: new Map(), inflight: [], queries: [], messages: [], channels: new Set(), cookies: new Map(), local: new MemoryStorage(), problems: [], nextRequest: 1 };
+  const queueFor = (name) => {
+    if (!browser.queues.has(name)) browser.queues.set(name, []);
+    return browser.queues.get(name);
+  };
+  const grantNext = (name) => {
+    if (browser.held.get(name)) return;
+    const next = queueFor(name).shift();
+    if (!next) return;
+    browser.held.set(name, next);
+    browser.inflight.push(next);
+  };
+  const release = (request) => {
+    if (browser.held.get(request.name) !== request) return;
+    browser.held.delete(request.name);
+    grantNext(request.name);
+  };
+  const abort = (request) => {
+    if (request.state !== "pending") return;
+    request.state = "aborted";
+    const queue = queueFor(request.name);
+    if (queue.includes(request)) queue.splice(queue.indexOf(request), 1);
+    if (browser.inflight.includes(request)) {
+      browser.inflight.splice(browser.inflight.indexOf(request), 1);
+      release(request);
+    }
+    request.reject(request.signal.reason);
+  };
+  const enqueue = (request) => {
+    if (request.signal && !request.signal.aborted) request.signal.addEventListener("abort", () => abort(request), { once: true });
+    queueFor(request.name).push(request);
+    grantNext(request.name);
+  };
+  browser.hold = (name) => {
+    const request = { id: browser.nextRequest++, name, page: null, state: "granted" };
+    if (browser.held.get(name)) throw new Error(name + " is already held");
+    browser.held.set(name, request);
+    return () => release(request);
+  };
+  browser.deliver = (request) => {
+    browser.inflight.splice(browser.inflight.indexOf(request), 1);
+    if (request.state !== "pending") return;
+    request.state = "granted";
+    if (request.page.hidden) browser.problems.push(request.name + " ran in " + request.page.label + " while it was away");
+    Promise.resolve()
+      .then(() => request.callback({ name: request.name }))
+      .then(
+        (value) => {
+          release(request);
+          request.resolve(value);
+        },
+        (error) => {
+          release(request);
+          request.reject(error);
+        },
+      );
+  };
+  browser.snapshot = () => ({
+    held: [...browser.held.values()].map((request) => ({ name: request.name, clientId: String(request.page?.id ?? "other") })),
+    pending: [...browser.queues.values()].flat().map((request) => ({ name: request.name, clientId: String(request.page.id) })),
+  });
+  browser.open = (tab, { checked = true } = {}) => {
+    const page = { id: browser.pages.length + 1, label: tab.name + browser.pages.filter((other) => other.tab === tab).length, tab, hidden: false, checked, waitingForCheck: [], timers: [], listeners: new Map() };
+    const win = new EventTarget();
+    page.window = win;
+    page.check = () => {
+      page.checked = true;
+      for (const run of page.waitingForCheck.splice(0)) run();
+    };
+    const afterCheck = (run) => (page.checked ? run() : page.waitingForCheck.push(run));
+    const navigator = {
+      locks: {
+        request: (name, options, callback) => {
+          if (options.signal?.aborted) return Promise.reject(options.signal.reason);
+          return new Promise((resolve, reject) => {
+            afterCheck(() => enqueue({ id: browser.nextRequest++, name, page, signal: options.signal, callback, resolve, reject, state: "pending" }));
+          });
+        },
+        query: () => new Promise((resolve) => afterCheck(() => browser.queries.push({ page, resolve }))),
+      },
+    };
+    const document = {};
+    Object.defineProperty(document, "cookie", {
+      get: () => [...browser.cookies].map(([name, value]) => name + "=" + value).join("; "),
+      set: (text) => {
+        if (page.hidden) browser.problems.push(page.label + " wrote a cookie while it was away");
+        const [pair, ...attributes] = text.split(";").map((part) => part.trim());
+        const name = pair.slice(0, pair.indexOf("="));
+        const value = pair.slice(pair.indexOf("=") + 1);
+        if (attributes.some((part) => /^max-age=0$/i.test(part))) browser.cookies.delete(name);
+        else browser.cookies.set(name, value);
+      },
+    });
+    class Channel {
+      constructor(name) {
+        this.name = name;
+        this.page = page;
+        this.target = new EventTarget();
+        browser.channels.add(this);
+      }
+      addEventListener(type, listener) {
+        this.target.addEventListener(type, listener);
+      }
+      postMessage(data) {
+        for (const channel of browser.channels) {
+          if (channel !== this && channel.name === this.name) browser.messages.push({ channel, data: structuredClone(data) });
+        }
+      }
+      close() {
+        browser.channels.delete(this);
+        browser.messages = browser.messages.filter((message) => message.channel !== this);
+      }
+    }
+    const sharedStorage = {
+      getItem: (key) => browser.local.getItem(key),
+      setItem: (key, value) => {
+        if (page.hidden) browser.problems.push(page.label + " wrote " + key + " while it was away");
+        browser.local.setItem(key, value);
+      },
+      removeItem: (key) => {
+        if (page.hidden) browser.problems.push(page.label + " removed " + key + " while it was away");
+        browser.local.removeItem(key);
+      },
+    };
+    Object.assign(win, {
+      localStorage: sharedStorage,
+      sessionStorage: tab.session,
+      location: { protocol: "https:", hostname: "rooindustries.com" },
+      crypto: globalThis.crypto,
+      BroadcastChannel: Channel,
+    });
+    const setTimer = (run) => {
+      const timer = { run };
+      page.timers.push(timer);
+      return timer;
+    };
+    const clearTimer = (timer) => {
+      if (page.timers.includes(timer)) page.timers.splice(page.timers.indexOf(timer), 1);
+    };
+    class PageDate extends Date {
+      constructor(...args) {
+        super(...(args.length ? args : [browser.now]));
+      }
+      static now() {
+        return browser.now;
+      }
+    }
+    page.api = openPage(win, navigator, document, tab.session, setTimer, clearTimer, PageDate);
+    page.api.ensureAttributionSync();
+    page.hide = () => {
+      page.hidden = true;
+      win.dispatchEvent(new Event("pagehide"));
+    };
+    page.show = () => {
+      page.hidden = false;
+      const event = new Event("pageshow");
+      Object.defineProperty(event, "persisted", { value: true });
+      win.dispatchEvent(event);
+    };
+    browser.pages.push(page);
+    return page;
+  };
+  browser.actions = () => {
+    const actions = [];
+    for (const page of browser.pages) {
+      if (!page.checked && page.waitingForCheck.length) actions.push(["storage check answers " + page.label, () => page.check()]);
+    }
+    for (const request of browser.inflight) actions.push([request.name + " granted to " + request.page.label, () => browser.deliver(request)]);
+    if (!actions.length) {
+      for (const query of browser.queries) {
+        actions.push(["locks query answers " + query.page.label, () => {
+          browser.queries.splice(browser.queries.indexOf(query), 1);
+          query.resolve(browser.snapshot());
+        }]);
+      }
+    }
+    if (!actions.length && browser.messages.length) {
+      actions.push(["messages delivered", () => {
+        for (const { channel, data } of browser.messages.splice(0)) channel.target.dispatchEvent(new MessageEvent("message", { data }));
+      }]);
+    }
+    if (!actions.length) {
+      for (const page of browser.pages) {
+        if (!page.hidden && page.timers.length) actions.push(["timer in " + page.label, () => page.timers.shift().run()]);
+      }
+    }
+    return actions;
+  };
+  browser.heldWhileAway = () =>
+    [...browser.held.values()].filter((request) => request.page?.hidden).map((request) => request.name + " held by " + request.page.label + " while it was away");
+  return browser;
+};
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+const explore = async (scenario) => {
+  const openPage = loadPage();
+  const choices = [];
+  let orders = 0;
+  const failures = [];
+  for (;;) {
+    const browser = createBrowser(openPage);
+    const steps = await scenario.start(browser);
+    await settle();
+    const chains = steps.map((chain) => [...chain]);
+    const trace = [];
+    for (let depth = 0; ; depth++) {
+      const enabled = [...browser.actions()];
+      for (const chain of chains) if (chain.length) enabled.push(chain[0]);
+      if (!enabled.length) break;
+      if (depth >= choices.length) choices.push({ index: 0, count: enabled.length });
+      const [label, run] = enabled[choices[depth].index];
+      const chain = chains.find((entry) => entry[0]?.[0] === label && entry[0][1] === run);
+      if (chain) chain.shift();
+      browser.now += 1;
+      trace.push(label);
+      run();
+      await settle();
+      browser.problems.push(...browser.heldWhileAway());
+    }
+    const problems = [...new Set([...browser.problems, ...scenario.check(browser)])];
+    orders += 1;
+    if (problems.length && failures.length < 3) failures.push(trace.join(" > ") + "\n  => " + problems.join("; "));
+    while (choices.length && choices[choices.length - 1].index + 1 >= choices[choices.length - 1].count) choices.pop();
+    if (!choices.length) break;
+    choices[choices.length - 1].index += 1;
+  }
+  return { orders, failures };
+};
+
+const tab = (name) => ({ name, session: new MemoryStorage() });
+const consent = (browser) => browser.local.getItem("roo-consent");
+
+const scenarios = [
+  {
+    name: "an Accept from a page that left never overrides a Decline another tab saved later",
+    async start(browser) {
+      const release = browser.hold(COOKIE_LOCK);
+      const away = browser.open(tab("A"));
+      const other = browser.open(tab("B"));
+      await settle();
+      away.api.writeConsent("granted");
+      return [
+        [["A leaves", () => away.hide()], ["A comes back", () => away.show()]],
+        [["B declines", () => other.api.writeConsent("denied")]],
+        [["the other tab releases the cookie lock", release]],
+      ];
+    },
+    check: (browser) => (consent(browser) === "denied" ? [] : ["consent ended " + consent(browser) + " instead of the later Decline"]),
+  },
+  {
+    name: "a page that leaves in the middle of a Decline holds no lock while away and never overrides a later Accept",
+    async start(browser) {
+      const release = browser.hold(STATE_LOCK);
+      const away = browser.open(tab("A"));
+      const other = browser.open(tab("B"));
+      await settle();
+      away.api.writeConsent("denied");
+      return [
+        [["A leaves", () => away.hide()]],
+        [["B accepts", () => other.api.writeConsent("granted")]],
+        [["the other tab releases the state lock", release]],
+      ];
+    },
+    check: (browser) => (consent(browser) === "granted" ? [] : ["consent ended " + consent(browser) + " instead of the later Accept"]),
+  },
+  {
+    name: "the same page coming back after its Decline was cut off still ends on the later Accept",
+    async start(browser) {
+      const release = browser.hold(STATE_LOCK);
+      const away = browser.open(tab("A"));
+      const other = browser.open(tab("B"));
+      await settle();
+      away.api.writeConsent("denied");
+      return [
+        [["A leaves", () => away.hide()], ["A comes back", () => away.show()]],
+        [["B accepts", () => other.api.writeConsent("granted")]],
+        [["the other tab releases the state lock", release]],
+      ];
+    },
+    check: (browser) => (consent(browser) === "granted" ? [] : ["consent ended " + consent(browser) + " instead of the later Accept"]),
+  },
+  {
+    name: "a landing write cut off by leaving, even before the first locks query answers, is kept for the next page in the tab",
+    async start(browser) {
+      const release = browser.hold(COOKIE_LOCK);
+      const visitorTab = tab("A");
+      const landing = browser.open(visitorTab, { checked: false });
+      const touch = { capturedAt: "2026-12-01T00:00:00.000Z", landingPath: "/terms", creatorCode: "landing" };
+      landing.api.writeStoredAttribution({ version: 2, journeyId: "landing-journey", firstTouch: touch, lastTouch: touch });
+      return [
+        [["A leaves for the next page", () => {
+          landing.hide();
+          browser.open(visitorTab);
+        }]],
+        [["the other tab releases the cookie lock", release]],
+      ];
+    },
+    check: (browser) => {
+      const stored = JSON.parse(browser.pages[0].tab.session.getItem("sales_attribution") || "null");
+      return stored?.firstTouch?.creatorCode === "landing" ? [] : ["the landing touch was lost"];
+    },
+  },
+  {
+    name: "the checkout counter never claims or holds its lock while the page is away and claims once it is back",
+    async start(browser) {
+      const release = browser.hold(COUNTED_LOCK);
+      const page = browser.open(tab("A"), { checked: false });
+      page.api.countCheckoutStart({ checkoutCreated: true, providerPayload: { orderId: "order-1" } }, "dodo");
+      return [
+        [["A leaves for the payment provider", () => page.hide()], ["A comes back", () => page.show()]],
+        [["the other tab releases the counter lock", release]],
+      ];
+    },
+    check: (browser) => (Object.hasOwn(JSON.parse(browser.local.getItem(COUNTED_LOCK) || "{}"), "dodo:order-1") ? [] : ["the checkout start was not claimed"]),
+  },
+];
+
+for (const scenario of scenarios) {
+  test(scenario.name, async () => {
+    const { orders, failures } = await explore(scenario);
+    assert.ok(orders > 1);
+    process.stdout.write("# " + orders + " orders: " + scenario.name + "\n");
+    assert.deepEqual(failures, [], orders + " orders, broken:\n" + failures.join("\n"));
+  });
+}

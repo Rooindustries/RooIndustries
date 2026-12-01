@@ -236,6 +236,132 @@ test("a page left while another tab holds the attribution lock comes back from t
   });
 });
 
+const holdLock = (tab, name) =>
+  tab.evaluate(
+    (name) =>
+      new Promise((held) => {
+        navigator.locks.request(name, () => {
+          held();
+          return new Promise((release) => {
+            window.releaseHeldLock = release;
+          });
+        });
+      }),
+    name
+  );
+
+const lockWork = (tab) =>
+  tab.evaluate(async () => {
+    const { held, pending } = await navigator.locks.query();
+    const work = (lock) => !lock.name.startsWith("roo_attr_tab:");
+    return { held: held.filter(work).map((lock) => lock.name), pending: pending.filter(work).map((lock) => lock.name) };
+  });
+
+const busyLocks = async (tab) => {
+  const { held, pending } = await lockWork(tab);
+  return held.length + pending.length;
+};
+
+const cookieChoice = (tab) => tab.getByRole("region", { name: "Cookie choice", exact: true });
+
+test("going back does not replay an Accept over a Decline another tab saved while the page was away", async ({
+  playwright,
+  browserName,
+  launchOptions,
+  headless,
+  baseURL,
+}) => {
+  await withBackForwardCache({ playwright, browserName, launchOptions, headless, baseURL }, async (page) => {
+    const holder = await page.context().newPage();
+    const otherTab = await page.context().newPage();
+    await holder.goto("/contact");
+    await otherTab.goto("/terms");
+    await page.goto("/terms");
+    await expect(cookieChoice(otherTab)).toBeVisible();
+    await expect(cookieChoice(page)).toBeVisible();
+    await expect.poll(() => busyLocks(holder)).toBe(0);
+
+    await holdLock(holder, "roo_sales_attribution_cookie");
+    await cookieChoice(page).getByRole("button", { name: "Accept", exact: true }).click();
+    await expect.poll(async () => (await lockWork(holder)).pending).toContain("roo_sales_attribution_cookie");
+    await page.goto("/contact");
+    await expect(page.locator("main h1").first()).toBeVisible();
+    await cookieChoice(otherTab).getByRole("button", { name: "Decline", exact: true }).click();
+    await holder.evaluate(() => window.releaseHeldLock());
+    await expect.poll(() => otherTab.evaluate(() => localStorage.getItem("roo-consent"))).toBe("denied");
+    await expect.poll(() => busyLocks(holder)).toBe(0);
+
+    await page.goBack({ waitUntil: "commit" });
+    await expect.poll(() => page.evaluate(() => window.restoredFromCache === true)).toBe(true);
+    await expect.poll(() => busyLocks(page)).toBe(0);
+    expect(await page.evaluate(() => localStorage.getItem("roo-consent"))).toBe("denied");
+  });
+});
+
+test("a page that leaves in the middle of a cookie choice does not hold up another tab's choice", async ({
+  playwright,
+  browserName,
+  launchOptions,
+  headless,
+  baseURL,
+}) => {
+  await withBackForwardCache({ playwright, browserName, launchOptions, headless, baseURL }, async (page) => {
+    const holder = await page.context().newPage();
+    const otherTab = await page.context().newPage();
+    await holder.goto("/contact");
+    await otherTab.goto("/terms");
+    await page.goto("/terms");
+    await expect(cookieChoice(otherTab)).toBeVisible();
+    await expect(cookieChoice(page)).toBeVisible();
+    await expect.poll(() => busyLocks(holder)).toBe(0);
+
+    await holdLock(holder, "roo_consent_state_lock");
+    await cookieChoice(page).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect
+      .poll(async () => {
+        const { held, pending } = await lockWork(holder);
+        return held.includes("roo_sales_attribution_cookie") && pending.includes("roo_consent_state_lock");
+      })
+      .toBe(true);
+    await page.goto("/contact");
+    await expect(page.locator("main h1").first()).toBeVisible();
+    await holder.evaluate(() => window.releaseHeldLock());
+    await cookieChoice(otherTab).getByRole("button", { name: "Accept", exact: true }).click();
+    await expect.poll(() => otherTab.evaluate(() => localStorage.getItem("roo-consent"))).toBe("granted");
+    await expect.poll(() => busyLocks(holder)).toBe(0);
+
+    await page.goBack({ waitUntil: "commit" });
+    await expect.poll(() => page.evaluate(() => window.restoredFromCache === true)).toBe(true);
+    await expect.poll(() => busyLocks(page)).toBe(0);
+    expect(await page.evaluate(() => localStorage.getItem("roo-consent"))).toBe("granted");
+  });
+});
+
+test("a landing captured while another tab holds the attribution lock is kept when the visitor moves on", async ({
+  playwright,
+  browserName,
+  launchOptions,
+  headless,
+  baseURL,
+}) => {
+  await withBackForwardCache({ playwright, browserName, launchOptions, headless, baseURL }, async (page) => {
+    const holder = await page.context().newPage();
+    await holder.goto("/contact");
+    await expect.poll(() => busyLocks(holder)).toBe(0);
+    await holdLock(holder, "roo_sales_attribution_cookie");
+    await page.goto("/terms");
+    await expect.poll(() => page.evaluate(() => window.__rooAttrOverlay?.firstTouch?.landingPath)).toBe("/terms");
+    await expect.poll(async () => (await lockWork(holder)).pending).toContain("roo_sales_attribution_cookie");
+    await page.goto("/contact");
+    await expect(page.locator("main h1").first()).toBeVisible();
+    await holder.evaluate(() => window.releaseHeldLock());
+    await expect.poll(() => busyLocks(page)).toBe(0);
+    await expect
+      .poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("sales_attribution"))?.firstTouch?.landingPath))
+      .toBe("/terms");
+  });
+});
+
 test("a malformed successful response is reported while the visitor stays", async ({ page }) => {
   const server = await startTermsServer((response) => {
     response.writeHead(200, { "content-type": "application/json" });

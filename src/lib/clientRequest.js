@@ -27,15 +27,27 @@ if (typeof window !== "undefined") {
   });
 }
 
+export const pageHidden = new DOMException("The page was hidden.", "AbortError");
+
 export const requestLockWhileShown = async (name, callback) => {
   await locksQueried;
   const { signal } = shown;
   try {
     return await navigator.locks.request(name, { signal }, callback);
   } catch (error) {
-    if (error !== signal.reason) throw error;
-    await new Promise((resolve) => window.addEventListener("pageshow", resolve, { once: true }));
-    return requestLockWhileShown(name, callback);
+    throw signal.aborted ? pageHidden : error;
+  }
+};
+
+export const runWhileShown = async (task, onHidden) => {
+  const { signal } = shown;
+  try {
+    return await task();
+  } catch (error) {
+    if (!signal.aborted) throw error;
+    onHidden?.();
+    if (shown.signal.aborted) await new Promise((resolve) => window.addEventListener("pageshow", resolve, { once: true }));
+    return runWhileShown(task, onHidden);
   }
 };
 

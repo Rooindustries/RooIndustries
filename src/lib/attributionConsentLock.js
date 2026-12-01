@@ -1,9 +1,10 @@
 import { CONSENT_KEY, DECLINED_KEY, STORAGES } from "./consentSignals";
 import { CHOICES, keepUnsaved, readConsent } from "./consentChoice";
 import { normalizeLinkReferral } from "./refShape.js";
-import { requestLockWhileShown } from "./clientRequest";
+import { pageHidden, requestLockWhileShown, runWhileShown } from "./clientRequest";
 
 export const CONSENT_EPOCH_KEY = "roo-consent-epoch";
+const CHOICE_AT_KEY = "roo-consent-chosen-at";
 const FIRST_COOKIE = "roo_attr";
 const LAST_COOKIE = "roo_attr_last";
 const SESSION_KEY = "sales_attribution";
@@ -233,12 +234,14 @@ const ensurePresence = () => {
   if (presenceStarted || hiding || typeof window === "undefined") return;
   presenceStarted = true;
   if (!hasLocks()) return;
-  requestLockWhileShown(`${TAB_PREFIX}${getTabId()}`, () =>
-    hiding
-      ? undefined
-      : new Promise((resolve) => {
-          releasePresence = resolve;
-        }),
+  runWhileShown(() =>
+    requestLockWhileShown(`${TAB_PREFIX}${getTabId()}`, () =>
+      hiding
+        ? undefined
+        : new Promise((resolve) => {
+            releasePresence = resolve;
+          }),
+    ),
   ).catch(() => {});
 };
 
@@ -251,7 +254,7 @@ const withLock = (name, fn, onLockUnavailable = null) => {
     return fn();
   };
   return requestLockWhileShown(name, invoke).catch((error) => {
-    if (!started && onLockUnavailable) return onLockUnavailable(error);
+    if (!started && onLockUnavailable && error !== pageHidden) return onLockUnavailable(error);
     throw error;
   });
 };
@@ -310,9 +313,20 @@ const restoreEpochRaw = (prevRaw) => {
   } catch {}
 };
 
-const commitSharedTransition = (target) => {
+const readChoiceAt = () => {
+  try {
+    return Number(window.localStorage.getItem(CHOICE_AT_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+};
+
+const commitSharedTransition = (target, chosenAt) => {
   const goal = CHOICES.has(target) ? target : "unset";
   const cur = readEpoch();
+  try {
+    window.localStorage.setItem(CHOICE_AT_KEY, String(chosenAt));
+  } catch {}
   if (readLiveSharedConsent() === goal) {
     return { ok: true, changed: false, epoch: cur, goal };
   }
@@ -350,22 +364,30 @@ const commitSharedTransition = (target) => {
 const discoverPeers = async () => {
   ensurePresence();
   const peers = new Set();
-  if (!navigator.locks?.query) return peers;
+  if (!navigator.locks?.query || hiding) return peers;
+  let onHide;
   try {
     const self = `${TAB_PREFIX}${getTabId()}`;
-    const state = await navigator.locks.query();
-    for (const lock of state.held || []) {
+    const state = await Promise.race([
+      navigator.locks.query(),
+      new Promise((resolve) => {
+        onHide = resolve;
+        window.addEventListener("pagehide", resolve);
+      }),
+    ]);
+    for (const lock of state?.held || []) {
       const name = String(lock?.name || "");
       if (name.startsWith(TAB_PREFIX) && name !== self) {
         peers.add(name.slice(TAB_PREFIX.length));
       }
     }
   } catch {}
+  window.removeEventListener("pagehide", onHide);
   return peers;
 };
 
 const getChannel = () => {
-  if (typeof window === "undefined" || typeof window.BroadcastChannel !== "function") {
+  if (hiding || typeof window === "undefined" || typeof window.BroadcastChannel !== "function") {
     return null;
   }
   if (!channel) {
@@ -402,6 +424,7 @@ const waitPeers = (expectedPeers, type, reqId) => {
       done = true;
       clearTimeout(timer);
       handlers.delete(onMsg);
+      window.removeEventListener("pagehide", finish);
       resolve(out);
     };
     const onMsg = (msg) => {
@@ -412,6 +435,7 @@ const waitPeers = (expectedPeers, type, reqId) => {
       if (!left.size) finish();
     };
     handlers.add(onMsg);
+    window.addEventListener("pagehide", finish);
     timer = setTimeout(finish, PEER_WAIT_MS);
   });
 };
@@ -455,7 +479,7 @@ const readLocalSession = () => {
 const handlePeerMessage = (msg) => {
   const type = String(msg.type || "");
   if (type === "collect_session_attribution" && msg.requestId) {
-    withLock(STATE_LOCK, () => {
+    runWhileShown(() => withLock(STATE_LOCK, () => {
       const own = readLocalSession();
       const capturedAt = typeof own?.lastTouch?.capturedAt === "string" ? own.lastTouch.capturedAt : "";
       contributed.set(String(msg.requestId), capturedAt);
@@ -465,11 +489,11 @@ const handlePeerMessage = (msg) => {
         tabId: getTabId(),
         attribution: own,
       });
-    }).catch(() => {});
+    })).catch(() => {});
     return;
   }
   if (type === "session_attribution_promoted") {
-    withLock(STATE_LOCK, () => {
+    runWhileShown(() => withLock(STATE_LOCK, () => {
       const epoch = readEpoch();
       if (
         readLiveSharedConsent() !== "granted" ||
@@ -503,11 +527,11 @@ const handlePeerMessage = (msg) => {
         tabId: myId,
         consentEpoch: epoch,
       });
-    }).catch(() => {});
+    })).catch(() => {});
     return;
   }
   if (type === "sync_declined_attribution") {
-    withLock(STATE_LOCK, () => {
+    runWhileShown(() => withLock(STATE_LOCK, () => {
       const live = readLiveSharedConsent();
       const epoch = readEpoch();
       if (live === "granted" || msg.targetConsent !== live || msg.consentEpoch !== epoch) return;
@@ -527,7 +551,7 @@ const handlePeerMessage = (msg) => {
         tabId: getTabId(),
         consentEpoch: epoch,
       });
-    }).catch(() => {});
+    })).catch(() => {});
   }
 };
 
@@ -586,7 +610,7 @@ const runQueueThawPromotion = (onMerged) => {
   ensureAttributionSync();
   if (thawQueued) return Promise.resolve();
   thawQueued = true;
-  return withBothLocks(() => {
+  return runWhileShown(() => withBothLocks(() => {
     if (!cookiesAllowed()) return;
     const session = mergeAttributionMonotonic(readSessionRaw(), unsavedFallback);
     const merged = session ? mergeAttributionMonotonic(readCookiesRaw(), session) : null;
@@ -599,7 +623,7 @@ const runQueueThawPromotion = (onMerged) => {
     if (!Number.isFinite(currentMs) || !Number.isFinite(mergedMs) || currentMs <= mergedMs) {
       writeSessionRaw(null);
     }
-  })
+  }))
     .catch(() => {})
     .finally(() => {
       thawQueued = false;
@@ -653,9 +677,13 @@ export const writeStoredAttribution = (value, onCommitted) => {
   const seq = pendingWriteSeq;
   pendingWrite = mergeAttributionMonotonic(normalized, pendingWrite) || normalized;
   window.__rooAttrOverlay = pendingWrite;
-  withBothLocks(() => {
-    if (runWriteSync(normalized, rememberMerged)) onCommitted?.();
-  })
+  runWhileShown(
+    () =>
+      withBothLocks(() => {
+        if (runWriteSync(normalized, rememberMerged)) onCommitted?.();
+      }),
+    () => saveSessionOrFallback(mergeAttributionMonotonic(normalized, readSessionRaw())),
+  )
     .catch(() => {})
     .finally(() => {
       if (pendingWriteSeq === seq) {
@@ -690,7 +718,7 @@ export const storeAttributionForConsent = () => {
       runUnlockedClear();
       return undefined;
     };
-    withLock(
+    runWhileShown(() => withLock(
       COOKIE_LOCK,
       async () => {
         const state = await withLock(
@@ -716,7 +744,7 @@ export const storeAttributionForConsent = () => {
         await handoffAndRemoveCookies(state.cookies, state.live, state.epoch, false);
       },
       fallbackIfNotStarted,
-    ).catch(() => {});
+    )).catch(() => {});
     return;
   }
   if (readSessionRaw() || unsavedFallback) {
@@ -726,6 +754,8 @@ export const storeAttributionForConsent = () => {
 
 export const runConsentTransition = (target, announce) => {
   ensureAttributionSync();
+  const chosenAt = Date.now();
+  const newerChoiceSaved = () => readChoiceAt() > chosenAt;
   const keepDecline = () => {
     const now = String(Date.now());
     for (const storage of STORAGES) {
@@ -764,6 +794,10 @@ export const runConsentTransition = (target, announce) => {
     } catch {}
     keepUnsaved(targetChoice);
   };
+  const followSavedChoice = () => {
+    clearLocalOverride();
+    announce(readConsent());
+  };
   const promoteGrantedAttribution = (replies = []) => {
     let merged = mergeAttributionMonotonic(readCookiesRaw(), readSessionRaw());
     merged = mergeAttributionMonotonic(merged, pendingWrite);
@@ -788,7 +822,7 @@ export const runConsentTransition = (target, announce) => {
   const applyDecline = (deferCookieRemoval = false) => {
     const cookies = readCookiesRaw();
     const merged = mergeAttributionMonotonic(cookies, readLocalSession());
-    const stage = commitSharedTransition(target);
+    const stage = commitSharedTransition(target, chosenAt);
     if (!stage.ok) {
       localFallback(merged, deferCookieRemoval);
       return {
@@ -816,8 +850,12 @@ export const runConsentTransition = (target, announce) => {
     };
   };
   const runUnlocked = () => {
+    if (newerChoiceSaved()) {
+      followSavedChoice();
+      return;
+    }
     if (target === "granted") {
-      const stage = commitSharedTransition("granted");
+      const stage = commitSharedTransition("granted", chosenAt);
       if (!stage.ok) {
         localFallback();
         return;
@@ -854,14 +892,15 @@ export const runConsentTransition = (target, announce) => {
   };
 
   if (target === "granted") {
-    return withLock(
+    return runWhileShown(() => withLock(
       COOKIE_LOCK,
       async () => {
         const stage = await withLock(
           STATE_LOCK,
           () => {
             started = true;
-            const next = commitSharedTransition("granted");
+            if (newerChoiceSaved()) return { stale: true };
+            const next = commitSharedTransition("granted", chosenAt);
             if (!next.ok) {
               localFallback();
               return next;
@@ -871,6 +910,10 @@ export const runConsentTransition = (target, announce) => {
           },
           fallbackIfNotStarted,
         );
+        if (stage?.stale) {
+          followSavedChoice();
+          return;
+        }
         if (!stage || !stage.ok) return;
         if (!stage.changed) {
           if (readSessionRaw() || pendingWrite || unsavedFallback || memory) {
@@ -921,25 +964,29 @@ export const runConsentTransition = (target, announce) => {
         announce("granted");
       },
       fallbackIfNotStarted,
-    ).catch(() => {});
+    )).catch(() => {});
   }
 
-  return withLock(
+  return runWhileShown(() => withLock(
     COOKIE_LOCK,
     async () => {
       const stage = await withLock(
         STATE_LOCK,
         () => {
           started = true;
-          return applyDecline(true);
+          return newerChoiceSaved() ? { stale: true } : applyDecline(true);
         },
         fallbackIfNotStarted,
       );
       if (!stage) return;
+      if (stage.stale) {
+        followSavedChoice();
+        return;
+      }
       const handoffValue = stage.changed ? stage.merged : stage.cookies;
       await handoffAndRemoveCookies(handoffValue, stage.live, stage.epoch, stage.changed);
       announce(target);
     },
     fallbackIfNotStarted,
-  ).catch(() => {});
+  )).catch(() => {});
 };
