@@ -9,6 +9,10 @@
       "regions": ["dub1"],
       "maxDuration": 90
     },
+    "app/api/admin/content/assets/upload/route.js": {
+      "regions": ["dub1"],
+      "maxDuration": 90
+    },
     "app/api/admin/content/**/*": {
       "regions": [
         "dub1"

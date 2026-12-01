@@ -1,5 +1,7 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import routes from "../src/lib/routes.js";
 import rscCanonicalUrl from "./lib/rsc-canonical-url.cjs";
 
@@ -7,6 +9,12 @@ const base = process.argv[2];
 const artifact = process.argv[3] || "test-results/home-cdn-cache-check.json";
 const usage = "Usage: npm run check:cdn -- https://<deployment host> [artifact.json] ['{\"header\":\"value\"}']";
 if (!base || !/^https:\/\//.test(base)) {
+  console.error(usage);
+  process.exit(2);
+}
+const missingScope = ["VERCEL_TOKEN", "VERCEL_PROJECT_ID", "VERCEL_TEAM_ID"].filter((name) => !String(process.env[name] || "").trim());
+if (missingScope.length) {
+  console.error(`${missingScope.join(", ")} must be set: the check marks the project's pages stale the way deploy:rollback -- --rebuild-pages does.`);
   console.error(usage);
   process.exit(2);
 }
@@ -171,9 +179,7 @@ const triggerRebuild = async (path) => {
     const at = Date.now();
     const trigger = await hit(`${path} leak trigger ${attempt}`, `${path}?ref=${leakToken}&gclid=${leakToken}`);
     if (trigger.status !== 200 || trigger.cache === "STALE" || attempt === 3) return { ...trigger, at };
-    const age = Number(trigger.age) || 0;
-    const life = Number(/s-maxage=(\d+)/.exec(trigger.cacheControl || "")?.[1]) || 0;
-    await sleep((age <= life ? life + 2 - age : 2) * 1000);
+    await sleep(2000);
   }
 };
 const readRebuilt = async (name, path, headers, since) => {
@@ -184,8 +190,10 @@ const readRebuilt = async (name, path, headers, since) => {
     await sleep(2000);
   }
 };
-console.log("Waiting for each revalidating page to go stale before the leak check");
-await Promise.all(REVALIDATING_ROUTES.map(async (path) => {
+console.log("Marking every page stale before the leak check");
+const mark = spawnSync(process.execPath, [fileURLToPath(new URL("./deploy-rollback.mjs", import.meta.url)), "--rebuild-pages"], { stdio: "inherit" });
+check(mark.status === 0, "the page mark marked the project's pages stale", { name: "page mark", status: mark.status });
+if (mark.status === 0) await Promise.all(REVALIDATING_ROUTES.map(async (path) => {
   const trigger = await triggerRebuild(path);
   check(trigger.status === 200 && trigger.cache === "STALE", `the ${path} leak trigger reached a stale page and started a rebuild`, trigger);
   if (trigger.cache !== "STALE") return;
