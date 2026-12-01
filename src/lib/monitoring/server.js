@@ -1,4 +1,4 @@
-import { captureException, httpIntegration, init } from "@sentry/nextjs";
+import { captureException, flush, httpIntegration, init } from "@sentry/nextjs";
 import { isProductionDeployment } from "./deployment.mjs";
 import {
   NO_DATA_COLLECTION,
@@ -47,6 +47,7 @@ export function startServerMonitoring(value) {
       } catch {}
       report.stack = [`${report.name}: ${message}`, ...frames].join("\n");
       captureException(report, { tags: { error_code: metadata.code, error_status: String(metadata.status) } });
+      globalThis[Symbol.for("@vercel/request-context")]?.get?.()?.waitUntil?.(flush(2000));
     } catch {}
   };
 }
