@@ -3,7 +3,7 @@ const { fixturePort } = require("./fixtures/fixture-ports.cjs");
 
 test.skip(process.env.TOOLING_STATIC_REVALIDATION !== "1", "Needs its own server with a cold content cache: npm run test:static:revalidation.");
 
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const markPages = async request => expect((await request.get("/", { headers: { "x-roo-test-mark-pages": "1" } })).ok()).toBe(true);
 
 const contentControl = (request, baseURL) => async data => {
   const contentURL = new URL(baseURL);
@@ -27,7 +27,6 @@ const pageReader = (request, timeline) => async (route, step) => {
 };
 
 test("/packages and /faq keep their last content when revalidation cannot read it", async ({ request, baseURL }, testInfo) => {
-  test.setTimeout(180000);
   const control = contentControl(request, baseURL);
   const timeline = [];
   const read = pageReader(request, timeline);
@@ -37,9 +36,9 @@ test("/packages and /faq keep their last content when revalidation cannot read i
   };
   try {
     await control({ outage: ["hero", "package", "packagesSettings", "faqSection"] });
-    await wait(61000);
+    await markPages(request);
     for (const route of Object.keys(expected)) {
-      const trigger = await read(route, "first request after the revalidation window");
+      const trigger = await read(route, "first request after the page mark");
       expect(trigger.status).toBe(200);
       expect(trigger.cache).toBe("STALE");
       expect(trigger.body).toContain(expected[route]);
@@ -57,7 +56,6 @@ test("/packages and /faq keep their last content when revalidation cannot read i
 });
 
 test("/about, /contact, /privacy, /terms, /tools, /meet-the-team and /reviews keep their last content when revalidation cannot read it", async ({ request, baseURL }, testInfo) => {
-  test.setTimeout(180000);
   const control = contentControl(request, baseURL);
   const timeline = [];
   const read = pageReader(request, timeline);
@@ -77,9 +75,9 @@ test("/about, /contact, /privacy, /terms, /tools, /meet-the-team and /reviews ke
   };
   try {
     await control({ outage: ["contact", "privacyPolicy", "terms", "tool", "meetTheTeam", "review"] });
-    await wait(61000);
+    await markPages(request);
     for (const [route, text] of Object.entries(expected)) {
-      const trigger = await read(route, "first request after the revalidation window");
+      const trigger = await read(route, "first request after the page mark");
       expect(trigger.status, route).toBe(200);
       expect(trigger.cache, route).toBe("STALE");
       expect(trigger.body, route).toContain(text);
@@ -100,7 +98,6 @@ test("/about, /contact, /privacy, /terms, /tools, /meet-the-team and /reviews ke
 });
 
 test("/contact, /privacy, /terms and /meet-the-team keep their last content when the CMS returns no document", async ({ request, baseURL, browser }, testInfo) => {
-  test.setTimeout(180000);
   const control = contentControl(request, baseURL);
   const timeline = [];
   const read = pageReader(request, timeline);
@@ -112,9 +109,9 @@ test("/contact, /privacy, /terms and /meet-the-team keep their last content when
   };
   try {
     await control({ missing: ["contact", "privacyPolicy", "terms", "meetTheTeam"] });
-    await wait(61000);
+    await markPages(request);
     for (const [route, text] of Object.entries(expected)) {
-      const trigger = await read(route, "first request after the revalidation window");
+      const trigger = await read(route, "first request after the page mark");
       expect(trigger.status, route).toBe(200);
       expect(trigger.cache, route).toBe("STALE");
       expect(trigger.body, route).toContain(text);
@@ -153,7 +150,6 @@ test("/contact, /privacy, /terms and /meet-the-team keep their last content when
 });
 
 test("/faq publishes its own changes while unrelated home content is unavailable", async ({ request, baseURL }, testInfo) => {
-  test.setTimeout(180000);
   const control = contentControl(request, baseURL);
   const timeline = [];
   const read = pageReader(request, timeline);
@@ -161,8 +157,8 @@ test("/faq publishes its own changes while unrelated home content is unavailable
   try {
     await control({ outage: ["hero", "package"] });
     await control({ patch: { _id: "faq", questions: [{ _key: "revalidation-probe", question, answer: "This probe answer shows the FAQ page rebuilt while other content was unavailable." }] } });
-    await wait(61000);
-    const trigger = await read("/faq", "first request after the revalidation window");
+    await markPages(request);
+    const trigger = await read("/faq", "first request after the page mark");
     expect(trigger.status).toBe(200);
     expect(trigger.cache).toBe("STALE");
     await expect.poll(async () => (await read("/faq", "waiting for the rebuilt page")).body.includes(question), { timeout: 20000 }).toBe(true);
@@ -173,7 +169,6 @@ test("/faq publishes its own changes while unrelated home content is unavailable
 });
 
 test("/ and /packages list an offer for every card after CMS price edits without a dollar sign or with a space", async ({ request, baseURL }, testInfo) => {
-  test.setTimeout(180000);
   const control = contentControl(request, baseURL);
   const timeline = [];
   const read = pageReader(request, timeline);
@@ -185,7 +180,7 @@ test("/ and /packages list an offer for every card after CMS price edits without
   try {
     await control({ patch: { _id: "tooling-package-0", price: "84.99" } });
     await control({ patch: { _id: "tooling-package-1", price: "$ 139.95" } });
-    await wait(61000);
+    await markPages(request);
     for (const route of ["/", "/packages"]) {
       expect((await read(route, "first request after the price edit")).status).toBe(200);
       await expect.poll(async () => {
@@ -205,7 +200,6 @@ test("/ and /packages list an offer for every card after CMS price edits without
 });
 
 test("/ rates the service only from CMS reviews with a whole 1-5 star rating after review edits", async ({ request, baseURL }, testInfo) => {
-  test.setTimeout(300000);
   const control = contentControl(request, baseURL);
   const timeline = [];
   const read = pageReader(request, timeline);
@@ -221,7 +215,7 @@ test("/ rates the service only from CMS reviews with a whole 1-5 star rating aft
   });
   const publish = async (reviews, marker) => {
     await control({ patch: { _id: "tooling-proReviewsCarousel", reviews } });
-    await wait(61000);
+    await markPages(request);
     expect((await read("/", `first request after ${marker}`)).status).toBe(200);
     await expect.poll(async () => {
       const page = await read("/", `waiting for ${marker}`);

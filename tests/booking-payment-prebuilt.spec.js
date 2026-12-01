@@ -56,7 +56,7 @@ for (const [route, shapes] of Object.entries(CACHE_SHAPES)) {
       expect(response.status, response.url).toBe(200);
       expect(response.prerender, response.url).toMatch(/^1(, 1)*$/);
       expect(response.cache, response.url).toMatch(/^(HIT|STALE)$/);
-      expect(response.cacheControl, response.url).toMatch(/^s-maxage=60, stale-while-revalidate=\d+$/);
+      expect(response.cacheControl, response.url).toMatch(/^s-maxage=3600, stale-while-revalidate=\d+$/);
       expect(response.body.includes(PROBE), response.url).toBe(false);
       expect(response.body === plain.body, response.url).toBe(true);
     }

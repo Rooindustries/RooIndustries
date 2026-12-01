@@ -28,24 +28,25 @@ const control = async (request, baseURL, data) => {
   expect(response.status()).toBe(200);
 };
 
-const waitForHome = async (request, text) => {
-  await expect.poll(async () => {
-    const response = await request.get("/");
-    return response.status() === 200 && (await response.text()).includes(text);
-  }, { timeout: 85000, intervals: [1000, 3000] }).toBe(true);
+const waitForPages = async (request, texts) => {
+  expect((await request.get("/", { headers: { "x-roo-test-mark-pages": "1" } })).ok()).toBe(true);
+  for (const [route, text] of Object.entries(texts)) {
+    await expect.poll(async () => {
+      const response = await request.get(route);
+      return response.status() === 200 && (await response.text()).includes(text);
+    }, { timeout: 20000, intervals: [1000] }).toBe(true);
+  }
 };
 
 test.beforeAll(async ({ request, baseURL }) => {
-  test.setTimeout(120000);
   await control(request, baseURL, { patch: { _id: "tooling-hero", ...legacyHero(400) } });
   await control(request, baseURL, { patch: { _id: "tooling-proReviewsCarousel", reviews } });
-  await waitForHome(request, "Claim review 0");
+  await waitForPages(request, { "/": "Claim review 0", "/booking": "Why Pay $400 For RAM?", "/payment": "Why Pay $400 For RAM?" });
 });
 
 test.afterAll(async ({ request, baseURL }) => {
-  test.setTimeout(120000);
   await control(request, baseURL, { reset: true });
-  await waitForHome(request, "Fixture Hero Heading One");
+  await waitForPages(request, { "/": "Fixture Hero Heading One", "/booking": "Fixture Hero Heading One", "/payment": "Fixture Hero Heading One" });
 });
 
 test.beforeEach(async ({ context, baseURL }) => {

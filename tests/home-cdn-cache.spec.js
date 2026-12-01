@@ -3,7 +3,7 @@ const fs = require("node:fs/promises");
 const http = require("node:http");
 const { PREBUILT_ROUTES } = require("../src/lib/routes");
 
-const HOME_CACHE = /^s-maxage=60, stale-while-revalidate=\d+$/;
+const HOME_CACHE = /^s-maxage=3600, stale-while-revalidate=\d+$/;
 const HTML = { accept: "text/html" };
 const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
 

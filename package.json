@@ -128,6 +128,7 @@
     "test:benchmarks:revalidation": "cross-env TOOLING_BENCHMARKS_REVALIDATION=1 playwright test tests/benchmarks-revalidation.spec.js --project=chromium",
     "test:image-sizes": "cross-env TOOLING_IMAGE_SIZES=1 playwright test tests/image-sizes.spec.js --project=chromium",
     "test:static:revalidation": "cross-env TOOLING_STATIC_REVALIDATION=1 TOOLING_CLS_CONTENT=1 playwright test tests/static-pages-revalidation.spec.js --project=chromium",
+    "test:pages:timer": "cross-env TOOLING_PAGE_TIMER=1 TOOLING_API_ROUTES=1 playwright test tests/prebuilt-page-timer.spec.js --project=chromium",
     "check:booking-model": "bash scripts/check-booking-model.sh",
     "check:budgets": "node scripts/check-budgets.js",
     "check:budgets:update": "node scripts/check-budgets.js --update",

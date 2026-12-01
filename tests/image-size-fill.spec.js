@@ -430,7 +430,6 @@ test("a live image with no record gets its record and its sizes when the same fi
   expect(recorded.objects.filter(object => !SIZE_FILE.test(object.name))).toEqual(untouched.objects);
   expect(await revisions()).toEqual(published);
 
-  await gate.publish(await gate.document("tooling-hero"), { subtext: "Fixture subtext after the images were uploaded again" });
   for (const { path, image } of places) {
     const stored = await openPage(gate, site, path, image);
     await expect(stored.shown).toHaveAttribute("src", new RegExp(`${PUBLIC_PATH}images/${image.sha1}-w\\d+\\.webp(\\?frame=1)?$`));
@@ -439,7 +438,11 @@ test("a live image with no record gets its record and its sizes when the same fi
     expect(stored.requested.filter(address => address.includes(RESIZE_PATH))).toEqual([]);
   }
 
+  await gate.clearRounds();
+  await gate.rebuild(places.map(({ path }) => path));
   for (const place of places) expect(await uploadAgain(place)).toEqual({ steps: ["upload"], shown: ["Checking file…", "Preparing upload…"], issued: expect.objectContaining({ ok: true, alreadyExists: true, uploadId: null, assetId: place.image.id }) });
+  for (const { path } of places) expect((await request.get(path, { headers: { accept: "text/html" } })).headers()["x-nextjs-cache"], `${path} after the same file is uploaded again`).toBe("STALE");
+  await gate.rebuild(places.map(({ path }) => path));
   expect(await store(request)).toEqual(recorded);
   expect(await revisions()).toEqual(published);
 
