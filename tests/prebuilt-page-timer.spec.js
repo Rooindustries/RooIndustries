@@ -58,6 +58,7 @@ test("a visitor gets every content section from prebuilt output without reading 
     const response = await request.get(`/api/content/${resource}${query}`);
     expect(response.headers()["set-cookie"], resource).toBeUndefined();
     expect(response.headers()["content-type"], resource).toBe("application/json");
+    expect(response.headers()["cache-control"], resource).toBe("public, max-age=0, must-revalidate, s-maxage=3600");
     return { status: response.status(), cache: response.headers()["x-nextjs-cache"] ?? null };
   };
   const context = await browser.newContext({ baseURL, javaScriptEnabled: true });

@@ -17,5 +17,5 @@ export async function GET(_request, context) {
     return entry.error ? contentErrorResponse(entry.error) : contentResponse(entry);
   }
   const body = JSON.stringify({ ok: true, data: entry.data, revision: entry.revision });
-  return new Response(body, { headers: { ...PUBLIC_CONTENT_HEADERS, ETag: entityTag(body) } });
+  return new Response(body, { headers: { ...PUBLIC_CONTENT_HEADERS, "Cache-Control": `public, max-age=0, must-revalidate, s-maxage=${revalidate}`, ETag: entityTag(body) } });
 }

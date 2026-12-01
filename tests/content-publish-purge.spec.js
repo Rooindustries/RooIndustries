@@ -11,7 +11,7 @@ const NO_STORE = "no-store, max-age=0";
 const BROWSER_CACHE = "public, max-age=0, must-revalidate, s-maxage=60";
 const CDN_CACHE = "public, max-age=86400, stale-while-revalidate=31536000";
 const CONTENT_PURGE = { operation: "dangerouslyDeleteByTag", target: ["public-content", "_N_T_/api/content/[resource]/route"], options: null };
-const HOUR_CACHE = "s-maxage=3600";
+const HOUR_CACHE = "public, max-age=0, must-revalidate, s-maxage=3600";
 const PAGE_MARK = { operation: "invalidateByTag", target: "_N_T_/layout", options: null };
 
 const priceOf = async (response) =>
