@@ -1,6 +1,7 @@
 import { CONSENT_KEY, DECLINED_KEY, STORAGES } from "./consentSignals";
 import { CHOICES, keepUnsaved, readConsent } from "./consentChoice";
 import { normalizeLinkReferral } from "./refShape.js";
+import { requestLockWhileShown } from "./clientRequest";
 
 export const CONSENT_EPOCH_KEY = "roo-consent-epoch";
 const FIRST_COOKIE = "roo_attr";
@@ -232,17 +233,13 @@ const ensurePresence = () => {
   if (presenceStarted || hiding || typeof window === "undefined") return;
   presenceStarted = true;
   if (!hasLocks()) return;
-  try {
-    navigator.locks
-      .request(`${TAB_PREFIX}${getTabId()}`, () =>
-        hiding
-          ? undefined
-          : new Promise((resolve) => {
-              releasePresence = resolve;
-            }),
-      )
-      .catch(() => {});
-  } catch {}
+  requestLockWhileShown(`${TAB_PREFIX}${getTabId()}`, () =>
+    hiding
+      ? undefined
+      : new Promise((resolve) => {
+          releasePresence = resolve;
+        }),
+  ).catch(() => {});
 };
 
 const withLock = (name, fn, onLockUnavailable = null) => {
@@ -253,17 +250,10 @@ const withLock = (name, fn, onLockUnavailable = null) => {
     started = true;
     return fn();
   };
-  try {
-    return navigator.locks.request(name, invoke).catch((error) => {
-      if (!started && onLockUnavailable) return onLockUnavailable(error);
-      throw error;
-    });
-  } catch (error) {
-    if (!started && onLockUnavailable) {
-      return Promise.resolve().then(() => onLockUnavailable(error));
-    }
-    return Promise.reject(error);
-  }
+  return requestLockWhileShown(name, invoke).catch((error) => {
+    if (!started && onLockUnavailable) return onLockUnavailable(error);
+    throw error;
+  });
 };
 
 const withBothLocks = (fn) => {
@@ -546,7 +536,7 @@ export const ensureAttributionSync = () => {
   syncWired = true;
   window.addEventListener("pagehide", () => {
     hiding = true;
-    presenceStarted = false;
+    if (releasePresence) presenceStarted = false;
     releasePresence?.();
     releasePresence = null;
     channel?.close();

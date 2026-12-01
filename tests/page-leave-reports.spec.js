@@ -177,6 +177,65 @@ for (const [status, body, disconnectWhileAway] of [
   });
 }
 
+test("a page left while another tab holds the attribution lock comes back from the back/forward cache", async ({
+  playwright,
+  browserName,
+  launchOptions,
+  headless,
+  baseURL,
+}) => {
+  await withBackForwardCache({ playwright, browserName, launchOptions, headless, baseURL }, async (page) => {
+    const otherTab = await page.context().newPage();
+    await otherTab.goto("/contact");
+    const holdAttributionLock = () =>
+      otherTab.evaluate(
+        () =>
+          new Promise((held) => {
+            navigator.locks.request("roo_sales_attribution_cookie", () => {
+              held();
+              return new Promise((release) => {
+                window.releaseAttributionLock = release;
+              });
+            });
+          })
+      );
+    const locks = () =>
+      page.evaluate(async () => {
+        const { held, pending } = await navigator.locks.query();
+        const tab = (lock) => lock.name.startsWith("roo_attr_tab:");
+        return { tabs: held.filter(tab).length, waiting: pending.filter((lock) => !tab(lock)).length, busy: [...held, ...pending].filter((lock) => !tab(lock)).length };
+      });
+    const leaveAndComeBack = async () => {
+      await expect.poll(async () => (await locks()).waiting).toBeGreaterThan(0);
+      await page.goto("/contact");
+      await expect.poll(async () => (await locks()).tabs).toBe(2);
+      await otherTab.evaluate(() => window.releaseAttributionLock());
+      await expect.poll(async () => (await locks()).busy).toBe(0);
+      await page.goBack({ waitUntil: "commit" });
+      await expect.poll(() => page.evaluate(() => window.restoredFromCache === true)).toBe(true);
+    };
+    const cookieBanner = page.getByRole("region", { name: "Cookie choice", exact: true });
+
+    await holdAttributionLock();
+    await page.goto("/terms");
+    await expect(cookieBanner).toBeVisible();
+    await leaveAndComeBack();
+    await expect
+      .poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("sales_attribution"))?.firstTouch?.landingPath))
+      .toBe("/terms");
+    await expect.poll(async () => (await locks()).tabs).toBe(2);
+
+    await page.evaluate(() => {
+      window.restoredFromCache = false;
+    });
+    await holdAttributionLock();
+    await cookieBanner.getByRole("button", { name: "Accept", exact: true }).click();
+    await leaveAndComeBack();
+    await expect(cookieBanner).toBeHidden();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("roo-consent"))).toBe("granted");
+  });
+});
+
 test("a malformed successful response is reported while the visitor stays", async ({ page }) => {
   const server = await startTermsServer((response) => {
     response.writeHead(200, { "content-type": "application/json" });

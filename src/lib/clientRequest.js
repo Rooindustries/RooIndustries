@@ -13,14 +13,31 @@ export const requestDeadline = (timeoutMs = CLIENT_REQUEST_TIMEOUT_MS) => {
 
 let pageHides = 0;
 let currentHide = 0;
+let shown = new AbortController();
+let locksQueried;
 if (typeof window !== "undefined") {
+  locksQueried = navigator.locks?.query().catch(() => {});
   window.addEventListener("pagehide", () => {
     currentHide = ++pageHides;
+    shown.abort();
   });
   window.addEventListener("pageshow", () => {
     currentHide = 0;
+    if (shown.signal.aborted) shown = new AbortController();
   });
 }
+
+export const requestLockWhileShown = async (name, callback) => {
+  await locksQueried;
+  const { signal } = shown;
+  try {
+    return await navigator.locks.request(name, { signal }, callback);
+  } catch (error) {
+    if (error !== signal.reason) throw error;
+    await new Promise((resolve) => window.addEventListener("pageshow", resolve, { once: true }));
+    return requestLockWhileShown(name, callback);
+  }
+};
 
 const fetchFailureMessages = [
   "Failed to fetch",
