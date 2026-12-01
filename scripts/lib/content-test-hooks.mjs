@@ -153,6 +153,7 @@ if (control) {
     if ((failure?.content && [target].flat().includes("public-content")) || (failure?.pages && [target].flat().includes("_N_T_/layout"))) throw Object.assign(new Error("Refresh unavailable."), { code: "FIXTURE_REFRESH_FAILURE" });
     if (testControls?.hangPageMark && [target].flat().includes("_N_T_/layout")) await new Promise(resolve => testControls.holds.add(resolve));
     if (operation === "invalidateByTag" && [target].flat().includes("_N_T_/layout")) marks.at = Date.now();
+    if (operation === "dangerouslyDeleteByTag") for (const tag of [target].flat()) (marks.deleted ||= {})[tag] = Date.now();
     await report("/purges", { operation, target, options: options ?? null, trace: traces.getStore() ?? null });
     if (testControls?.hangContentPurge && [target].flat().includes("public-content")) await new Promise(resolve => testControls.holds.add(resolve));
   };

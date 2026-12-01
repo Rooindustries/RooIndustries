@@ -125,6 +125,9 @@ test("/contact, /privacy, /terms and /meet-the-team keep their last content when
       if (route === "/privacy") expect.soft(after.headings, route).toEqual(["Privacy Policy"]);
       if (route === "/terms") expect.soft(after.headings, route).toEqual(["Terms of Service"]);
     }
+    for (const resource of ["privacy-policy", "terms"]) {
+      await expect.poll(async () => (await (await request.get(`/api/content/${resource}`)).json()).data, { timeout: 20000, message: `${resource} rebuilt without a document` }).toBeNull();
+    }
     const { guardBrowserContext } = await import("../scripts/lib/test-target-safety.mjs");
     const context = await browser.newContext({ javaScriptEnabled: true, serviceWorkers: "block" });
     try {

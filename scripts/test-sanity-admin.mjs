@@ -635,7 +635,8 @@ try {
   modules = {};
   for (const name of ['documents','documents/[id]','documents/[id]/revisions','documents/[id]/revisions/[revisionId]','publish','assets/upload','assets/finalize']) modules[name] = await import(`../app/api/admin/content/${name}/route.js`);
   tools = await import('../app/api/tools/[id]/download/route.js');
-  publicRoute = await import('../app/api/content/[resource]/route.js');
+  const { answerContentRequest } = await import('../src/server/content/publicResponse.js');
+  publicRoute = { GET: async (request, { params }) => answerContentRequest(request, (await params).resource) };
   call = async (name, body, params = {}, key = 'synthetic-admin-key', address = '127.0.0.1') => {
     const method = body === undefined ? 'GET' : 'POST';
     const headers = { 'Content-Type': 'application/json', 'x-forwarded-for': address, ...(key ? { 'x-admin-key': key } : {}) };
