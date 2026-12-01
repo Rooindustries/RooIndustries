@@ -24,7 +24,7 @@ const loadPage = () => {
     assert.doesNotMatch(src, /^\s*(import|export)\b/m, name + " has an import or export this check cannot load");
     body += "const __" + name + " = (() => {\n" + src + "\nreturn { " + exported.join(", ") + " };\n})();\n";
   }
-  return new Function("window", "navigator", "document", "sessionStorage", "setTimeout", "clearTimeout", "Date", body + "return { ...__consent, ...__attributionConsentLock, ...__checkoutStartCount };");
+  return new Function("window", "navigator", "document", "localStorage", "sessionStorage", "setTimeout", "clearTimeout", "Date", body + "return { ...__consent, ...__attributionConsentLock, ...__checkoutStartCount };");
 };
 
 class MemoryStorage {
@@ -156,14 +156,18 @@ const createBrowser = (openPage) => {
         browser.messages = browser.messages.filter((message) => message.channel !== this);
       }
     }
+    const checkWrite = (key) => {
+      if (page.hidden && !page.leaving) browser.problems.push(page.label + " changed " + key + " while it was away");
+      if (["roo-consent", "roo-consent-epoch"].includes(key) && browser.held.get(STATE_LOCK)?.page !== page) browser.problems.push(page.label + " changed " + key + " without the state lock");
+    };
     const sharedStorage = {
       getItem: (key) => browser.local.getItem(key),
       setItem: (key, value) => {
-        if (page.hidden) browser.problems.push(page.label + " wrote " + key + " while it was away");
+        checkWrite(key);
         browser.local.setItem(key, value);
       },
       removeItem: (key) => {
-        if (page.hidden) browser.problems.push(page.label + " removed " + key + " while it was away");
+        checkWrite(key);
         browser.local.removeItem(key);
       },
     };
@@ -190,10 +194,11 @@ const createBrowser = (openPage) => {
         return browser.now;
       }
     }
-    page.api = openPage(win, navigator, document, tab.session, setTimer, clearTimer, PageDate);
-    page.api.ensureAttributionSync();
+    page.api = openPage(win, navigator, document, sharedStorage, tab.session, setTimer, clearTimer, PageDate);
+    page.api.onConsentChange(() => {});
     page.hide = () => {
       page.hidden = true;
+      page.leaving = true;
       win.dispatchEvent(new Event("pagehide"));
     };
     page.show = () => {
@@ -208,11 +213,11 @@ const createBrowser = (openPage) => {
   browser.actions = () => {
     const actions = [];
     for (const page of browser.pages) {
-      if (!page.checked && page.waitingForCheck.length) actions.push(["storage check answers " + page.label, () => page.check()]);
+      if (!page.hidden && !page.checked && page.waitingForCheck.length) actions.push(["storage check answers " + page.label, () => page.check()]);
     }
     for (const request of browser.inflight) actions.push([request.name + " granted to " + request.page.label, () => browser.deliver(request)]);
     if (!actions.length) {
-      for (const query of browser.queries) {
+      for (const query of browser.queries.filter((entry) => !entry.page.hidden)) {
         actions.push(["locks query answers " + query.page.label, () => {
           browser.queries.splice(browser.queries.indexOf(query), 1);
           query.resolve(browser.snapshot());
@@ -261,6 +266,7 @@ const explore = async (scenario) => {
       trace.push(label);
       run();
       await settle();
+      for (const page of browser.pages) page.leaving = false;
       browser.problems.push(...browser.heldWhileAway());
     }
     const problems = [...new Set([...browser.problems, ...scenario.check(browser)])];
@@ -275,6 +281,7 @@ const explore = async (scenario) => {
 
 const tab = (name) => ({ name, session: new MemoryStorage() });
 const consent = (browser) => browser.local.getItem("roo-consent");
+const SIX_HOURS = 6 * 60 * 60 * 1000;
 
 const scenarios = [
   {
@@ -324,6 +331,44 @@ const scenarios = [
       ];
     },
     check: (browser) => (consent(browser) === "granted" ? [] : ["consent ended " + consent(browser) + " instead of the later Accept"]),
+  },
+  {
+    name: "a choice another tab saves between a click and its replay wins over it",
+    async start(browser) {
+      browser.local.setItem("roo-consent", "granted");
+      const release = browser.hold(COOKIE_LOCK);
+      const away = browser.open(tab("A"));
+      const other = browser.open(tab("B"));
+      await settle();
+      away.api.writeConsent("denied");
+      return [
+        [["A leaves", () => away.hide()], ["A comes back", () => away.show()]],
+        [["B accepts again", () => other.api.writeConsent("granted")]],
+        [["the other tab releases the cookie lock", release]],
+      ];
+    },
+    check: (browser) => (consent(browser) === "granted" ? [] : ["consent ended " + consent(browser) + " instead of the later Accept"]),
+  },
+  {
+    name: "Cookie settings clears a choice saved while the clock was ahead",
+    async start(browser) {
+      const page = browser.open(tab("A"));
+      browser.open(tab("B"));
+      await settle();
+      return [
+        [
+          ["A accepts with its clock six hours ahead", () => {
+            browser.now += SIX_HOURS;
+            page.api.writeConsent("granted");
+          }],
+          ["the clock is corrected", () => {
+            browser.now -= SIX_HOURS;
+          }],
+          ["A opens Cookie settings", () => page.api.resetConsent()],
+        ],
+      ];
+    },
+    check: (browser) => (consent(browser) === null ? [] : ["consent stayed " + consent(browser) + " after Cookie settings"]),
   },
   {
     name: "a landing write cut off by leaving, even before the first locks query answers, is kept for the next page in the tab",

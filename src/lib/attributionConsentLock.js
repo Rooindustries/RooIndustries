@@ -4,7 +4,8 @@ import { normalizeLinkReferral } from "./refShape.js";
 import { pageHidden, requestLockWhileShown, runWhileShown } from "./clientRequest";
 
 export const CONSENT_EPOCH_KEY = "roo-consent-epoch";
-const CHOICE_AT_KEY = "roo-consent-chosen-at";
+const CHOICE_KEY = "roo-consent-choice";
+const CLICKS_KEY = "roo-consent-clicks";
 const FIRST_COOKIE = "roo_attr";
 const LAST_COOKIE = "roo_attr_last";
 const SESSION_KEY = "sales_attribution";
@@ -313,20 +314,27 @@ const restoreEpochRaw = (prevRaw) => {
   } catch {}
 };
 
-const readChoiceAt = () => {
+const readSavedChoice = () => {
   try {
-    return Number(window.localStorage.getItem(CHOICE_AT_KEY)) || 0;
+    const saved = JSON.parse(window.localStorage.getItem(CHOICE_KEY) || "null");
+    return isRecord(saved) && Number.isInteger(saved.ticket) && typeof saved.id === "string" ? saved : null;
   } catch {
-    return 0;
+    return null;
   }
 };
 
-const commitSharedTransition = (target, chosenAt) => {
+const takeTicket = () => {
+  let ticket = 1;
+  try {
+    ticket = Math.max(Number(window.localStorage.getItem(CLICKS_KEY)) || 0, readSavedChoice()?.ticket || 0) + 1;
+    window.localStorage.setItem(CLICKS_KEY, String(ticket));
+  } catch {}
+  return ticket;
+};
+
+const commitSharedTransition = (target) => {
   const goal = CHOICES.has(target) ? target : "unset";
   const cur = readEpoch();
-  try {
-    window.localStorage.setItem(CHOICE_AT_KEY, String(chosenAt));
-  } catch {}
   if (readLiveSharedConsent() === goal) {
     return { ok: true, changed: false, epoch: cur, goal };
   }
@@ -754,8 +762,21 @@ export const storeAttributionForConsent = () => {
 
 export const runConsentTransition = (target, announce) => {
   ensureAttributionSync();
-  const chosenAt = Date.now();
-  const newerChoiceSaved = () => readChoiceAt() > chosenAt;
+  const ticket = takeTicket();
+  const id = makeId();
+  const newerChoiceSaved = () => {
+    const saved = readSavedChoice();
+    return Boolean(saved) && (saved.ticket > ticket || (saved.ticket === ticket && saved.id > id));
+  };
+  const commitChoice = (goal) => {
+    const stage = commitSharedTransition(goal);
+    if (stage.ok) {
+      try {
+        window.localStorage.setItem(CHOICE_KEY, JSON.stringify({ ticket, id }));
+      } catch {}
+    }
+    return stage;
+  };
   const keepDecline = () => {
     const now = String(Date.now());
     for (const storage of STORAGES) {
@@ -822,7 +843,7 @@ export const runConsentTransition = (target, announce) => {
   const applyDecline = (deferCookieRemoval = false) => {
     const cookies = readCookiesRaw();
     const merged = mergeAttributionMonotonic(cookies, readLocalSession());
-    const stage = commitSharedTransition(target, chosenAt);
+    const stage = commitChoice(target);
     if (!stage.ok) {
       localFallback(merged, deferCookieRemoval);
       return {
@@ -855,7 +876,7 @@ export const runConsentTransition = (target, announce) => {
       return;
     }
     if (target === "granted") {
-      const stage = commitSharedTransition("granted", chosenAt);
+      const stage = commitChoice("granted");
       if (!stage.ok) {
         localFallback();
         return;
@@ -900,7 +921,7 @@ export const runConsentTransition = (target, announce) => {
           () => {
             started = true;
             if (newerChoiceSaved()) return { stale: true };
-            const next = commitSharedTransition("granted", chosenAt);
+            const next = commitChoice("granted");
             if (!next.ok) {
               localFallback();
               return next;

@@ -362,6 +362,20 @@ test("a landing captured while another tab holds the attribution lock is kept wh
   });
 });
 
+test("Cookie settings still opens after a choice saved while the clock was ahead", async ({ page }) => {
+  await page.goto("/terms");
+  await page.clock.setFixedTime(new Date("2026-12-02T09:00:00Z"));
+  await cookieChoice(page).getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(cookieChoice(page)).toBeHidden();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("roo-consent"))).toBe("granted");
+
+  await page.clock.setFixedTime(new Date("2026-12-01T09:00:00Z"));
+  await page.getByRole("button", { name: "Cookie settings", exact: true }).click();
+  await expect(cookieChoice(page)).toBeVisible();
+  await cookieChoice(page).getByRole("button", { name: "Decline", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("roo-consent"))).toBe("denied");
+});
+
 test("a malformed successful response is reported while the visitor stays", async ({ page }) => {
   const server = await startTermsServer((response) => {
     response.writeHead(200, { "content-type": "application/json" });

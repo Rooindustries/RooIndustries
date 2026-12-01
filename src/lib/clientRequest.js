@@ -30,8 +30,9 @@ if (typeof window !== "undefined") {
 export const pageHidden = new DOMException("The page was hidden.", "AbortError");
 
 export const requestLockWhileShown = async (name, callback) => {
-  await locksQueried;
   const { signal } = shown;
+  if (!signal.aborted) await Promise.race([locksQueried, new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))]);
+  if (signal.aborted) throw pageHidden;
   try {
     return await navigator.locks.request(name, { signal }, callback);
   } catch (error) {
