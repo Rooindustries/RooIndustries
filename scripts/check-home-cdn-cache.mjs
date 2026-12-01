@@ -172,7 +172,8 @@ const triggerRebuild = async (path) => {
     const trigger = await hit(`${path} leak trigger ${attempt}`, `${path}?ref=${leakToken}&gclid=${leakToken}`);
     if (trigger.status !== 200 || trigger.cache === "STALE" || attempt === 3) return { ...trigger, at };
     const age = Number(trigger.age) || 0;
-    await sleep((age < 61 ? 62 - age : 2) * 1000);
+    const life = Number(/s-maxage=(\d+)/.exec(trigger.cacheControl || "")?.[1]) || 0;
+    await sleep((age <= life ? life + 2 - age : 2) * 1000);
   }
 };
 const readRebuilt = async (name, path, headers, since) => {
