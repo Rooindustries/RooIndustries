@@ -140,7 +140,7 @@ for (const route of ["/packages", "/faq", "/about", "/contact", "/privacy", "/te
       }, null, 2),
       contentType: "application/json",
     });
-    if (manifest) expect(manifest.routes[route]?.initialRevalidateSeconds).toBe(60);
+    if (manifest) expect(manifest.routes[route]?.initialRevalidateSeconds).toBe(3600);
     expect(plain.status).toBe(200);
     expect(plain.prerender).toMatch(/^1(, 1)*$/);
     expect(plain.cache).toMatch(/^(HIT|STALE)$/);
@@ -201,7 +201,6 @@ test("/tourney hydrates the prebuilt page with its query string", async ({ page 
 });
 
 test("a background rebuild triggered by a query keeps that query out of every revalidating page", async ({ request }, testInfo) => {
-  test.setTimeout(240000);
   const manifest = await readPrerenderManifest(testInfo);
   test.skip(!manifest, "Needs the build's prerender manifest: run with the test-owned server or NEXT_DIST_DIR.");
   const routes = PREBUILT_ROUTES.filter(route => manifest.routes[route]?.initialRevalidateSeconds);
@@ -210,17 +209,13 @@ test("a background rebuild triggered by a query keeps that query out of every re
     ["page", () => ["GET", {}]],
     ["next-action header", index => [index % 2 ? "HEAD" : "GET", { "next-action": "x" }]],
   ]) {
+    expect((await request.get("/", { headers: { "x-roo-test-mark-pages": "1" } })).ok()).toBe(true);
     results.push(...await Promise.all(routes.map(async (route, index) => {
       const [method, headers] = triggerFor(index);
       const probe = `leakprobe${route.replace(/\W/g, "") || "home"}${Date.now()}`;
-      const deadline = Date.now() + 75000;
-      let trigger = null;
-      while (!trigger && Date.now() < deadline) {
-        const response = await request.fetch(`${route}?ref=${probe}&gclid=${probe}&p=${probe}&c=${probe}&c=${probe}`, { method, headers: { accept: "text/html", ...headers }, maxRedirects: 0 });
-        await response.body();
-        if (response.headers()["x-nextjs-cache"] === "STALE") trigger = { status: response.status(), at: Date.now() };
-        else await wait(1000);
-      }
+      const response = await request.fetch(`${route}?ref=${probe}&gclid=${probe}&p=${probe}&c=${probe}&c=${probe}`, { method, headers: { accept: "text/html", ...headers }, maxRedirects: 0 });
+      await response.body();
+      const trigger = response.headers()["x-nextjs-cache"] === "STALE" ? { status: response.status(), at: Date.now() } : null;
       return { visit, route, method, trigger, ...(await readRebuiltPage(request, route, manifest.routes[route].initialRevalidateSeconds)) };
     })));
   }

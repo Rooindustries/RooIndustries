@@ -6,7 +6,6 @@ const titles = ["Fixture Benchmark Alpha", "Fixture Benchmark Beta"];
 test.skip(process.env.TOOLING_BENCHMARKS_REVALIDATION !== "1", "Needs its own server with a cold content cache: npm run test:benchmarks:revalidation.");
 
 test("/benchmarks keeps its last results when revalidation cannot read the CMS", async ({ request, baseURL }, testInfo) => {
-  test.setTimeout(180000);
   const contentURL = new URL(baseURL);
   contentURL.port = String(fixturePort("TOOLING_CONTENT_PORT"));
   const control = async data => {
@@ -28,8 +27,8 @@ test("/benchmarks keeps its last results when revalidation cannot read the CMS",
   };
   try {
     await control({ outage: true });
-    await new Promise(resolve => setTimeout(resolve, 61000));
-    const trigger = await read("first request after the revalidation window");
+    expect((await request.get("/", { headers: { "x-roo-test-mark-pages": "1" } })).ok()).toBe(true);
+    const trigger = await read("first request after the page mark");
     expect(trigger.status).toBe(200);
     expect(trigger.cache).toBe("STALE");
     expect(trigger.titles).toEqual(titles);

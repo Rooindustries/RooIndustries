@@ -594,9 +594,10 @@ jobs:
             .next-e2e-revalidation-benchmarks/cache/webpack
             .next-e2e-revalidation-static/cache/webpack
             .next-e2e-image-sizes/cache/webpack
+            .next-e2e-pages-timer/cache/webpack
       - uses: ./.github/actions/hold-ports
         with:
-          playwright-ports: "3251 3261 3271"
+          playwright-ports: "3251 3261 3271 3281"
       - name: Run benchmarks revalidation suite
         id: benchmarks-revalidation
         env:
@@ -609,6 +610,12 @@ jobs:
           PW_PORT: "3261"
           PW_SERVER_ID: revalidation-static
         run: xvfb-run -a npm run test:static:revalidation -- --output=test-results/static-revalidation
+      - name: Run prebuilt page timer suite
+        if: ${{ !cancelled() }}
+        env:
+          PW_PORT: "3281"
+          PW_SERVER_ID: pages-timer
+        run: xvfb-run -a npm run test:pages:timer -- --output=test-results/pages-timer
       - name: Run stored image sizes suite
         if: ${{ !cancelled() }}
         env:
@@ -631,6 +638,7 @@ jobs:
             .next-e2e-revalidation-benchmarks/cache/webpack
             .next-e2e-revalidation-static/cache/webpack
             .next-e2e-image-sizes/cache/webpack
+            .next-e2e-pages-timer/cache/webpack
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

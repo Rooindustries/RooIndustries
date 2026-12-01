@@ -14,7 +14,7 @@ if (control) {
   const schedule = globalThis.setTimeout;
   globalThis.setTimeout = (callback, ms, ...args) => {
     const timer = schedule(callback, ms, ...args);
-    if (refreshControls.getStore()?.publish && [5000, 60000].includes(ms)) scheduledRounds.add(timer);
+    if (refreshControls.getStore()?.refreshes && [5000, 60000].includes(ms)) scheduledRounds.add(timer);
     return timer;
   };
   const emit = http.Server.prototype.emit;
@@ -45,10 +45,6 @@ if (control) {
       testControls.pageStoreHolds.clear();
       rest[0].writeHead(200); rest[0].end("ok"); return true;
     }
-    if (request?.headers?.["x-roo-test-mark-pages"] === "1") {
-      globalThis[Symbol.for("roo.test.pageMarks")].at = Date.now();
-      rest[0].writeHead(200); rest[0].end("ok"); return true;
-    }
     const trace = request?.headers?.["x-roo-test-trace"];
     if (typeof trace === "string" && (request?.headers?.["x-roo-test-fail-content-purge"] === "1" || request?.headers?.["x-roo-test-fail-page-mark"] === "1")) {
       failures.set(trace, { content: request.headers["x-roo-test-fail-content-purge"] === "1", pages: request.headers["x-roo-test-fail-page-mark"] === "1" });
@@ -74,7 +70,7 @@ if (control) {
       hangContentPurge: request?.headers?.["x-roo-test-hang-content-purge"] === "1",
       hangPageMark: request?.headers?.["x-roo-test-hang-page-mark"] === "1",
       holds: new Set(),
-      publish: request?.method === "POST" && request?.url?.split("?")[0] === "/api/admin/content/publish",
+      refreshes: request?.method === "POST" && ["/api/admin/content/publish", "/api/admin/content/assets/upload", "/api/admin/content/assets/finalize"].includes(request?.url?.split("?")[0]),
     };
     if (typeof trace === "string" && (requestControls.hangContentPurge || requestControls.hangPageMark)) activeControls.set(trace, requestControls);
     if (typeof trace === "string" && request?.headers?.["x-roo-test-hold-page-store"] === "1") testControls.pageStoreHolds.add(trace);

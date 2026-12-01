@@ -79,8 +79,9 @@ const env = withNodeOption({
   ROO_TEST_HOST: testHost,
   NEXT_DIST_DIR: dist,
   TOOLING_NETWORK_GUARD: "1",
+  NEXT_CACHE_HANDLER_PATH: fileURLToPath(new URL("../tests/fixtures/stale-mark-cache-handler.cjs", import.meta.url)),
   ...(clockFile ? { TOOLING_CLOCK_FILE: clockFile } : {}),
-}, "--import", fileURLToPath(new URL("./lib/test-target-safety.mjs", import.meta.url)), ...(apiRoutes ? [fileURLToPath(new URL("../tests/fixtures/server-clock.mjs", import.meta.url))] : []));
+}, "--import", fileURLToPath(new URL("./lib/test-target-safety.mjs", import.meta.url)), fileURLToPath(new URL("../tests/fixtures/page-marks.mjs", import.meta.url)), ...(apiRoutes ? [fileURLToPath(new URL("../tests/fixtures/server-clock.mjs", import.meta.url))] : []));
 if (monitoringStartup) Object.assign(env, { NODE_ENV: "production", VERCEL: "1", VERCEL_ENV: "production", NEXT_PUBLIC_SENTRY_DSN: "false" });
 const next = path.resolve("node_modules/next/dist/bin/next");
 const development = process.env.TOOLING_DEV_SERVER === "1";

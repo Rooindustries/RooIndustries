@@ -6,8 +6,6 @@ const config = JSON.parse(readFileSync("vercel.json", "utf8"));
 const { functions } = config;
 assert.deepEqual(config.regions, ["dub1"], "Default function region must be dub1");
 assert.deepEqual(functions["app/api/downloads/file/route.js"]?.regions, ["iad1"], "File download region must be iad1");
-assert.equal(functions["app/api/admin/content/publish/route.js"]?.maxDuration, 90, "Content publish must allow its final refresh");
-assert.ok(Object.keys(functions).indexOf("app/api/admin/content/publish/route.js") < Object.keys(functions).indexOf("app/api/admin/content/**/*"), "The publish route must come before the content glob because the first matching entry decides the function's settings");
 for (const pattern of [
   "app/api/admin/content/**/*",
   "app/api/admin/referral-creators/route.js",
@@ -27,8 +25,16 @@ const routeFiles = (directory) => readdirSync(directory, { withFileTypes: true }
   const file = join(directory, entry.name);
   return entry.isDirectory() ? routeFiles(file) : /^(?:route|page)\.(?:js|jsx|ts|tsx)$/.test(entry.name) ? [file] : [];
 });
+const refreshCallers = [];
 for (const file of routeFiles("app")) {
-  assert.doesNotMatch(readFileSync(file, "utf8"), /\bpreferredRegion\b/, `${file} declares preferredRegion`);
+  const source = readFileSync(file, "utf8");
+  assert.doesNotMatch(source, /\bpreferredRegion\b/, `${file} declares preferredRegion`);
+  if (/\brefreshPublicContent\(/.test(source)) refreshCallers.push({ file, exported: Number(/export const maxDuration = (\d+);/.exec(source)?.[1]) });
+}
+assert.ok(refreshCallers.length >= 3, "The public refresh callers were not found");
+for (const { file, exported } of refreshCallers) {
+  const settings = Object.entries(functions).find(([pattern]) => matchesGlob(file, pattern))?.[1];
+  assert.ok((settings?.maxDuration ?? exported) >= 90, `${file} must allow its final refresh: the first matching vercel.json entry or the route sets maxDuration to at least 90`);
 }
 const routes = [
   ...routeFiles("app/api/admin/content"),

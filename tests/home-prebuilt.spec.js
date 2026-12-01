@@ -24,21 +24,26 @@ const record = async (testInfo, name, value) => {
   await testInfo.attach(name, { path: artifact, contentType: "application/json" });
 };
 
-const sleepUntil = (time) => new Promise((resolve) => setTimeout(resolve, Math.max(0, time - Date.now())));
-
 const fetchHome = async (request, path = "/", headers = { accept: "text/html" }) => {
   const response = await request.get(path, { headers, maxRedirects: 0 });
   return { path, status: response.status(), cache: response.headers()["x-nextjs-cache"] ?? null, body: await response.text(), at: Date.now() };
 };
 
-const untilHomeStale = async (request, path = "/") => {
-  const deadline = Date.now() + 75000;
-  while (Date.now() < deadline) {
-    const home = await fetchHome(request, path);
-    if (home.cache === "STALE") return home;
-    await sleepUntil(Date.now() + 1000);
-  }
-  throw new Error("The home page never went stale.");
+const markPages = async (request) => {
+  expect((await request.get("/", { headers: { "x-roo-test-mark-pages": "1" } })).ok()).toBe(true);
+};
+
+const markedHome = async (request, path = "/") => {
+  await markPages(request);
+  const home = await fetchHome(request, path);
+  expect(home.cache, `first request for ${path} after the page mark`).toBe("STALE");
+  return home;
+};
+
+const rebuiltHome = async (request) => {
+  let home;
+  await expect.poll(async () => (home = await fetchHome(request)).cache, { timeout: 20000 }).toBe("HIT");
+  return home;
 };
 
 const contentControl = async (request, baseURL, body) => {
@@ -94,7 +99,7 @@ test("the home page is served as a prebuilt page that ignores the query string",
     ],
     identical: firstBody === secondBody,
   });
-  if (ownsServer) expect(manifest.routes["/"]?.initialRevalidateSeconds).toBe(60);
+  if (ownsServer) expect(manifest.routes["/"]?.initialRevalidateSeconds).toBe(3600);
   expect(home.status()).toBe(200);
   expect(home.headers()["x-nextjs-prerender"]).toMatch(/^1(, 1)*$/);
   expect(home.headers()["x-nextjs-cache"]).toMatch(/^(HIT|STALE)$/);
@@ -232,10 +237,8 @@ test("closing booking opened from a referral link returns to the same link", asy
 
 test.describe("rebuilds of the prebuilt home page", () => {
   test("a rebuild triggered by a query never bakes that query into the shared page", async ({ request }, testInfo) => {
-    test.slow();
-    const trigger = await untilHomeStale(request, "/?ref=leakprobe&gclid=leakprobe");
-    await sleepUntil(trigger.at + 3000);
-    const html = await fetchHome(request);
+    const trigger = await markedHome(request, "/?ref=leakprobe&gclid=leakprobe");
+    const html = await rebuiltHome(request);
     const rsc = await fetchHome(request, "/", { rsc: "1" });
     await record(testInfo, "home-leak", {
       trigger: { path: trigger.path, cache: trigger.cache },
@@ -247,46 +250,42 @@ test.describe("rebuilds of the prebuilt home page", () => {
   });
 
   test("a rebuild reads content changed in the backend even while the content cache is warm", async ({ request, baseURL }, testInfo) => {
-    test.slow();
     const marker = `Backend hero ${Date.now()}`;
     const timeline = [];
     try {
-      const regenerated = await untilHomeStale(request);
+      const regenerated = await markedHome(request);
       timeline.push({ step: "previous rebuild", at: regenerated.at });
-      await sleepUntil(regenerated.at + 61000);
+      await rebuiltHome(request);
       const warm = await request.get("/thank-you", { headers: { accept: "text/html" } });
       expect(warm.ok()).toBe(true);
       timeline.push({ step: "content cache refilled by another page", at: Date.now() });
       await contentControl(request, baseURL, { patch: { _id: "tooling-hero", headingLine1: marker } });
       timeline.push({ step: "backend changed", at: Date.now() });
+      await markPages(request);
       const trigger = await fetchHome(request);
       timeline.push({ step: "rebuild triggered", at: trigger.at, cache: trigger.cache });
-      await sleepUntil(trigger.at + 3000);
-      const after = await fetchHome(request);
+      const after = await rebuiltHome(request);
       timeline.push({ step: "after rebuild", at: after.at, cache: after.cache, hasMarker: after.body.includes(marker) });
       await record(testInfo, "home-backend-change", { marker, timeline });
       expect(trigger.cache).toBe("STALE");
       expect(after.body).toContain(marker);
     } finally {
       await contentControl(request, baseURL, { reset: true });
-      const restore = await untilHomeStale(request);
-      await sleepUntil(restore.at + 3000);
-      const restored = await fetchHome(request);
+      await markedHome(request);
+      const restored = await rebuiltHome(request);
       await record(testInfo, "home-backend-restore", { cache: restored.cache, hasMarker: restored.body.includes(marker) });
       expect(restored.body).not.toContain(marker);
     }
   });
 
   test("a content outage during a rebuild keeps serving the previous home page", async ({ request, baseURL }, testInfo) => {
-    test.slow();
     const before = await fetchHome(request);
     expect(before.body).toContain("Fixture Hero Heading One");
     expect(before.body).toContain("Performance Vertex Overhaul");
     try {
       await contentControl(request, baseURL, { outage: true });
-      const trigger = await untilHomeStale(request);
-      await sleepUntil(trigger.at + 3000);
-      const after = await fetchHome(request);
+      const trigger = await markedHome(request);
+      const after = await rebuiltHome(request);
       await record(testInfo, "home-outage", {
         trigger: { cache: trigger.cache },
         after: { cache: after.cache, hero: after.body.includes("Fixture Hero Heading One"), packages: after.body.includes("Performance Vertex Overhaul") },
@@ -295,6 +294,8 @@ test.describe("rebuilds of the prebuilt home page", () => {
       expect(after.body).toContain("Performance Vertex Overhaul");
     } finally {
       await contentControl(request, baseURL, { reset: true });
+      await markedHome(request);
+      await rebuiltHome(request);
     }
   });
 });
