@@ -117,7 +117,7 @@ export default config;
   await symlink(join(root, 'node_modules'), join(work, 'node_modules'), 'dir');
   for (const [target, source] of [['app/monitoring-fixture/page.jsx', 'monitoring-page.jsx'],
     ['app/api/monitoring-fixture/route.js', 'monitoring-route.js'],
-    ['app/api/payment/monitoring-fixture/route.js', 'monitoring-payment-route.js']]) {
+    ['app/api/payment/monitoring-fixture/[case]/route.js', 'monitoring-payment-route.js']]) {
     await mkdir(dirname(join(work, target)), { recursive: true });
     await cp(join(root, 'scripts/fixtures', source), join(work, target));
   }
@@ -170,7 +170,8 @@ export function GET() { throw new Error('Fixture edge error'); }
     }
     return values;
   });
-  const hasError = (rows, message) => events(rows).some(event => event.exception?.values?.some(value => value.value === message));
+  const errorEvents = (rows, message) => events(rows).filter(event => event.exception?.values?.some(value => value.value === message));
+  const hasError = (rows, message) => errorEvents(rows, message).length > 0;
   const compiledFiles = async (server, file) => {
     const code = await readFile(join(server, file), 'utf8');
     const chunks = code.match(/\.X\(0,\[([\d,]*)\]/)?.[1].split(',').filter(Boolean) ?? [];
@@ -188,7 +189,7 @@ export function GET() { throw new Error('Fixture edge error'); }
     }
     const matches = received.slice(from).filter(row => hasError([row], message));
     const settled = Math.max(...entries.map(entry => entry.at));
-    return { status: response.status, events: matches.length, handedToWaitUntil: matches.every(row => row.at <= settled), raw: matches.map(row => row.body).join('\n') };
+    return { status: response.status, events: errorEvents(matches, message), handedToWaitUntil: matches.every(row => row.at <= settled), raw: matches.map(row => row.body).join('\n') };
   };
   try {
     execFileSync(probe, [], { env: environment({ ROO_SOURCEMAPS_NETWORK_LOG: controlLog }) });
@@ -293,17 +294,20 @@ export function GET() { throw new Error('Fixture edge error'); }
         if (mode.enabled) {
           const fixtureFailure = failure => fetch(`${content}/__fixture`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ failure }) });
           const deliveries = [
-            ['payment-thrown', '/api/payment/monitoring-fixture', undefined, 'Fixture payment uncaught', 500],
-            ['payment-handled', '/api/payment/monitoring-fixture?handled=1', undefined, 'Fixture payment handled', 500],
-            ['route-thrown', '/api/monitoring-fixture', undefined, 'Fixture server uncaught', 500],
-            ['route-handled', '/api/holdSlot', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ startTimeUTC: '2099-01-12T10:00:00.000Z', packageTitle: 'Performance Vertex' }) }, 'Slot hold failed', 500, 'settings'],
-            ['after-handled', '/api/bookingAvailability', undefined, 'Commerce metric recording failed', 200, 'metric_write'],
+            { name: 'payment-thrown', path: '/api/payment/monitoring-fixture/thrown', message: 'Fixture payment uncaught', status: 500, transaction: 'GET /api/payment/monitoring-fixture/[case]' },
+            { name: 'payment-handled', path: '/api/payment/monitoring-fixture/handled?handled=1', message: 'Fixture payment handled', status: 500, transaction: 'GET /api/payment/monitoring-fixture/[case]' },
+            { name: 'payment-start-handled', path: '/api/payment/start', init: { method: 'POST', headers: { Origin: site, 'Content-Type': 'application/json' }, body: JSON.stringify({ startTimeUTC: '2099-01-12T10:00:00.000Z', packageTitle: 'Performance Vertex' }) }, message: 'Durable rate limiter unavailable', status: 503, failure: 'limiter', transaction: 'POST /api/payment/[action]', tags: { error_code: 'FIXTURE_LIMITER_UNAVAILABLE', error_status: '0' } },
+            { name: 'route-thrown', path: '/api/monitoring-fixture', message: 'Fixture server uncaught', status: 500, transaction: 'GET /api/monitoring-fixture' },
+            { name: 'route-handled', path: '/api/holdSlot', init: { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ startTimeUTC: '2099-01-12T10:00:00.000Z', packageTitle: 'Performance Vertex' }) }, message: 'Slot hold failed', status: 500, failure: 'settings', transaction: 'POST /api/holdSlot' },
+            { name: 'after-handled', path: '/api/bookingAvailability', message: 'Commerce metric recording failed', status: 200, failure: 'metric_write', transaction: 'GET /api/bookingAvailability' },
           ];
-          for (const [name, path, init, message, status, failure] of deliveries) {
+          for (const { name, path, init, message, status, failure, transaction, tags } of deliveries) {
             if (failure) await fixtureFailure(failure);
             const delivered = await reportedDelivery(`${mode.name}-${name}`, path, init, message);
             if (failure) await fixtureFailure('');
-            check(`${mode.name}: ${name} reaches the sink once inside a waitUntil task`, [delivered.status, delivered.events, delivered.handedToWaitUntil], [status, 1, true]);
+            check(`${mode.name}: ${name} reaches the sink once inside a waitUntil task`, [delivered.status, delivered.events.length, delivered.handedToWaitUntil], [status, 1, true]);
+            check(`${mode.name}: ${name} keeps its parameterized route as the transaction`, delivered.events[0]?.transaction, transaction);
+            if (tags) check(`${mode.name}: ${name} keeps its tags`, { error_code: delivered.events[0]?.tags?.error_code, error_status: delivered.events[0]?.tags?.error_status }, tags);
             check(`${mode.name}: ${name} report carries no private error text`, /Fixture private|Synthetic/.test(delivered.raw), false);
           }
         }

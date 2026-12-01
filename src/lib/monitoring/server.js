@@ -1,4 +1,5 @@
-import { captureException, flush, httpIntegration, init } from "@sentry/nextjs";
+import { captureException, flush, getIsolationScope, httpIntegration, init, withScope } from "@sentry/nextjs";
+import { workAsyncStorage } from "next/dist/server/app-render/work-async-storage.external.js";
 import { isProductionDeployment } from "./deployment.mjs";
 import {
   NO_DATA_COLLECTION,
@@ -46,7 +47,12 @@ export function startServerMonitoring(value) {
         }
       } catch {}
       report.stack = [`${report.name}: ${message}`, ...frames].join("\n");
-      captureException(report, { tags: { error_code: metadata.code, error_status: String(metadata.status) } });
+      const work = workAsyncStorage.getStore();
+      const method = getIsolationScope().getScopeData().sdkProcessingMetadata.normalizedRequest?.method;
+      withScope((scope) => {
+        if (work?.page.endsWith("/route") && method) scope.setTransactionName(`${method} ${work.route}`);
+        captureException(report, { tags: { error_code: metadata.code, error_status: String(metadata.status) } });
+      });
       globalThis[Symbol.for("@vercel/request-context")]?.get?.()?.waitUntil?.(flush(2000));
     } catch {}
   };
