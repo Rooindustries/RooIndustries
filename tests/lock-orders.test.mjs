@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 
-const MODULES = ["consentSignals", "consentChoice", "refShape", "clientRequest", "attributionConsentLock", "consent", "checkoutStartCount"];
+const MODULES = ["consentSignals", "consentChoice", "refShape", "lockWhileShown", "attributionConsentLock", "consent", "checkoutStartCount"];
 const COOKIE_LOCK = "roo_sales_attribution_cookie";
 const STATE_LOCK = "roo_consent_state_lock";
 const COUNTED_LOCK = "roo-checkouts-counted";
@@ -43,7 +43,7 @@ class MemoryStorage {
 }
 
 const createBrowser = (openPage) => {
-  const browser = { now: Date.parse("2026-12-01T00:00:00Z"), pages: [], held: new Map(), queues: new Map(), inflight: [], queries: [], messages: [], channels: new Set(), cookies: new Map(), local: new MemoryStorage(), problems: [], nextRequest: 1 };
+  const browser = { now: Date.parse("2026-12-01T00:00:00Z"), pages: [], held: new Map(), queues: new Map(), inflight: [], queries: [], messages: [], channels: new Set(), cookies: new Map(), local: new MemoryStorage(), problems: [], nextRequest: 1, writes: 0, failingWrite: 0, saved: [] };
   const queueFor = (name) => {
     if (!browser.queues.has(name)) browser.queues.set(name, []);
     return browser.queues.get(name);
@@ -105,7 +105,7 @@ const createBrowser = (openPage) => {
     pending: [...browser.queues.values()].flat().map((request) => ({ name: request.name, clientId: String(request.page.id) })),
   });
   browser.open = (tab, { checked = true } = {}) => {
-    const page = { id: browser.pages.length + 1, label: tab.name + browser.pages.filter((other) => other.tab === tab).length, tab, hidden: false, checked, waitingForCheck: [], timers: [], listeners: new Map() };
+    const page = { id: browser.pages.length + 1, label: tab.name + browser.pages.filter((other) => other.tab === tab).length, tab, hidden: false, view: null, announced: [], checked, waitingForCheck: [], timers: [], listeners: new Map() };
     const win = new EventTarget();
     page.window = win;
     page.check = () => {
@@ -133,7 +133,10 @@ const createBrowser = (openPage) => {
         const name = pair.slice(0, pair.indexOf("="));
         const value = pair.slice(pair.indexOf("=") + 1);
         if (attributes.some((part) => /^max-age=0$/i.test(part))) browser.cookies.delete(name);
-        else browser.cookies.set(name, value);
+        else {
+          if (page.view) browser.problems.push(page.label + " set the " + name + " cookie from a view that missed other tabs' writes");
+          browser.cookies.set(name, value);
+        }
       },
     });
     class Channel {
@@ -156,19 +159,25 @@ const createBrowser = (openPage) => {
         browser.messages = browser.messages.filter((message) => message.channel !== this);
       }
     }
-    const checkWrite = (key) => {
+    const checkWrite = (key, value = null) => {
       if (page.hidden && !page.leaving) browser.problems.push(page.label + " changed " + key + " while it was away");
+      if (page.view && ((key === "roo-consent" && value === "granted") || key === COUNTED_LOCK)) browser.problems.push(page.label + " wrote " + key + " " + value + " from a view that missed other tabs' writes");
       if (["roo-consent", "roo-consent-epoch"].includes(key) && browser.held.get(STATE_LOCK)?.page !== page) browser.problems.push(page.label + " changed " + key + " without the state lock");
     };
     const sharedStorage = {
-      getItem: (key) => browser.local.getItem(key),
+      getItem: (key) => (page.view || browser.local).getItem(key),
       setItem: (key, value) => {
-        checkWrite(key);
+        checkWrite(key, String(value));
+        browser.writes += 1;
+        if (browser.writes === browser.failingWrite) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
         browser.local.setItem(key, value);
+        page.view?.setItem(key, value);
+        if (key === "roo-consent") browser.saved.push({ page: page.label, value: String(value) });
       },
       removeItem: (key) => {
         checkWrite(key);
         browser.local.removeItem(key);
+        page.view?.removeItem(key);
       },
     };
     Object.assign(win, {
@@ -195,11 +204,14 @@ const createBrowser = (openPage) => {
       }
     }
     page.api = openPage(win, navigator, document, sharedStorage, tab.session, setTimer, clearTimer, PageDate);
-    page.api.onConsentChange(() => {});
+    page.api.onConsentChange((value) => page.announced.push(value));
+    page.api.onConsentReset(() => page.announced.push("unset"));
     page.hide = () => {
       page.hidden = true;
       page.leaving = true;
-      win.dispatchEvent(new Event("pagehide"));
+      const event = new Event("pagehide");
+      Object.defineProperty(event, "persisted", { value: true });
+      win.dispatchEvent(event);
     };
     page.show = () => {
       page.hidden = false;
@@ -216,6 +228,11 @@ const createBrowser = (openPage) => {
       if (!page.hidden && !page.checked && page.waitingForCheck.length) actions.push(["storage check answers " + page.label, () => page.check()]);
     }
     for (const request of browser.inflight) actions.push([request.name + " granted to " + request.page.label, () => browser.deliver(request)]);
+    for (const page of browser.pages) {
+      if (page.view && !page.hidden) actions.push(["other tabs' writes reach " + page.label, () => {
+        page.view = null;
+      }]);
+    }
     if (!actions.length) {
       for (const query of browser.queries.filter((entry) => !entry.page.hidden)) {
         actions.push(["locks query answers " + query.page.label, () => {
@@ -236,6 +253,12 @@ const createBrowser = (openPage) => {
     }
     return actions;
   };
+  browser.ready = async () => {
+    for (const page of browser.pages) page.check();
+    await settle();
+    for (const query of browser.queries.splice(0)) query.resolve(browser.snapshot());
+    await settle();
+  };
   browser.heldWhileAway = () =>
     [...browser.held.values()].filter((request) => request.page?.hidden).map((request) => request.name + " held by " + request.page.label + " while it was away");
   return browser;
@@ -243,7 +266,7 @@ const createBrowser = (openPage) => {
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-const explore = async (scenario) => {
+const explore = async (scenario, failingWrite = 0) => {
   const openPage = loadPage();
   const choices = [];
   let orders = 0;
@@ -252,6 +275,8 @@ const explore = async (scenario) => {
     const browser = createBrowser(openPage);
     const steps = await scenario.start(browser);
     await settle();
+    browser.writes = 0;
+    browser.failingWrite = failingWrite;
     const chains = steps.map((chain) => [...chain]);
     const trace = [];
     for (let depth = 0; ; depth++) {
@@ -266,12 +291,15 @@ const explore = async (scenario) => {
       trace.push(label);
       run();
       await settle();
-      for (const page of browser.pages) page.leaving = false;
+      for (const page of browser.pages) {
+        if (page.leaving) page.view = new MemoryStorage(new Map(browser.local.entries));
+        page.leaving = false;
+      }
       browser.problems.push(...browser.heldWhileAway());
     }
     const problems = [...new Set([...browser.problems, ...scenario.check(browser)])];
     orders += 1;
-    if (problems.length && failures.length < 3) failures.push(trace.join(" > ") + "\n  => " + problems.join("; "));
+    if (problems.length && failures.length < 3) failures.push((failingWrite ? "write " + failingWrite + " fails: " : "") + trace.join(" > ") + "\n  => " + problems.join("; "));
     while (choices.length && choices[choices.length - 1].index + 1 >= choices[choices.length - 1].count) choices.pop();
     if (!choices.length) break;
     choices[choices.length - 1].index += 1;
@@ -281,6 +309,7 @@ const explore = async (scenario) => {
 
 const tab = (name) => ({ name, session: new MemoryStorage() });
 const consent = (browser) => browser.local.getItem("roo-consent");
+const declinedBy = (browser, label) => browser.saved.some(({ page, value }) => page === label && value === "denied");
 const SIX_HOURS = 6 * 60 * 60 * 1000;
 
 const scenarios = [
@@ -290,7 +319,7 @@ const scenarios = [
       const release = browser.hold(COOKIE_LOCK);
       const away = browser.open(tab("A"));
       const other = browser.open(tab("B"));
-      await settle();
+      await browser.ready();
       away.api.writeConsent("granted");
       return [
         [["A leaves", () => away.hide()], ["A comes back", () => away.show()]],
@@ -306,7 +335,7 @@ const scenarios = [
       const release = browser.hold(STATE_LOCK);
       const away = browser.open(tab("A"));
       const other = browser.open(tab("B"));
-      await settle();
+      await browser.ready();
       away.api.writeConsent("denied");
       return [
         [["A leaves", () => away.hide()]],
@@ -317,12 +346,12 @@ const scenarios = [
     check: (browser) => (consent(browser) === "granted" ? [] : ["consent ended " + consent(browser) + " instead of the later Accept"]),
   },
   {
-    name: "the same page coming back after its Decline was cut off still ends on the later Accept",
+    name: "a Decline cut off by leaving is applied when the page comes back, even over an Accept another tab saved meanwhile",
     async start(browser) {
       const release = browser.hold(STATE_LOCK);
       const away = browser.open(tab("A"));
       const other = browser.open(tab("B"));
-      await settle();
+      await browser.ready();
       away.api.writeConsent("denied");
       return [
         [["A leaves", () => away.hide()], ["A comes back", () => away.show()]],
@@ -330,16 +359,16 @@ const scenarios = [
         [["the other tab releases the state lock", release]],
       ];
     },
-    check: (browser) => (consent(browser) === "granted" ? [] : ["consent ended " + consent(browser) + " instead of the later Accept"]),
+    check: (browser) => (declinedBy(browser, "A0") ? [] : ["A's Decline was never applied"]),
   },
   {
-    name: "a choice another tab saves between a click and its replay wins over it",
+    name: "a Decline cut off by leaving is applied when the page comes back, even after another tab accepts again",
     async start(browser) {
       browser.local.setItem("roo-consent", "granted");
       const release = browser.hold(COOKIE_LOCK);
       const away = browser.open(tab("A"));
       const other = browser.open(tab("B"));
-      await settle();
+      await browser.ready();
       away.api.writeConsent("denied");
       return [
         [["A leaves", () => away.hide()], ["A comes back", () => away.show()]],
@@ -347,14 +376,29 @@ const scenarios = [
         [["the other tab releases the cookie lock", release]],
       ];
     },
-    check: (browser) => (consent(browser) === "granted" ? [] : ["consent ended " + consent(browser) + " instead of the later Accept"]),
+    check: (browser) => (declinedBy(browser, "A0") ? [] : ["A's Decline was never applied"]),
+  },
+  {
+    name: "an Accept cut off by leaving writes nothing when the page comes back, and the page follows the saved choice",
+    async start(browser) {
+      const release = browser.hold(COOKIE_LOCK);
+      const away = browser.open(tab("A"));
+      browser.open(tab("B"));
+      await browser.ready();
+      away.api.writeConsent("granted");
+      return [[["A leaves", () => away.hide()], ["the other tab releases the cookie lock", release], ["A comes back", () => away.show()]]];
+    },
+    check: (browser) => [
+      ...(browser.saved.length ? ["the cut-off Accept saved " + browser.saved.map(({ value }) => value).join(", ")] : []),
+      ...(browser.pages[0].announced.at(-1) === "unset" ? [] : ["A did not show the banner again after coming back"]),
+    ],
   },
   {
     name: "Cookie settings clears a choice saved while the clock was ahead",
     async start(browser) {
       const page = browser.open(tab("A"));
       browser.open(tab("B"));
-      await settle();
+      await browser.ready();
       return [
         [
           ["A accepts with its clock six hours ahead", () => {
@@ -369,6 +413,23 @@ const scenarios = [
       ];
     },
     check: (browser) => (consent(browser) === null ? [] : ["consent stayed " + consent(browser) + " after Cookie settings"]),
+  },
+  {
+    name: "a Decline another tab saved is never overridden by a replay, whichever storage write fails",
+    failingWrites: 12,
+    async start(browser) {
+      const release = browser.hold(COOKIE_LOCK);
+      const away = browser.open(tab("A"));
+      const other = browser.open(tab("B"));
+      await browser.ready();
+      away.api.writeConsent("granted");
+      return [
+        [["A leaves", () => away.hide()], ["A comes back", () => away.show()]],
+        [["B declines", () => other.api.writeConsent("denied")]],
+        [["the other tab releases the cookie lock", release]],
+      ];
+    },
+    check: (browser) => (browser.saved.some(({ value }) => value === "denied") && consent(browser) !== "denied" ? ["the saved Decline was overridden: consent ended " + consent(browser)] : []),
   },
   {
     name: "a landing write cut off by leaving, even before the first locks query answers, is kept for the next page in the tab",
@@ -392,7 +453,7 @@ const scenarios = [
     },
   },
   {
-    name: "the checkout counter never claims or holds its lock while the page is away and claims once it is back",
+    name: "the checkout counter never claims or holds its lock while the page is away and has claimed by the time it leaves",
     async start(browser) {
       const release = browser.hold(COUNTED_LOCK);
       const page = browser.open(tab("A"), { checked: false });
@@ -408,7 +469,13 @@ const scenarios = [
 
 for (const scenario of scenarios) {
   test(scenario.name, async () => {
-    const { orders, failures } = await explore(scenario);
+    let orders = 0;
+    const failures = [];
+    for (let failingWrite = 0; failingWrite <= (scenario.failingWrites || 0); failingWrite++) {
+      const result = await explore(scenario, failingWrite);
+      orders += result.orders;
+      failures.push(...result.failures.slice(0, 3 - failures.length));
+    }
     assert.ok(orders > 1);
     process.stdout.write("# " + orders + " orders: " + scenario.name + "\n");
     assert.deepEqual(failures, [], orders + " orders, broken:\n" + failures.join("\n"));

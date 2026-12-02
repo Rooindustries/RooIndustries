@@ -13,44 +13,14 @@ export const requestDeadline = (timeoutMs = CLIENT_REQUEST_TIMEOUT_MS) => {
 
 let pageHides = 0;
 let currentHide = 0;
-let shown = new AbortController();
-let locksQueried;
 if (typeof window !== "undefined") {
-  locksQueried = navigator.locks?.query().catch(() => {});
   window.addEventListener("pagehide", () => {
     currentHide = ++pageHides;
-    shown.abort();
   });
   window.addEventListener("pageshow", () => {
     currentHide = 0;
-    if (shown.signal.aborted) shown = new AbortController();
   });
 }
-
-export const pageHidden = new DOMException("The page was hidden.", "AbortError");
-
-export const requestLockWhileShown = async (name, callback) => {
-  const { signal } = shown;
-  if (!signal.aborted) await Promise.race([locksQueried, new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))]);
-  if (signal.aborted) throw pageHidden;
-  try {
-    return await navigator.locks.request(name, { signal }, callback);
-  } catch (error) {
-    throw signal.aborted ? pageHidden : error;
-  }
-};
-
-export const runWhileShown = async (task, onHidden) => {
-  const { signal } = shown;
-  try {
-    return await task();
-  } catch (error) {
-    if (!signal.aborted) throw error;
-    onHidden?.();
-    if (shown.signal.aborted) await new Promise((resolve) => window.addEventListener("pageshow", resolve, { once: true }));
-    return runWhileShown(task, onHidden);
-  }
-};
 
 const fetchFailureMessages = [
   "Failed to fetch",

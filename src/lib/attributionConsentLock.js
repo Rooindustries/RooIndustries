@@ -1,11 +1,9 @@
 import { CONSENT_KEY, DECLINED_KEY, STORAGES } from "./consentSignals";
 import { CHOICES, keepUnsaved, readConsent } from "./consentChoice";
 import { normalizeLinkReferral } from "./refShape.js";
-import { pageHidden, requestLockWhileShown, runWhileShown } from "./clientRequest";
+import { pageFrozen, pageHidden, requestLockWhileShown, runWhileShown, whenShown } from "./lockWhileShown";
 
 export const CONSENT_EPOCH_KEY = "roo-consent-epoch";
-const CHOICE_KEY = "roo-consent-choice";
-const CLICKS_KEY = "roo-consent-clicks";
 const FIRST_COOKIE = "roo_attr";
 const LAST_COOKIE = "roo_attr_last";
 const SESSION_KEY = "sales_attribution";
@@ -235,15 +233,15 @@ const ensurePresence = () => {
   if (presenceStarted || hiding || typeof window === "undefined") return;
   presenceStarted = true;
   if (!hasLocks()) return;
-  runWhileShown(() =>
+  try {
     requestLockWhileShown(`${TAB_PREFIX}${getTabId()}`, () =>
       hiding
         ? undefined
         : new Promise((resolve) => {
             releasePresence = resolve;
           }),
-    ),
-  ).catch(() => {});
+    ).catch(() => {});
+  } catch {}
 };
 
 const withLock = (name, fn, onLockUnavailable = null) => {
@@ -314,24 +312,6 @@ const restoreEpochRaw = (prevRaw) => {
   } catch {}
 };
 
-const readSavedChoice = () => {
-  try {
-    const saved = JSON.parse(window.localStorage.getItem(CHOICE_KEY) || "null");
-    return isRecord(saved) && Number.isInteger(saved.ticket) && typeof saved.id === "string" ? saved : null;
-  } catch {
-    return null;
-  }
-};
-
-const takeTicket = () => {
-  let ticket = 1;
-  try {
-    ticket = Math.max(Number(window.localStorage.getItem(CLICKS_KEY)) || 0, readSavedChoice()?.ticket || 0) + 1;
-    window.localStorage.setItem(CLICKS_KEY, String(ticket));
-  } catch {}
-  return ticket;
-};
-
 const commitSharedTransition = (target) => {
   const goal = CHOICES.has(target) ? target : "unset";
   const cur = readEpoch();
@@ -372,15 +352,17 @@ const commitSharedTransition = (target) => {
 const discoverPeers = async () => {
   ensurePresence();
   const peers = new Set();
-  if (!navigator.locks?.query || hiding) return peers;
+  if (!navigator.locks?.query || pageFrozen()) return peers;
   let onHide;
   try {
     const self = `${TAB_PREFIX}${getTabId()}`;
     const state = await Promise.race([
       navigator.locks.query(),
       new Promise((resolve) => {
-        onHide = resolve;
-        window.addEventListener("pagehide", resolve);
+        onHide = (event) => {
+          if (event.persisted) resolve();
+        };
+        window.addEventListener("pagehide", onHide);
       }),
     ]);
     for (const lock of state?.held || []) {
@@ -395,7 +377,7 @@ const discoverPeers = async () => {
 };
 
 const getChannel = () => {
-  if (hiding || typeof window === "undefined" || typeof window.BroadcastChannel !== "function") {
+  if (typeof window === "undefined" || typeof window.BroadcastChannel !== "function" || pageFrozen()) {
     return null;
   }
   if (!channel) {
@@ -432,8 +414,11 @@ const waitPeers = (expectedPeers, type, reqId) => {
       done = true;
       clearTimeout(timer);
       handlers.delete(onMsg);
-      window.removeEventListener("pagehide", finish);
+      window.removeEventListener("pagehide", onHide);
       resolve(out);
+    };
+    const onHide = (event) => {
+      if (event.persisted) finish();
     };
     const onMsg = (msg) => {
       const pid = msg.type === type && msg.requestId === reqId && msg.tabId ? String(msg.tabId) : "";
@@ -443,7 +428,7 @@ const waitPeers = (expectedPeers, type, reqId) => {
       if (!left.size) finish();
     };
     handlers.add(onMsg);
-    window.addEventListener("pagehide", finish);
+    window.addEventListener("pagehide", onHide);
     timer = setTimeout(finish, PEER_WAIT_MS);
   });
 };
@@ -487,7 +472,7 @@ const readLocalSession = () => {
 const handlePeerMessage = (msg) => {
   const type = String(msg.type || "");
   if (type === "collect_session_attribution" && msg.requestId) {
-    runWhileShown(() => withLock(STATE_LOCK, () => {
+    withLock(STATE_LOCK, () => {
       const own = readLocalSession();
       const capturedAt = typeof own?.lastTouch?.capturedAt === "string" ? own.lastTouch.capturedAt : "";
       contributed.set(String(msg.requestId), capturedAt);
@@ -497,11 +482,11 @@ const handlePeerMessage = (msg) => {
         tabId: getTabId(),
         attribution: own,
       });
-    })).catch(() => {});
+    }).catch(() => {});
     return;
   }
   if (type === "session_attribution_promoted") {
-    runWhileShown(() => withLock(STATE_LOCK, () => {
+    withLock(STATE_LOCK, () => {
       const epoch = readEpoch();
       if (
         readLiveSharedConsent() !== "granted" ||
@@ -535,11 +520,11 @@ const handlePeerMessage = (msg) => {
         tabId: myId,
         consentEpoch: epoch,
       });
-    })).catch(() => {});
+    }).catch(() => {});
     return;
   }
   if (type === "sync_declined_attribution") {
-    runWhileShown(() => withLock(STATE_LOCK, () => {
+    withLock(STATE_LOCK, () => {
       const live = readLiveSharedConsent();
       const epoch = readEpoch();
       if (live === "granted" || msg.targetConsent !== live || msg.consentEpoch !== epoch) return;
@@ -559,7 +544,7 @@ const handlePeerMessage = (msg) => {
         tabId: getTabId(),
         consentEpoch: epoch,
       });
-    })).catch(() => {});
+    }).catch(() => {});
   }
 };
 
@@ -568,7 +553,7 @@ export const ensureAttributionSync = () => {
   syncWired = true;
   window.addEventListener("pagehide", () => {
     hiding = true;
-    if (releasePresence) presenceStarted = false;
+    presenceStarted = false;
     releasePresence?.();
     releasePresence = null;
     channel?.close();
@@ -618,7 +603,7 @@ const runQueueThawPromotion = (onMerged) => {
   ensureAttributionSync();
   if (thawQueued) return Promise.resolve();
   thawQueued = true;
-  return runWhileShown(() => withBothLocks(() => {
+  return withBothLocks(() => {
     if (!cookiesAllowed()) return;
     const session = mergeAttributionMonotonic(readSessionRaw(), unsavedFallback);
     const merged = session ? mergeAttributionMonotonic(readCookiesRaw(), session) : null;
@@ -631,7 +616,7 @@ const runQueueThawPromotion = (onMerged) => {
     if (!Number.isFinite(currentMs) || !Number.isFinite(mergedMs) || currentMs <= mergedMs) {
       writeSessionRaw(null);
     }
-  }))
+  })
     .catch(() => {})
     .finally(() => {
       thawQueued = false;
@@ -685,14 +670,12 @@ export const writeStoredAttribution = (value, onCommitted) => {
   const seq = pendingWriteSeq;
   pendingWrite = mergeAttributionMonotonic(normalized, pendingWrite) || normalized;
   window.__rooAttrOverlay = pendingWrite;
-  runWhileShown(
-    () =>
-      withBothLocks(() => {
-        if (runWriteSync(normalized, rememberMerged)) onCommitted?.();
-      }),
-    () => saveSessionOrFallback(mergeAttributionMonotonic(normalized, readSessionRaw())),
-  )
-    .catch(() => {})
+  withBothLocks(() => {
+    if (runWriteSync(normalized, rememberMerged)) onCommitted?.();
+  })
+    .catch((error) => {
+      if (error === pageHidden) saveSessionOrFallback(mergeAttributionMonotonic(normalized, readSessionRaw()));
+    })
     .finally(() => {
       if (pendingWriteSeq === seq) {
         pendingWrite = null;
@@ -762,21 +745,6 @@ export const storeAttributionForConsent = () => {
 
 export const runConsentTransition = (target, announce) => {
   ensureAttributionSync();
-  const ticket = takeTicket();
-  const id = makeId();
-  const newerChoiceSaved = () => {
-    const saved = readSavedChoice();
-    return Boolean(saved) && (saved.ticket > ticket || (saved.ticket === ticket && saved.id > id));
-  };
-  const commitChoice = (goal) => {
-    const stage = commitSharedTransition(goal);
-    if (stage.ok) {
-      try {
-        window.localStorage.setItem(CHOICE_KEY, JSON.stringify({ ticket, id }));
-      } catch {}
-    }
-    return stage;
-  };
   const keepDecline = () => {
     const now = String(Date.now());
     for (const storage of STORAGES) {
@@ -843,7 +811,7 @@ export const runConsentTransition = (target, announce) => {
   const applyDecline = (deferCookieRemoval = false) => {
     const cookies = readCookiesRaw();
     const merged = mergeAttributionMonotonic(cookies, readLocalSession());
-    const stage = commitChoice(target);
+    const stage = commitSharedTransition(target);
     if (!stage.ok) {
       localFallback(merged, deferCookieRemoval);
       return {
@@ -871,12 +839,8 @@ export const runConsentTransition = (target, announce) => {
     };
   };
   const runUnlocked = () => {
-    if (newerChoiceSaved()) {
-      followSavedChoice();
-      return;
-    }
     if (target === "granted") {
-      const stage = commitChoice("granted");
+      const stage = commitSharedTransition("granted");
       if (!stage.ok) {
         localFallback();
         return;
@@ -913,15 +877,14 @@ export const runConsentTransition = (target, announce) => {
   };
 
   if (target === "granted") {
-    return runWhileShown(() => withLock(
+    return withLock(
       COOKIE_LOCK,
       async () => {
         const stage = await withLock(
           STATE_LOCK,
           () => {
             started = true;
-            if (newerChoiceSaved()) return { stale: true };
-            const next = commitChoice("granted");
+            const next = commitSharedTransition("granted");
             if (!next.ok) {
               localFallback();
               return next;
@@ -931,10 +894,6 @@ export const runConsentTransition = (target, announce) => {
           },
           fallbackIfNotStarted,
         );
-        if (stage?.stale) {
-          followSavedChoice();
-          return;
-        }
         if (!stage || !stage.ok) return;
         if (!stage.changed) {
           if (readSessionRaw() || pendingWrite || unsavedFallback || memory) {
@@ -985,7 +944,9 @@ export const runConsentTransition = (target, announce) => {
         announce("granted");
       },
       fallbackIfNotStarted,
-    )).catch(() => {});
+    ).catch((error) => {
+      if (error === pageHidden) return whenShown().then(followSavedChoice);
+    });
   }
 
   return runWhileShown(() => withLock(
@@ -995,15 +956,11 @@ export const runConsentTransition = (target, announce) => {
         STATE_LOCK,
         () => {
           started = true;
-          return newerChoiceSaved() ? { stale: true } : applyDecline(true);
+          return applyDecline(true);
         },
         fallbackIfNotStarted,
       );
       if (!stage) return;
-      if (stage.stale) {
-        followSavedChoice();
-        return;
-      }
       const handoffValue = stage.changed ? stage.merged : stage.cookies;
       await handoffAndRemoveCookies(handoffValue, stage.live, stage.epoch, stage.changed);
       announce(target);

@@ -1,4 +1,4 @@
-import { requestLockWhileShown, runWhileShown } from "./clientRequest";
+import { requestLockWhileShown } from "./lockWhileShown";
 
 const COUNTED_KEY = "roo-checkouts-counted";
 const KEPT_MS = 30 * 24 * 60 * 60 * 1000;
@@ -30,6 +30,6 @@ export const countCheckoutStart = async (data, provider) => {
   const orderId = String(data?.providerPayload?.orderId || "").trim();
   if (!orderId) return created;
   const claim = () => claimCheckout(`${provider}:${orderId}`);
-  const claimed = navigator.locks ? await runWhileShown(() => requestLockWhileShown(COUNTED_KEY, claim)).catch(claim) : claim();
+  const claimed = navigator.locks ? await requestLockWhileShown(COUNTED_KEY, claim).catch(claim) : claim();
   return claimed ?? created;
 };
