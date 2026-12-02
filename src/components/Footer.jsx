@@ -3,13 +3,16 @@ import { Link } from "react-router-dom";
 import { FaDiscord } from "react-icons/fa";
 import PaymentMethods from "./PaymentMethods";
 import { scrollWindowTo } from "../lib/scrollWindowTo";
-import { CONSENT_KEY } from "../lib/consentSignals";
 
 const openCookieSettings = () => {
   try {
-    window.sessionStorage.setItem(CONSENT_KEY, "unset");
-  } catch {}
-  return import("../lib/consent").then(({ resetConsent }) => resetConsent());
+    sessionStorage.setItem("roo-consent", "unset");
+  } catch {
+    try {
+      localStorage.removeItem("roo-consent");
+    } catch {}
+  }
+  return import("../lib/consent").then((consent) => consent.resetConsent());
 };
 
 export default function Footer() {

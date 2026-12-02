@@ -12,7 +12,7 @@ const made = [];
 const granted = () => readConsent() === "granted";
 
 export const snapRawAttr = () => {
-  const r = { g: granted() && readSharedConsent() === "granted", s: "", p: "", c: "", o: window.__rooAttrOverlay || null };
+  const r = { g: readSharedConsent() === "granted", s: "", p: "", c: "", o: window.__rooAttrOverlay || null };
   try { r.s = sessionStorage.getItem("sales_attribution") || ""; } catch {}
   try { r.p = sessionStorage.getItem("roo_pending_arrival_touch") || ""; } catch {}
   try { r.c = document.cookie || ""; } catch {}
@@ -73,6 +73,6 @@ if (typeof window !== "undefined") {
     countedPath = null;
     made.length = 0;
   });
-  window.addEventListener("pageshow", ({ persisted }) => persisted && loadPostHog());
+  window.addEventListener("pageshow", (event) => event.persisted && loadPostHog());
   for (const name of [CONSENT_EVENT, CONSENT_RESET_EVENT]) window.addEventListener(name, () => follow(true));
 }

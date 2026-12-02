@@ -645,7 +645,7 @@ export const readStoredAttribution = () => {
   if (typeof window === "undefined") return memory;
   const overlay =
     mergeAttributionMonotonic(pendingWrite, unsavedFallback) || pendingWrite || unsavedFallback;
-  if (!cookiesAllowed()) {
+  if (readLiveSharedConsent() !== "granted") {
     const session = readSessionRaw();
     return mergeAttributionMonotonic(session, overlay) || session || overlay || memory;
   }
@@ -748,18 +748,32 @@ export const storeAttributionForConsent = () => {
 
 export const choiceInFlight = () => choicesInFlight > 0;
 
+export const readTabChoice = () => {
+  try {
+    return window.sessionStorage.getItem(CONSENT_KEY);
+  } catch {
+    return null;
+  }
+};
+
 const keepInTab = (value) => {
+  let kept = true;
   try {
     window.sessionStorage.setItem(CONSENT_KEY, value);
-  } catch {}
+  } catch {
+    kept = false;
+  }
   keepUnsaved(value);
+  return kept;
 };
 
 export const runConsentTransition = (target, announce) => {
   ensureAttributionSync();
   const request = ++choicesRequested;
   const latest = () => request === choicesRequested;
-  if (target !== "granted") keepInTab(target);
+  const inTab = target !== "granted" && keepInTab(target);
+  if (target !== "granted" && !inTab) writeSharedChoice(target);
+  const live = () => (inTab ? readTabChoice() : readLiveSharedConsent()) === target;
   const keepDecline = () => {
     const now = String(Date.now());
     for (const storage of STORAGES) {
@@ -965,7 +979,9 @@ export const runConsentTransition = (target, announce) => {
         STATE_LOCK,
         () => {
           started = true;
-          return applyDecline(true);
+          if (live()) return applyDecline(true);
+          announce(readConsent());
+          return null;
         },
         fallbackIfNotStarted,
       );

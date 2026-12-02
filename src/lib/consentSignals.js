@@ -23,12 +23,12 @@ export const declinedSince = () => {
 
 export const followChoices = (callback) => {
   for (const name of [CONSENT_EVENT, CONSENT_RESET_EVENT, "storage"]) {
-    window.addEventListener(name, ({ key = CONSENT_KEY, newValue, detail }) => {
-      if (key !== CONSENT_KEY && key !== null) return;
-      const declined = (newValue ?? detail) !== "granted";
+    window.addEventListener(name, (event) => {
+      if ((event.key ?? CONSENT_KEY) !== CONSENT_KEY) return;
+      const declined = (event.newValue ?? event.detail) !== "granted";
       if (declined) declinedAt = Date.now();
       callback(declined);
     });
   }
-  window.addEventListener("pageshow", ({ persisted }) => persisted && callback());
+  window.addEventListener("pageshow", (event) => event.persisted && callback());
 };
