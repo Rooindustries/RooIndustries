@@ -1358,15 +1358,16 @@ test("Cookie settings and leaving at once while another tab holds the state lock
   context,
 }) => {
   await page.goto("/packages");
-  await declineCookies(page);
+  await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(banner(page)).toBeHidden();
   const stateLock = await holdStateLock(context);
 
   await openCookieSettings(page);
   await stateLock.queued();
   await leaveForContact(page);
-  await stateLock.release();
 
   await expect(banner(page)).toBeVisible();
+  await stateLock.release();
   await expect.poll(() => storedChoice(page)).toBeNull();
 });
 
