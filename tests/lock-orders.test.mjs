@@ -226,7 +226,7 @@ const createBrowser = (openPage) => {
     browser.pages.push(page);
     return page;
   };
-  browser.actions = () => {
+  browser.actions = (all) => {
     const actions = [];
     for (const page of browser.pages) {
       if (!page.hidden && !page.checked && page.waitingForCheck.length) actions.push(["storage check answers " + page.label, () => page.check()]);
@@ -237,7 +237,7 @@ const createBrowser = (openPage) => {
         page.view = null;
       }]);
     }
-    if (!actions.length) {
+    if (all || !actions.length) {
       for (const query of browser.queries.filter((entry) => !entry.page.hidden)) {
         actions.push(["locks query answers " + query.page.label, () => {
           browser.queries.splice(browser.queries.indexOf(query), 1);
@@ -245,12 +245,12 @@ const createBrowser = (openPage) => {
         }]);
       }
     }
-    if (!actions.length && browser.messages.length) {
+    if ((all || !actions.length) && browser.messages.length) {
       actions.push(["messages delivered", () => {
         for (const { channel, data } of browser.messages.splice(0)) channel.target.dispatchEvent(new MessageEvent("message", { data }));
       }]);
     }
-    if (!actions.length) {
+    if (all || !actions.length) {
       for (const page of browser.pages) {
         if (!page.hidden && page.timers.length) actions.push(["timer in " + page.label, () => page.timers.shift().run()]);
       }
@@ -276,43 +276,69 @@ const createBrowser = (openPage) => {
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-const explore = async (scenario, failingWrite = 0) => {
+const SEED = 1164;
+const WALKS = 100000;
+
+const randomPick = (seed) => {
+  let state = seed;
+  return (count) => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    return (state >>> 0) % count;
+  };
+};
+
+const runOrder = async (scenario, openPage, failingWrite, all, choose) => {
+  const browser = createBrowser(openPage);
+  const steps = await scenario.start(browser);
+  await settle();
+  browser.writes = 0;
+  browser.failingWrite = failingWrite;
+  const chains = steps.map((chain) => [...chain]);
+  const trace = [];
+  for (let depth = 0; ; depth++) {
+    const enabled = [...browser.actions(all)];
+    for (const chain of chains) if (chain.length) enabled.push(chain[0]);
+    if (!enabled.length) break;
+    const [label, run] = enabled[choose(enabled.length, depth)];
+    const chain = chains.find((entry) => entry[0]?.[0] === label && entry[0][1] === run);
+    if (chain) chain.shift();
+    browser.now += 1;
+    trace.push(label);
+    run();
+    await settle();
+    for (const page of browser.pages) {
+      if (page.leaving) page.view = new MemoryStorage(new Map(browser.local.entries));
+      page.leaving = false;
+    }
+    browser.problems.push(...browser.heldWhileAway());
+  }
+  const problems = [...new Set([...browser.problems, ...browser.listenersLeft(), ...scenario.check(browser)])];
+  return problems.length ? trace.join(" > ") + "\n  => " + problems.join("; ") : "";
+};
+
+const explore = async (scenario, failingWrite, walks) => {
   const openPage = loadPage();
+  const prefix = failingWrite ? "write " + failingWrite + " fails: " : "";
   const choices = [];
   let orders = 0;
   const failures = [];
   for (;;) {
-    const browser = createBrowser(openPage);
-    const steps = await scenario.start(browser);
-    await settle();
-    browser.writes = 0;
-    browser.failingWrite = failingWrite;
-    const chains = steps.map((chain) => [...chain]);
-    const trace = [];
-    for (let depth = 0; ; depth++) {
-      const enabled = [...browser.actions()];
-      for (const chain of chains) if (chain.length) enabled.push(chain[0]);
-      if (!enabled.length) break;
-      if (depth >= choices.length) choices.push({ index: 0, count: enabled.length });
-      const [label, run] = enabled[choices[depth].index];
-      const chain = chains.find((entry) => entry[0]?.[0] === label && entry[0][1] === run);
-      if (chain) chain.shift();
-      browser.now += 1;
-      trace.push(label);
-      run();
-      await settle();
-      for (const page of browser.pages) {
-        if (page.leaving) page.view = new MemoryStorage(new Map(browser.local.entries));
-        page.leaving = false;
-      }
-      browser.problems.push(...browser.heldWhileAway());
-    }
-    const problems = [...new Set([...browser.problems, ...browser.listenersLeft(), ...scenario.check(browser)])];
+    const failure = await runOrder(scenario, openPage, failingWrite, false, (count, depth) => {
+      if (depth >= choices.length) choices.push({ index: 0, count });
+      return choices[depth].index;
+    });
     orders += 1;
-    if (problems.length && failures.length < 3) failures.push((failingWrite ? "write " + failingWrite + " fails: " : "") + trace.join(" > ") + "\n  => " + problems.join("; "));
+    if (failure && failures.length < 3) failures.push(prefix + failure);
     while (choices.length && choices[choices.length - 1].index + 1 >= choices[choices.length - 1].count) choices.pop();
     if (!choices.length) break;
     choices[choices.length - 1].index += 1;
+  }
+  const pick = randomPick(SEED);
+  for (let walk = 1; walk <= walks; walk++) {
+    const failure = await runOrder(scenario, openPage, failingWrite, true, pick);
+    if (failure && failures.length < 3) failures.push("seed " + SEED + ", random order " + walk + ": " + prefix + failure);
   }
   return { orders, failures };
 };
@@ -542,13 +568,15 @@ for (const scenario of scenarios) {
   test(scenario.name, async () => {
     let orders = 0;
     const failures = [];
-    for (let failingWrite = 0; failingWrite <= (scenario.failingWrites || 0); failingWrite++) {
-      const result = await explore(scenario, failingWrite);
+    const runs = (scenario.failingWrites || 0) + 1;
+    const walks = Math.ceil(WALKS / runs);
+    for (let failingWrite = 0; failingWrite < runs; failingWrite++) {
+      const result = await explore(scenario, failingWrite, walks);
       orders += result.orders;
       failures.push(...result.failures.slice(0, 3 - failures.length));
     }
     assert.ok(orders > 1);
-    process.stdout.write("# " + orders + " orders: " + scenario.name + "\n");
+    process.stdout.write("# " + orders + " orders and " + runs * walks + " random orders: " + scenario.name + "\n");
     assert.deepEqual(failures, [], orders + " orders, broken:\n" + failures.join("\n"));
   });
 }
