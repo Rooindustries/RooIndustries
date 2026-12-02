@@ -450,7 +450,7 @@ test("going back after a cut-off Accept keeps a Decline this tab saved while sto
     await page.goto("/terms");
     await expect(cookieChoice(page)).toBeVisible();
     await expect.poll(() => busyLocks(firstHolder)).toBe(0);
-    await firstHolder.evaluate(() => {
+    await page.evaluate(() => {
       let fits = 0;
       let fails = 8 * 1024 * 1024;
       while (fits + 1 < fails) {
