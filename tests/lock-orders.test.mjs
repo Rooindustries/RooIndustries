@@ -306,7 +306,11 @@ const runOrder = async (scenario, openPage, failingWrite, all, choose) => {
     if (chain) chain.shift();
     browser.now += 1;
     trace.push(label);
-    run();
+    try {
+      run();
+    } catch (error) {
+      browser.problems.push(label + " threw " + error);
+    }
     await settle();
     for (const page of browser.pages) {
       if (page.leaving) page.view = new MemoryStorage(new Map(browser.local.entries));
