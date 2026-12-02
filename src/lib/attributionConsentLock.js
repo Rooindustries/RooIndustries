@@ -783,10 +783,6 @@ export const runConsentTransition = (target, announce) => {
     } catch {}
     keepUnsaved(targetChoice);
   };
-  const followSavedChoice = () => {
-    clearLocalOverride();
-    announce(readConsent());
-  };
   const promoteGrantedAttribution = (replies = []) => {
     let merged = mergeAttributionMonotonic(readCookiesRaw(), readSessionRaw());
     merged = mergeAttributionMonotonic(merged, pendingWrite);
@@ -945,7 +941,7 @@ export const runConsentTransition = (target, announce) => {
       },
       fallbackIfNotStarted,
     ).catch((error) => {
-      if (error === pageHidden) return whenShown().then(followSavedChoice);
+      if (error === pageHidden) return whenShown().then(() => announce(readConsent()));
     });
   }
 

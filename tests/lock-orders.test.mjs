@@ -394,6 +394,32 @@ const scenarios = [
     ],
   },
   {
+    name: "a cookie cleanup cut off by leaving still runs when the page comes back",
+    async start(browser) {
+      const touch = { capturedAt: "2026-11-30T00:00:00.000Z", landingPath: "/", creatorCode: "earlier" };
+      const cookie = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+      browser.local.setItem("roo-consent", "denied");
+      browser.cookies.set("roo_attr", cookie({ version: 2, journeyId: "cookie-journey", firstTouch: touch }));
+      browser.cookies.set("roo_attr_last", cookie({ journeyId: "cookie-journey", lastTouch: touch }));
+      browser.cookies.set("_fbp", "fb.1.1.1");
+      const release = browser.hold(COOKIE_LOCK);
+      const page = browser.open(tab("A"));
+      await browser.ready();
+      page.api.storeAttributionForConsent();
+      return [
+        [["A leaves", () => page.hide()], ["A comes back", () => page.show()]],
+        [["the other tab releases the cookie lock", release]],
+      ];
+    },
+    check: (browser) => {
+      const kept = JSON.parse(browser.pages[0].tab.session.getItem("sales_attribution") || "null");
+      return [
+        ...(browser.cookies.size ? ["cookies still set after A came back with consent declined: " + [...browser.cookies.keys()].join(", ")] : []),
+        ...(kept?.firstTouch?.creatorCode === "earlier" ? [] : ["the cookie journey was not kept in the tab"]),
+      ];
+    },
+  },
+  {
     name: "Cookie settings clears a choice saved while the clock was ahead",
     async start(browser) {
       const page = browser.open(tab("A"));

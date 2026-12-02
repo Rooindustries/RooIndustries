@@ -435,6 +435,65 @@ test("going back keeps a Decline another tab saved near the storage limit", asyn
   });
 });
 
+test("going back after a cut-off Accept keeps a Decline this tab saved while storage was full", async ({
+  playwright,
+  browserName,
+  launchOptions,
+  headless,
+  baseURL,
+}) => {
+  await withBackForwardCache({ playwright, browserName, launchOptions, headless, baseURL }, async (page) => {
+    const firstHolder = await page.context().newPage();
+    const secondHolder = await page.context().newPage();
+    await firstHolder.goto("/contact");
+    await secondHolder.goto("/contact");
+    await page.goto("/terms");
+    await expect(cookieChoice(page)).toBeVisible();
+    await expect.poll(() => busyLocks(firstHolder)).toBe(0);
+    await firstHolder.evaluate(() => {
+      let fits = 0;
+      let fails = 8 * 1024 * 1024;
+      while (fits + 1 < fails) {
+        const size = Math.floor((fits + fails) / 2);
+        try {
+          localStorage.setItem("storage-filler", "x".repeat(size));
+          fits = size;
+        } catch {
+          fails = size;
+        }
+      }
+    });
+    const waiting = async () => (await lockWork(firstHolder)).pending.length;
+
+    await holdLock(firstHolder, "roo_sales_attribution_cookie");
+    await cookieChoice(page).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect.poll(waiting).toBe(1);
+    const secondHeld = holdLock(secondHolder, "roo_sales_attribution_cookie");
+    await expect.poll(waiting).toBe(2);
+    await cookieChoice(page).getByRole("button", { name: "Accept", exact: true }).click();
+    await expect.poll(waiting).toBe(3);
+    await firstHolder.evaluate(() => window.releaseHeldLock());
+    await secondHeld;
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem("roo-consent"))).toBe("denied");
+    await expect(cookieChoice(page)).toBeHidden();
+    await page.evaluate(() => {
+      window.choicesAfterBack = [];
+      window.addEventListener("roo-consent-change", (event) => window.choicesAfterBack.push(event.detail));
+      window.addEventListener("roo-consent-reset", () => window.choicesAfterBack.push("unset"));
+    });
+    await page.goto("/contact");
+    await expect(page.locator("main h1").first()).toBeVisible();
+
+    await page.goBack({ waitUntil: "commit" });
+    await expect.poll(() => page.evaluate(() => window.restoredFromCache === true)).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.choicesAfterBack.length)).toBeGreaterThan(0);
+    expect(await page.evaluate(() => window.choicesAfterBack)).toEqual(["denied"]);
+    expect(await page.evaluate(() => sessionStorage.getItem("roo-consent"))).toBe("denied");
+    await expect(cookieChoice(page)).toBeHidden();
+    await secondHolder.evaluate(() => window.releaseHeldLock());
+  });
+});
+
 test("a malformed successful response is reported while the visitor stays", async ({ page }) => {
   const server = await startTermsServer((response) => {
     response.writeHead(200, { "content-type": "application/json" });
