@@ -333,6 +333,16 @@ test("a Decline cut off by leaving does not hold up another tab's Accept and sti
         return held.includes("roo_sales_attribution_cookie") && pending.includes("roo_consent_state_lock");
       })
       .toBe(true);
+    let releaseConsentCode;
+    const consentCodeHeld = new Promise((resolve) => {
+      releaseConsentCode = resolve;
+    });
+    await page.route("**/_next/static/chunks/**", async (route) => {
+      const response = await route.fetch();
+      const body = await response.text();
+      if (body.includes("roo_consent_state_lock")) await consentCodeHeld;
+      await route.fulfill({ response, body }).catch(() => {});
+    });
     await page.goto("/contact");
     await expect(page.locator("main h1").first()).toBeVisible();
     await holder.evaluate(() => window.releaseHeldLock());
@@ -349,6 +359,7 @@ test("a Decline cut off by leaving does not hold up another tab's Accept and sti
     await expect.poll(() => otherTab.evaluate(() => localStorage.getItem("roo-consent"))).toBe("denied");
     await expect.poll(attributionCookies).toBe(0);
     await expect(cookieChoice(otherTab)).toBeHidden();
+    releaseConsentCode();
   });
 });
 

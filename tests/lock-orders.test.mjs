@@ -602,7 +602,8 @@ const scenarios = [
     ],
   },
   {
-    name: "a Cookie settings reset clicked while a Decline waits survives leaving after that Decline lands",
+    name: "a Cookie settings reset clicked while a Decline waits survives leaving after that Decline lands, whichever storage write fails",
+    failingWrites: 6,
     async start(browser) {
       const release = browser.hold(STATE_LOCK);
       const visitorTab = tab("A");
@@ -619,7 +620,7 @@ const scenarios = [
       ];
     },
     check: (browser) => [
-      ...(consent(browser) === null ? [] : ["consent ended " + consent(browser) + " instead of the later Cookie settings"]),
+      ...(browser.failingWrite || consent(browser) === null ? [] : ["consent ended " + consent(browser) + " instead of the later Cookie settings"]),
       ...(browser.pages.at(-1).api.readConsent() === "unset" ? [] : ["the next page did not ask again"]),
     ],
   },
