@@ -5,8 +5,9 @@ const {
   declineCookies,
   openCookieSettings,
   productionHostFixtures,
+  settleIdle,
 } = require("./fixtures/booking-flow.cjs");
-const { inspectChunks } = require("./fixtures/held-routes.cjs");
+const { holdChunks, inspectChunks } = require("./fixtures/held-routes.cjs");
 
 test.use({ javaScriptEnabled: true, timezoneId: "Asia/Kolkata", reducedMotion: "reduce", actionTimeout: 10000 });
 
@@ -1323,6 +1324,96 @@ test("queued second Reset preserves journey across surviving peers when first Re
   );
   expect(sources).toEqual(["reset_close_retry", "reset_close_retry"]);
   expect(await readAttrCookies(context)).toEqual({});
+});
+
+const storedChoice = (page) => page.evaluate(() => localStorage.getItem("roo-consent"));
+const footerContact = (page) => page.getByRole("navigation", { name: "Footer" }).getByRole("link", { name: "Contact", exact: true });
+const waitingForStateLock = (tab) => tab.evaluate(async () =>
+  (await navigator.locks.query()).pending.filter(({ name }) => name === "roo_consent_state_lock").length);
+
+const holdStateLock = async (context) => {
+  const holder = await context.newPage();
+  await holder.goto("/referrals/login");
+  await settleIdle(holder);
+  await holder.evaluate(() => new Promise((held) => {
+    navigator.locks.request("roo_consent_state_lock", () => new Promise((release) => {
+      window.__releaseStateLock = release;
+      held();
+    }));
+  }));
+  const waiting = await waitingForStateLock(holder);
+  return {
+    queued: () => expect.poll(() => waitingForStateLock(holder)).toBe(waiting + 1),
+    release: () => holder.evaluate(() => window.__releaseStateLock()),
+  };
+};
+
+const leaveForContact = async (page) => {
+  await footerContact(page).click();
+  await expect(page).toHaveURL(/\/contact$/);
+};
+
+test("Cookie settings and leaving at once while another tab holds the state lock asks again on the next page", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/packages");
+  await declineCookies(page);
+  const stateLock = await holdStateLock(context);
+
+  await openCookieSettings(page);
+  await stateLock.queued();
+  await leaveForContact(page);
+  await stateLock.release();
+
+  await expect(banner(page)).toBeVisible();
+  await expect.poll(() => storedChoice(page)).toBeNull();
+});
+
+test("Cookie settings and leaving before the consent code loads asks again on the next page", async ({ page, baseURL }) => {
+  await page.goto("/packages");
+  await declineCookies(page);
+  const consentCode = await holdChunks(page, { origin: new URL(baseURL).origin }, (body) => body.includes("roo_consent_state_lock"));
+  await page.goto("/packages", { waitUntil: "domcontentloaded" });
+
+  await openCookieSettings(page);
+  await expect.poll(() => consentCode.held).toBe(true);
+  await leaveForContact(page);
+  consentCode.release();
+
+  await expect(banner(page)).toBeVisible();
+  await expect.poll(() => storedChoice(page)).toBeNull();
+});
+
+test("a Decline and leaving at once while another tab holds the state lock is kept on the next page", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/packages");
+  await expect(banner(page)).toBeVisible();
+  const stateLock = await holdStateLock(context);
+
+  await banner(page).getByRole("button", { name: "Decline", exact: true }).click();
+  await stateLock.queued();
+  await leaveForContact(page);
+  await stateLock.release();
+
+  await expect.poll(() => storedChoice(page)).toBe("denied");
+  await expect(banner(page)).toHaveCount(0);
+});
+
+test("an Accept cut off by leaving at once is dropped and the next page asks again", async ({ page, context }) => {
+  await page.goto("/packages");
+  await expect(banner(page)).toBeVisible();
+  const stateLock = await holdStateLock(context);
+
+  await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
+  await stateLock.queued();
+  await leaveForContact(page);
+  await stateLock.release();
+
+  await expect(banner(page)).toBeVisible();
+  expect(await storedChoice(page)).toBeNull();
 });
 
 const productionTest = test.extend(productionHostFixtures);

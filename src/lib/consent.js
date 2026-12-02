@@ -1,6 +1,6 @@
 import { CONSENT_EVENT, CONSENT_KEY, CONSENT_RESET_EVENT } from "./consentSignals";
-import { CHOICES, keepUnsaved, readConsent } from "./consentChoice";
-import { ensureAttributionSync, runConsentTransition } from "./attributionConsentLock";
+import { CHOICES, keepUnsaved, readConsent, readTabChoice } from "./consentChoice";
+import { choiceInFlight, ensureAttributionSync, runConsentTransition } from "./attributionConsentLock";
 
 export { readConsent };
 
@@ -22,8 +22,10 @@ const announce = (value) => {
 
 const followOtherTab = (event) => {
   if (event.key !== CONSENT_KEY && event.key !== null) return;
-  keepUnsaved("");
-  forgetChoice("sessionStorage");
+  if (!choiceInFlight()) {
+    keepUnsaved("");
+    forgetChoice("sessionStorage");
+  }
   announce(readConsent());
 };
 
@@ -32,6 +34,8 @@ const followOtherTabs = () => {
   followingOtherTabs = true;
   window.addEventListener("storage", followOtherTab);
   ensureAttributionSync();
+  const kept = readTabChoice();
+  if (kept === "denied" || kept === "unset") runConsentTransition(kept, announce);
 };
 
 export const writeConsent = (value) => {

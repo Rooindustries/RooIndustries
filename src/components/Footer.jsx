@@ -3,8 +3,12 @@ import { Link } from "react-router-dom";
 import { FaDiscord } from "react-icons/fa";
 import PaymentMethods from "./PaymentMethods";
 import { scrollWindowTo } from "../lib/scrollWindowTo";
+import { keepInTab } from "../lib/consentChoice";
 
-const openCookieSettings = () => import("../lib/consent").then(({ resetConsent }) => resetConsent());
+const openCookieSettings = () => {
+  keepInTab("unset");
+  return import("../lib/consent").then(({ resetConsent }) => resetConsent());
+};
 
 export default function Footer() {
   const scrollToTop = () => {

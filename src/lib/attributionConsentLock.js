@@ -1,5 +1,5 @@
 import { CONSENT_KEY, DECLINED_KEY, STORAGES } from "./consentSignals";
-import { CHOICES, keepUnsaved, readConsent } from "./consentChoice";
+import { CHOICES, keepInTab, keepUnsaved, readConsent } from "./consentChoice";
 import { normalizeLinkReferral } from "./refShape.js";
 import { pageFrozen, pageHidden, requestLockWhileShown, runWhileShown, whenShown } from "./lockWhileShown";
 
@@ -26,6 +26,8 @@ let releasePresence = null;
 let channel = null;
 let syncWired = false;
 let thawQueued = false;
+let choicesRequested = 0;
+let choicesInFlight = 0;
 const handlers = new Set();
 const contributed = new Map();
 
@@ -744,8 +746,13 @@ export const storeAttributionForConsent = () => {
   }
 };
 
+export const choiceInFlight = () => choicesInFlight > 0;
+
 export const runConsentTransition = (target, announce) => {
   ensureAttributionSync();
+  const request = ++choicesRequested;
+  const latest = () => request === choicesRequested;
+  if (target !== "granted") keepInTab(target);
   const keepDecline = () => {
     const now = String(Date.now());
     for (const storage of STORAGES) {
@@ -756,14 +763,7 @@ export const runConsentTransition = (target, announce) => {
   };
   const localFallback = (merged = null, deferCookieRemoval = false) => {
     if (target !== "granted") keepDecline();
-    try {
-      if (CHOICES.has(target)) {
-        window.sessionStorage.setItem(CONSENT_KEY, target);
-      } else {
-        window.sessionStorage.removeItem(CONSENT_KEY);
-      }
-    } catch {}
-    keepUnsaved(target);
+    if (latest()) keepInTab(target);
     if (target !== "granted") {
       if (merged) {
         saveSessionOrFallback(merged);
@@ -779,6 +779,7 @@ export const runConsentTransition = (target, announce) => {
     }
   };
   const clearLocalOverride = (targetChoice = "") => {
+    if (!latest()) return;
     try {
       window.sessionStorage.removeItem(CONSENT_KEY);
     } catch {}
@@ -872,6 +873,10 @@ export const runConsentTransition = (target, announce) => {
     runUnlocked();
     return undefined;
   };
+  choicesInFlight += 1;
+  const settled = () => {
+    choicesInFlight -= 1;
+  };
 
   if (target === "granted") {
     return withLock(
@@ -943,7 +948,7 @@ export const runConsentTransition = (target, announce) => {
       fallbackIfNotStarted,
     ).catch((error) => {
       if (error === pageHidden) return whenShown().then(() => announce(readConsent()));
-    });
+    }).finally(settled);
   }
 
   return runWhileShown(() => withLock(
@@ -963,5 +968,5 @@ export const runConsentTransition = (target, announce) => {
       announce(target);
     },
     fallbackIfNotStarted,
-  )).catch(() => {});
+  )).catch(() => {}).finally(settled);
 };
