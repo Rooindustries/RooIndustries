@@ -166,7 +166,8 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
     const checkWrite = (key, value = null) => {
       if (page.hidden && !page.leaving) browser.problems.push(page.label + " changed " + key + " while it was away");
       if (page.view && ((key === "roo-consent" && value === "granted") || key === COUNTED_LOCK)) browser.problems.push(page.label + " wrote " + key + " " + value + " from a view that missed other tabs' writes");
-      if (["roo-consent", "roo-consent-epoch"].includes(key) && browser.held.get(STATE_LOCK)?.page !== page) browser.problems.push(page.label + " changed " + key + " without the state lock");
+      const turnsTrackingOff = key === "roo-consent" && value !== "granted";
+      if (["roo-consent", "roo-consent-epoch"].includes(key) && !turnsTrackingOff && browser.held.get(STATE_LOCK)?.page !== page) browser.problems.push(page.label + " changed " + key + " without the state lock");
     };
     const sharedStorage = {
       getItem: (key) => (page.view || browser.local).getItem(key),
@@ -186,13 +187,24 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
         tellOtherPages(key, null);
       },
     };
-    const tellOtherPages = (key, newValue) => {
+    const tellOtherPages = (key, newValue, sameTab = false) => {
       if (!storageEvents || key !== "roo-consent") return;
-      for (const other of browser.pages) if (other.tab !== page.tab && !other.gone) browser.storageEvents.push({ page: other, key, newValue });
+      for (const other of browser.pages) if ((other.tab === page.tab) === sameTab && other !== page && !other.gone) browser.storageEvents.push({ page: other, key, newValue, sameTab });
+    };
+    const tabStorage = {
+      getItem: (key) => tab.session.getItem(key),
+      setItem: (key, value) => {
+        tab.session.setItem(key, value);
+        tellOtherPages(key, String(value), true);
+      },
+      removeItem: (key) => {
+        tab.session.removeItem(key);
+        tellOtherPages(key, null, true);
+      },
     };
     Object.assign(win, {
       localStorage: sharedStorage,
-      sessionStorage: tab.session,
+      sessionStorage: tabStorage,
       location: { protocol: "https:", hostname: "rooindustries.com" },
       crypto: globalThis.crypto,
       BroadcastChannel: Channel,
@@ -213,7 +225,7 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
         return browser.now;
       }
     }
-    page.api = openPage(win, navigator, document, sharedStorage, tab.session, setTimer, clearTimer, PageDate);
+    page.api = openPage(win, navigator, document, sharedStorage, tabStorage, setTimer, clearTimer, PageDate);
     page.api.onConsentChange((value) => page.announced.push(value));
     page.api.onConsentReset(() => page.announced.push("unset"));
     page.hide = () => {
@@ -255,7 +267,8 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
     for (const storageEvent of browser.storageEvents.filter((entry) => !entry.page.hidden)) {
       actions.push(["storage event reaches " + storageEvent.page.label, () => {
         browser.storageEvents.splice(browser.storageEvents.indexOf(storageEvent), 1);
-        storageEvent.page.window.dispatchEvent(Object.assign(new Event("storage"), { key: storageEvent.key, newValue: storageEvent.newValue }));
+        const storageArea = storageEvent.sameTab ? storageEvent.page.window.sessionStorage : storageEvent.page.window.localStorage;
+        storageEvent.page.window.dispatchEvent(Object.assign(new Event("storage"), { key: storageEvent.key, newValue: storageEvent.newValue, storageArea }));
       }]);
     }
     for (const page of browser.pages) {
@@ -373,7 +386,23 @@ const explore = async (scenario, failingWrite, walks) => {
   return { orders, failures };
 };
 
-const tab = (name) => ({ name, session: new MemoryStorage() });
+class FullStorage extends MemoryStorage {
+  setItem() {
+    throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+  }
+}
+
+const tab = (name, { full = false } = {}) => ({ name, session: full ? new FullStorage() : new MemoryStorage() });
+const recordReset = (page) => {
+  try {
+    page.window.sessionStorage.setItem("roo-consent", "unset");
+    return true;
+  } catch {
+    page.window.localStorage.removeItem("roo-consent");
+    return false;
+  }
+};
+const openCookieSettings = (page) => page.api.resetConsent(recordReset(page));
 const consent = (browser) => browser.local.getItem("roo-consent");
 const declinedBy = (browser, label) => browser.saved.some(({ page, value }) => page === label && value === "denied");
 const SIX_HOURS = 6 * 60 * 60 * 1000;
@@ -405,11 +434,18 @@ const scenarios = [
       away.api.writeConsent("denied");
       return [
         [["A leaves", () => away.hide()]],
-        [["B accepts", () => other.api.writeConsent("granted")]],
+        [["B accepts", () => {
+          browser.savedWhenBAccepted = browser.saved.length;
+          other.api.writeConsent("granted");
+        }]],
         [["the other tab releases the state lock", release]],
       ];
     },
-    check: (browser) => (consent(browser) === "granted" ? [] : ["consent ended " + consent(browser) + " instead of the later Accept"]),
+    check: (browser) => {
+      const declined = browser.saved.findIndex(({ page, value }) => page === "A0" && value === "denied");
+      const expected = declined === -1 || declined < browser.savedWhenBAccepted ? "granted" : "denied";
+      return consent(browser) === expected ? [] : ["consent ended " + consent(browser) + " instead of " + expected];
+    },
   },
   {
     name: "a Decline cut off by leaving is applied when the page comes back, even over an Accept another tab saved meanwhile",
@@ -500,7 +536,7 @@ const scenarios = [
           ["the clock is corrected", () => {
             browser.now -= SIX_HOURS;
           }],
-          ["A opens Cookie settings", () => page.api.resetConsent()],
+          ["A opens Cookie settings", () => openCookieSettings(page)],
         ],
       ];
     },
@@ -587,7 +623,7 @@ const scenarios = [
       const visitorTab = tab("A");
       const page = browser.open(visitorTab);
       await browser.ready();
-      page.api.resetConsent();
+      openCookieSettings(page);
       return [
         [["A leaves for the next page", () => {
           page.leave();
@@ -610,7 +646,7 @@ const scenarios = [
       const page = browser.open(visitorTab);
       await browser.ready();
       page.api.writeConsent("denied");
-      page.api.resetConsent();
+      openCookieSettings(page);
       return [
         [["A leaves for the next page", () => {
           page.leave();
@@ -635,7 +671,7 @@ const scenarios = [
       await browser.ready();
       other.api.writeConsent("denied");
       await settle();
-      page.api.resetConsent();
+      openCookieSettings(page);
       return [
         [["A leaves for the next page", () => {
           page.leave();
@@ -689,6 +725,75 @@ const scenarios = [
       ...(browser.saved.length || browser.pages.at(-1).api.readConsent() === "unset" ? [] : ["the next page did not ask again after the Accept was cut off"]),
     ],
   },
+  {
+    name: "Cookie settings cut off by going back is applied once, on the restored page or on Forward",
+    storageEvents: true,
+    async start(browser) {
+      browser.local.setItem("roo-consent", "granted");
+      const visitorTab = tab("A");
+      const first = browser.open(visitorTab);
+      await browser.ready();
+      first.hide();
+      const next = browser.open(visitorTab);
+      await browser.ready();
+      const release = browser.hold(STATE_LOCK);
+      openCookieSettings(next);
+      return [
+        [["A goes back", () => {
+          next.hide();
+          first.show();
+        }], ["A goes forward", () => {
+          first.hide();
+          next.show();
+        }]],
+        [["the other tab releases the state lock", release]],
+      ];
+    },
+    check: (browser) => (consent(browser) === null ? [] : ["consent ended " + consent(browser) + " instead of the Cookie settings reset"]),
+  },
+  {
+    name: "Cookie settings clicked before the consent code loads is dropped on Back once the next page applied it and the visitor accepted there",
+    async start(browser) {
+      browser.local.setItem("roo-consent", "granted");
+      const visitorTab = tab("A");
+      const first = browser.open(visitorTab);
+      await browser.ready();
+      const inTab = recordReset(first);
+      first.hide();
+      const next = browser.open(visitorTab);
+      await browser.ready();
+      return [
+        [["the next page accepts", () => next.api.writeConsent("granted")], ["A goes back", () => {
+          next.hide();
+          first.show();
+        }], ["the first page's consent code loads", () => first.api.resetConsent(inTab)]],
+      ];
+    },
+    check: (browser) => (!browser.saved.some(({ page, value }) => page === "A1" && value === "granted") || consent(browser) === "granted" ? [] : ["consent ended " + consent(browser) + " over the Accept made after the reset was applied"]),
+  },
+  ...[false, true].map((leaves) => ({
+    name: "a Decline with a full tab store wins over another tab's older queued Accept" + (leaves ? " when it leaves at once" : ""),
+    storageEvents: true,
+    async start(browser) {
+      const release = browser.hold(STATE_LOCK);
+      const visitorTab = tab("A", { full: true });
+      const page = browser.open(visitorTab);
+      const other = browser.open(tab("B"));
+      await browser.ready();
+      other.api.writeConsent("granted");
+      await settle();
+      browser.now += 1;
+      page.api.writeConsent("denied");
+      return [
+        ...(leaves ? [[["A leaves for the next page", () => {
+          page.leave();
+          browser.open(visitorTab);
+        }]]] : []),
+        [["the other tab releases the state lock", release]],
+      ];
+    },
+    check: (browser) => (consent(browser) === "denied" ? [] : ["consent ended " + consent(browser) + " over the Decline"]),
+  })),
   {
     name: "the checkout counter never claims or holds its lock while the page is away and has claimed by the time it leaves",
     async start(browser) {

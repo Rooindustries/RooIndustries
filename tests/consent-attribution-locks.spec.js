@@ -1474,6 +1474,60 @@ test("a Decline and leaving at once with a full tab store is kept on the next pa
   expect(await storedChoice(page)).toBe("denied");
 });
 
+test("Cookie settings and leaving before the consent code loads with a full tab store asks again on the next page", async ({
+  page,
+  baseURL,
+}) => {
+  await page.goto("/packages");
+  await declineCookies(page);
+  const consentCode = await holdChunks(page, { origin: new URL(baseURL).origin }, (body) => body.includes("roo_consent_state_lock"));
+  await page.goto("/packages", { waitUntil: "domcontentloaded" });
+  await fillTabStore(page);
+
+  await openCookieSettings(page);
+  await expect.poll(() => consentCode.held).toBe(true);
+  await leaveForContact(page);
+  consentCode.release();
+
+  await expect(banner(page)).toBeVisible();
+  await expect.poll(() => storedChoice(page)).toBeNull();
+});
+
+for (const leaves of [false, true]) {
+  test(`a Decline with a full tab store wins over another tab's Accept queued before it${leaves ? ", leaving at once" : ""}`, async ({
+    page,
+    context,
+  }) => {
+    const other = await context.newPage();
+    await page.goto("/packages");
+    await other.goto("/packages");
+    await expect(banner(page)).toBeVisible();
+    await expect(banner(other)).toBeVisible();
+    await settleIdle(page);
+    await settleIdle(other);
+    const stateLock = await holdStateLock(context);
+
+    await banner(other).getByRole("button", { name: "Accept", exact: true }).click();
+    await stateLock.queued();
+    await fillTabStore(page);
+    await banner(page).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect.poll(() => page.evaluate(async () =>
+      (await navigator.locks.query()).pending.filter(({ name }) => name === "roo_sales_attribution_cookie").length)).toBe(1);
+    if (leaves) await leaveForContact(page);
+    await stateLock.release();
+
+    await expect.poll(() => other.evaluate(async () => {
+      const { held, pending } = await navigator.locks.query();
+      return [...held, ...pending].filter(({ name }) => !name.startsWith("roo_attr_tab:")).length;
+    })).toBe(0);
+    await settleIdle(page);
+    await settleIdle(other);
+    expect(await storedChoice(page)).toBe("denied");
+    await expect(banner(page)).toHaveCount(0);
+    await expect(banner(other)).toBeHidden();
+  });
+}
+
 const productionTest = test.extend(productionHostFixtures);
 
 productionTest("Intercom chunk 404 never loads on booking and never breaks production pages", async ({
