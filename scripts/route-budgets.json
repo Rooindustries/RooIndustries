@@ -291,7 +291,7 @@
       "css": 1024
     },
     "src/lib/analyticsModules.js -> ./salesTracking": {
-      "js": 10240,
+      "js": 11264,
       "css": 1024
     },
     "src/lib/checkoutAnalytics.js -> ./bookingAnalytics": {

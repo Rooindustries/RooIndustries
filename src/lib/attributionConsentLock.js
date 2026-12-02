@@ -1,6 +1,7 @@
 import { CONSENT_KEY, DECLINED_KEY, STORAGES } from "./consentSignals";
 import { CHOICES, keepUnsaved, readConsent } from "./consentChoice";
 import { normalizeLinkReferral } from "./refShape.js";
+import { pageFrozen, pageHidden, requestLockWhileShown, runWhileShown, whenShown } from "./lockWhileShown";
 
 export const CONSENT_EPOCH_KEY = "roo-consent-epoch";
 const FIRST_COOKIE = "roo_attr";
@@ -233,15 +234,13 @@ const ensurePresence = () => {
   presenceStarted = true;
   if (!hasLocks()) return;
   try {
-    navigator.locks
-      .request(`${TAB_PREFIX}${getTabId()}`, () =>
-        hiding
-          ? undefined
-          : new Promise((resolve) => {
-              releasePresence = resolve;
-            }),
-      )
-      .catch(() => {});
+    requestLockWhileShown(`${TAB_PREFIX}${getTabId()}`, () =>
+      hiding
+        ? undefined
+        : new Promise((resolve) => {
+            releasePresence = resolve;
+          }),
+    ).catch(() => {});
   } catch {}
 };
 
@@ -253,17 +252,10 @@ const withLock = (name, fn, onLockUnavailable = null) => {
     started = true;
     return fn();
   };
-  try {
-    return navigator.locks.request(name, invoke).catch((error) => {
-      if (!started && onLockUnavailable) return onLockUnavailable(error);
-      throw error;
-    });
-  } catch (error) {
-    if (!started && onLockUnavailable) {
-      return Promise.resolve().then(() => onLockUnavailable(error));
-    }
-    return Promise.reject(error);
-  }
+  return requestLockWhileShown(name, invoke).catch((error) => {
+    if (!started && onLockUnavailable && error !== pageHidden) return onLockUnavailable(error);
+    throw error;
+  });
 };
 
 const withBothLocks = (fn) => {
@@ -360,22 +352,32 @@ const commitSharedTransition = (target) => {
 const discoverPeers = async () => {
   ensurePresence();
   const peers = new Set();
-  if (!navigator.locks?.query) return peers;
+  if (!navigator.locks?.query || pageFrozen()) return peers;
+  let onHide;
   try {
     const self = `${TAB_PREFIX}${getTabId()}`;
-    const state = await navigator.locks.query();
-    for (const lock of state.held || []) {
+    const state = await Promise.race([
+      navigator.locks.query(),
+      new Promise((resolve) => {
+        onHide = (event) => {
+          if (event.persisted) resolve();
+        };
+        window.addEventListener("pagehide", onHide);
+      }),
+    ]);
+    for (const lock of state?.held || []) {
       const name = String(lock?.name || "");
       if (name.startsWith(TAB_PREFIX) && name !== self) {
         peers.add(name.slice(TAB_PREFIX.length));
       }
     }
   } catch {}
+  window.removeEventListener("pagehide", onHide);
   return peers;
 };
 
 const getChannel = () => {
-  if (typeof window === "undefined" || typeof window.BroadcastChannel !== "function") {
+  if (typeof window === "undefined" || typeof window.BroadcastChannel !== "function" || pageFrozen()) {
     return null;
   }
   if (!channel) {
@@ -412,7 +414,11 @@ const waitPeers = (expectedPeers, type, reqId) => {
       done = true;
       clearTimeout(timer);
       handlers.delete(onMsg);
+      window.removeEventListener("pagehide", onHide);
       resolve(out);
+    };
+    const onHide = (event) => {
+      if (event.persisted) finish();
     };
     const onMsg = (msg) => {
       const pid = msg.type === type && msg.requestId === reqId && msg.tabId ? String(msg.tabId) : "";
@@ -422,6 +428,7 @@ const waitPeers = (expectedPeers, type, reqId) => {
       if (!left.size) finish();
     };
     handlers.add(onMsg);
+    window.addEventListener("pagehide", onHide);
     timer = setTimeout(finish, PEER_WAIT_MS);
   });
 };
@@ -620,14 +627,15 @@ const rememberMerged = (merged) => {
   memory = mergeAttributionMonotonic(merged, memory) || merged;
 };
 
-const saveSessionOrFallback = (merged) => {
+const saveSessionOrFallback = (value) => {
+  const merged = mergeAttributionMonotonic(value, unsavedFallback);
   if (!merged) return true;
   rememberMerged(merged);
   if (writeSessionRaw(merged)) {
     unsavedFallback = null;
     return true;
   }
-  unsavedFallback = mergeAttributionMonotonic(merged, unsavedFallback) || merged;
+  unsavedFallback = merged;
   return false;
 };
 
@@ -666,7 +674,9 @@ export const writeStoredAttribution = (value, onCommitted) => {
   withBothLocks(() => {
     if (runWriteSync(normalized, rememberMerged)) onCommitted?.();
   })
-    .catch(() => {})
+    .catch((error) => {
+      if (error === pageHidden) saveSessionOrFallback(mergeAttributionMonotonic(normalized, readSessionRaw()));
+    })
     .finally(() => {
       if (pendingWriteSeq === seq) {
         pendingWrite = null;
@@ -700,7 +710,7 @@ export const storeAttributionForConsent = () => {
       runUnlockedClear();
       return undefined;
     };
-    withLock(
+    runWhileShown(() => withLock(
       COOKIE_LOCK,
       async () => {
         const state = await withLock(
@@ -726,7 +736,7 @@ export const storeAttributionForConsent = () => {
         await handoffAndRemoveCookies(state.cookies, state.live, state.epoch, false);
       },
       fallbackIfNotStarted,
-    ).catch(() => {});
+    )).catch(() => {});
     return;
   }
   if (readSessionRaw() || unsavedFallback) {
@@ -931,10 +941,12 @@ export const runConsentTransition = (target, announce) => {
         announce("granted");
       },
       fallbackIfNotStarted,
-    ).catch(() => {});
+    ).catch((error) => {
+      if (error === pageHidden) return whenShown().then(() => announce(readConsent()));
+    });
   }
 
-  return withLock(
+  return runWhileShown(() => withLock(
     COOKIE_LOCK,
     async () => {
       const stage = await withLock(
@@ -951,5 +963,5 @@ export const runConsentTransition = (target, announce) => {
       announce(target);
     },
     fallbackIfNotStarted,
-  ).catch(() => {});
+  )).catch(() => {});
 };
