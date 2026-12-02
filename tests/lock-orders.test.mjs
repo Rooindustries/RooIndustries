@@ -564,19 +564,24 @@ const scenarios = [
   },
 ];
 
+const results = [];
 for (const scenario of scenarios) {
-  test(scenario.name, async () => {
-    let orders = 0;
-    const failures = [];
-    const runs = (scenario.failingWrites || 0) + 1;
-    const walks = Math.ceil(WALKS / runs);
-    for (let failingWrite = 0; failingWrite < runs; failingWrite++) {
-      const result = await explore(scenario, failingWrite, walks);
-      orders += result.orders;
-      failures.push(...result.failures.slice(0, 3 - failures.length));
-    }
+  let orders = 0;
+  const failures = [];
+  const runs = (scenario.failingWrites || 0) + 1;
+  const walks = Math.ceil(WALKS / runs);
+  for (let failingWrite = 0; failingWrite < runs; failingWrite++) {
+    const result = await explore(scenario, failingWrite, walks);
+    orders += result.orders;
+    failures.push(...result.failures.slice(0, 3 - failures.length));
+  }
+  process.stdout.write("# " + orders + " orders and " + runs * walks + " random orders: " + scenario.name + "\n");
+  results.push({ scenario, orders, failures });
+}
+
+for (const { scenario, orders, failures } of results) {
+  test(scenario.name, () => {
     assert.ok(orders > 1);
-    process.stdout.write("# " + orders + " orders and " + runs * walks + " random orders: " + scenario.name + "\n");
     assert.deepEqual(failures, [], orders + " orders, broken:\n" + failures.join("\n"));
   });
 }
