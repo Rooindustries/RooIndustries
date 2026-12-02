@@ -15,7 +15,9 @@ export const pageFrozen = () => shown.signal.aborted;
 
 export const requestLockWhileShown = async (name, callback) => {
   const { signal } = shown;
-  if (!signal.aborted) await Promise.race([locksQueried, new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))]);
+  let stopWaiting;
+  if (!signal.aborted) await Promise.race([locksQueried, new Promise((resolve) => signal.addEventListener("abort", (stopWaiting = resolve), { once: true }))]);
+  signal.removeEventListener("abort", stopWaiting);
   if (signal.aborted) throw pageHidden;
   try {
     return await navigator.locks.request(name, { signal }, callback);

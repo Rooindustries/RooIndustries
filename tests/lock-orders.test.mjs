@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import fs from "node:fs";
 import { test } from "node:test";
 
@@ -72,7 +73,8 @@ const createBrowser = (openPage) => {
     request.reject(request.signal.reason);
   };
   const enqueue = (request) => {
-    if (request.signal && !request.signal.aborted) request.signal.addEventListener("abort", () => abort(request), { once: true });
+    request.onAbort = () => abort(request);
+    if (request.signal && !request.signal.aborted) request.signal.addEventListener("abort", request.onAbort, { once: true });
     queueFor(request.name).push(request);
     grantNext(request.name);
   };
@@ -84,6 +86,7 @@ const createBrowser = (openPage) => {
   };
   browser.deliver = (request) => {
     browser.inflight.splice(browser.inflight.indexOf(request), 1);
+    request.signal?.removeEventListener("abort", request.onAbort);
     if (request.state !== "pending") return;
     request.state = "granted";
     if (request.page.hidden) browser.problems.push(request.name + " ran in " + request.page.label + " while it was away");
@@ -105,7 +108,7 @@ const createBrowser = (openPage) => {
     pending: [...browser.queues.values()].flat().map((request) => ({ name: request.name, clientId: String(request.page.id) })),
   });
   browser.open = (tab, { checked = true } = {}) => {
-    const page = { id: browser.pages.length + 1, label: tab.name + browser.pages.filter((other) => other.tab === tab).length, tab, hidden: false, view: null, announced: [], checked, waitingForCheck: [], timers: [], listeners: new Map() };
+    const page = { id: browser.pages.length + 1, label: tab.name + browser.pages.filter((other) => other.tab === tab).length, tab, hidden: false, view: null, announced: [], checked, waitingForCheck: [], timers: [], signals: new Set() };
     const win = new EventTarget();
     page.window = win;
     page.check = () => {
@@ -116,6 +119,7 @@ const createBrowser = (openPage) => {
     const navigator = {
       locks: {
         request: (name, options, callback) => {
+          if (options.signal) page.signals.add(options.signal);
           if (options.signal?.aborted) return Promise.reject(options.signal.reason);
           return new Promise((resolve, reject) => {
             afterCheck(() => enqueue({ id: browser.nextRequest++, name, page, signal: options.signal, callback, resolve, reject, state: "pending" }));
@@ -259,6 +263,12 @@ const createBrowser = (openPage) => {
     for (const query of browser.queries.splice(0)) query.resolve(browser.snapshot());
     await settle();
   };
+  browser.listenersLeft = () =>
+    browser.pages.flatMap((page) =>
+      [...page.signals]
+        .filter((signal) => getEventListeners(signal, "abort").length > [...browser.queues.values()].flat().filter((request) => request.signal === signal).length)
+        .map(() => page.label + " kept an abort listener on its lock signal after its waits ended"),
+    );
   browser.heldWhileAway = () =>
     [...browser.held.values()].filter((request) => request.page?.hidden).map((request) => request.name + " held by " + request.page.label + " while it was away");
   return browser;
@@ -297,7 +307,7 @@ const explore = async (scenario, failingWrite = 0) => {
       }
       browser.problems.push(...browser.heldWhileAway());
     }
-    const problems = [...new Set([...browser.problems, ...scenario.check(browser)])];
+    const problems = [...new Set([...browser.problems, ...browser.listenersLeft(), ...scenario.check(browser)])];
     orders += 1;
     if (problems.length && failures.length < 3) failures.push((failingWrite ? "write " + failingWrite + " fails: " : "") + trace.join(" > ") + "\n  => " + problems.join("; "));
     while (choices.length && choices[choices.length - 1].index + 1 >= choices[choices.length - 1].count) choices.pop();
