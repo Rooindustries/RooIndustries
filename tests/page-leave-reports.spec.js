@@ -141,6 +141,7 @@ const leaveTermsAndComeBack = async (page, respond, { disconnectWhileAway = fals
     await expect(page.locator("main h1").first()).toBeVisible();
     if (disconnectWhileAway) await server.close();
     await page.goBack({ waitUntil: "commit" });
+    await page.waitForURL("**/terms", { waitUntil: "commit" });
     await expect.poll(() => page.evaluate(() => window.restoredFromCache === true)).toBe(true);
     return errors;
   } finally {
@@ -212,6 +213,7 @@ test("a page left while another tab holds the attribution lock comes back from t
       await otherTab.evaluate(() => window.releaseAttributionLock());
       await expect.poll(async () => (await locks()).busy).toBe(0);
       await page.goBack({ waitUntil: "commit" });
+      await page.waitForURL("**/terms", { waitUntil: "commit" });
       await expect.poll(() => page.evaluate(() => window.restoredFromCache === true)).toBe(true);
     };
     const cookieBanner = page.getByRole("region", { name: "Cookie choice", exact: true });
@@ -299,6 +301,7 @@ test("going back does not replay an Accept over a Decline another tab saved whil
     await expect.poll(() => busyLocks(holder)).toBe(0);
 
     await page.goBack({ waitUntil: "commit" });
+    await page.waitForURL("**/terms", { waitUntil: "commit" });
     await expect.poll(() => page.evaluate(() => window.restoredFromCache === true)).toBe(true);
     await expect.poll(() => busyLocks(page)).toBe(0);
     await expect.poll(() => page.evaluate(() => localStorage.getItem("roo-consent"))).toBe("denied");
@@ -340,6 +343,7 @@ test("a Decline cut off by leaving does not hold up another tab's Accept and sti
     await expect.poll(() => busyLocks(holder)).toBe(0);
 
     await page.goBack({ waitUntil: "commit" });
+    await page.waitForURL("**/terms", { waitUntil: "commit" });
     await expect.poll(() => page.evaluate(() => window.restoredFromCache === true)).toBe(true);
     await expect.poll(() => page.evaluate(() => localStorage.getItem("roo-consent"))).toBe("denied");
     await expect.poll(() => otherTab.evaluate(() => localStorage.getItem("roo-consent"))).toBe("denied");
@@ -429,6 +433,7 @@ test("going back keeps a Decline another tab saved near the storage limit", asyn
     await expect.poll(() => busyLocks(holder)).toBe(0);
 
     await page.goBack({ waitUntil: "commit" });
+    await page.waitForURL("**/terms", { waitUntil: "commit" });
     await expect.poll(() => page.evaluate(() => window.restoredFromCache === true)).toBe(true);
     await expect.poll(() => busyLocks(page)).toBe(0);
     await expect.poll(() => page.evaluate(() => localStorage.getItem("roo-consent"))).toBe("denied");
@@ -485,6 +490,7 @@ test("going back after a cut-off Accept keeps a Decline this tab saved while sto
     await expect(page.locator("main h1").first()).toBeVisible();
 
     await page.goBack({ waitUntil: "commit" });
+    await page.waitForURL("**/terms", { waitUntil: "commit" });
     await expect.poll(() => page.evaluate(() => window.restoredFromCache === true)).toBe(true);
     await expect.poll(() => page.evaluate(() => window.choicesAfterBack.length)).toBeGreaterThan(0);
     expect(await page.evaluate(() => window.choicesAfterBack)).toEqual(["denied"]);
