@@ -1,4 +1,4 @@
-import { CONSENT_KEY, DECLINED_KEY, STORAGES } from "./consentSignals";
+import { CONSENT_KEY, DECLINED_KEY, STORAGES, declinedSince } from "./consentSignals";
 import { CHOICES, keepUnsaved, readConsent } from "./consentChoice";
 import { normalizeLinkReferral } from "./refShape.js";
 import { pageFrozen, pageHidden, requestLockWhileShown, runWhileShown, whenShown } from "./lockWhileShown";
@@ -645,16 +645,12 @@ export const readStoredAttribution = () => {
   if (typeof window === "undefined") return memory;
   const overlay =
     mergeAttributionMonotonic(pendingWrite, unsavedFallback) || pendingWrite || unsavedFallback;
-  if (readLiveSharedConsent() !== "granted") {
-    const session = readSessionRaw();
-    return mergeAttributionMonotonic(session, overlay) || session || overlay || memory;
-  }
   const cookies = readCookiesRaw();
   const session = readSessionRaw();
   const stored = session
     ? mergeAttributionMonotonic(cookies, session) || cookies || session
     : cookies;
-  if (session || unsavedFallback) {
+  if (cookiesAllowed() && (session || unsavedFallback)) {
     runQueueThawPromotion(rememberMerged);
   }
   return mergeAttributionMonotonic(stored, overlay) || stored || overlay || memory;
@@ -757,23 +753,19 @@ export const readTabChoice = () => {
 };
 
 const keepInTab = (value) => {
-  let kept = true;
   try {
     window.sessionStorage.setItem(CONSENT_KEY, value);
-  } catch {
-    kept = false;
-  }
+  } catch {}
   keepUnsaved(value);
-  return kept;
 };
 
-export const runConsentTransition = (target, announce) => {
+export const runConsentTransition = (target, announce, inTab) => {
   ensureAttributionSync();
   const request = ++choicesRequested;
   const latest = () => request === choicesRequested;
-  const inTab = target !== "granted" && keepInTab(target);
-  if (target !== "granted" && !inTab) writeSharedChoice(target);
   const live = () => (inTab ? readTabChoice() : readLiveSharedConsent()) === target;
+  const clickedAt = Math.max(Date.now(), declinedSince());
+  const sharedAtClick = readLiveSharedConsent();
   const keepDecline = () => {
     const now = String(Date.now());
     for (const storage of STORAGES) {
@@ -907,6 +899,11 @@ export const runConsentTransition = (target, announce) => {
           STATE_LOCK,
           () => {
             started = true;
+            const shared = readLiveSharedConsent();
+            if (declinedSince() > clickedAt || (shared !== "granted" && shared !== sharedAtClick)) {
+              announce(readConsent());
+              return null;
+            }
             const next = commitSharedTransition("granted");
             if (!next.ok) {
               localFallback();

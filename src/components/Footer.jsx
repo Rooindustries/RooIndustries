@@ -5,14 +5,16 @@ import PaymentMethods from "./PaymentMethods";
 import { scrollWindowTo } from "../lib/scrollWindowTo";
 
 const openCookieSettings = () => {
+  let inTab = true;
   try {
     sessionStorage.setItem("roo-consent", "unset");
   } catch {
+    inTab = false;
     try {
       localStorage.removeItem("roo-consent");
     } catch {}
   }
-  return import("../lib/consent").then((consent) => consent.resetConsent());
+  return import("../lib/consent").then((consent) => consent.resetConsent(inTab));
 };
 
 export default function Footer() {
