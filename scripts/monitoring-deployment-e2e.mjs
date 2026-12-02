@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { cp, mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { homedir, networkInterfaces } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -76,7 +76,7 @@ async function run(scratch, artifact, hostNetwork, configImports) {
     for await (const chunk of request) chunks.push(chunk);
     const bytes = Buffer.concat(chunks);
     const body = (request.headers['content-encoding'] === 'gzip' ? gunzipSync(bytes) : bytes).toString();
-    received.push({ path: request.url, body });
+    received.push({ path: request.url, body, at: Date.now() });
     response.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
   });
   await new Promise(done => requests.listen(0, '127.0.0.1', done));
@@ -87,10 +87,13 @@ async function run(scratch, artifact, hostNetwork, configImports) {
   const dsn = sink.replace('http://', 'http://fixturekey@') + '/42';
   const restoreGuard = installNetworkGuard([site, sink, content]);
   inheritTestProcessGuard(pathToFileURL(join(root, 'scripts/fixtures/sourcemaps-network-guard.mjs')));
+  inheritTestProcessGuard(pathToFileURL(join(root, 'scripts/fixtures/monitoring-request-context.mjs')));
+  const waitUntilLog = join(artifact, 'wait-until.log');
   const networkLog = join(artifact, 'network.log');
   const controlLog = join(artifact, 'network-control.log');
   await writeFile(networkLog, '');
   await writeFile(controlLog, '');
+  await writeFile(waitUntilLog, '');
   const library = join(scratch, 'network-audit.so');
   const probe = join(scratch, 'network-probe');
   execFileSync('cc', ['-shared', '-fPIC', '-O2', '-Wall', '-Wextra', '-Werror', '-o', library,
@@ -113,7 +116,8 @@ export default config;
 `);
   await symlink(join(root, 'node_modules'), join(work, 'node_modules'), 'dir');
   for (const [target, source] of [['app/monitoring-fixture/page.jsx', 'monitoring-page.jsx'],
-    ['app/api/monitoring-fixture/route.js', 'monitoring-route.js']]) {
+    ['app/api/monitoring-fixture/route.js', 'monitoring-route.js'],
+    ['app/api/payment/monitoring-fixture/[case]/route.js', 'monitoring-payment-route.js']]) {
     await mkdir(dirname(join(work, target)), { recursive: true });
     await cp(join(root, 'scripts/fixtures', source), join(work, target));
   }
@@ -128,7 +132,7 @@ export function GET() { throw new Error('Fixture edge error'); }
     NODE_OPTIONS: process.env.NODE_OPTIONS, TOOLING_NETWORK_GUARD: '1',
     ROO_TEST_NETWORK_ORIGINS: process.env.ROO_TEST_NETWORK_ORIGINS,
     ROO_TEST_HOST: '127.0.0.1', BASE_URL: site,
-    LD_PRELOAD: library, ROO_SOURCEMAPS_NETWORK_LOG: networkLog,
+    LD_PRELOAD: library, ROO_SOURCEMAPS_NETWORK_LOG: networkLog, ROO_WAIT_UNTIL_LOG: waitUntilLog,
     NODE_ENV: 'production', VERCEL: '', VERCEL_ENV: '', CI: '1',
     NEXT_TELEMETRY_DISABLED: '1', SENTRY_CLI_NO_TELEMETRY: '1', SENTRY_LOAD_DOTENV: '0',
     SENTRY_DISABLE_UPDATE_CHECK: '1', SENTRY_AUTH_TOKEN: '', SENTRY_URL: sink,
@@ -166,7 +170,27 @@ export function GET() { throw new Error('Fixture edge error'); }
     }
     return values;
   });
-  const hasError = (rows, message) => events(rows).some(event => event.exception?.values?.some(value => value.value === message));
+  const errorEvents = (rows, message) => events(rows).filter(event => event.exception?.values?.some(value => value.value === message));
+  const hasError = (rows, message) => errorEvents(rows, message).length > 0;
+  const compiledFiles = async (server, file) => {
+    const code = await readFile(join(server, file), 'utf8');
+    const chunks = code.match(/\.X\(0,\[([\d,]*)\]/)?.[1].split(',').filter(Boolean) ?? [];
+    return [code, ...await Promise.all(chunks.map(id => readFile(join(server, 'chunks', `${id}.js`), 'utf8')))];
+  };
+  const reportedDelivery = async (id, path, init, message) => {
+    const from = received.length;
+    const response = await fetch(`${site}${path}`, { ...init, headers: { ...init?.headers, 'x-fixture-request': id } });
+    await response.arrayBuffer();
+    let entries = [];
+    for (let i = 0; i < 40; i++) {
+      await delay(250);
+      entries = (await readFile(waitUntilLog, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(entry => entry.id === id);
+      if (entries.length && hasError(received.slice(from), message) && Date.now() - Math.max(...entries.map(entry => entry.at)) > 1000) break;
+    }
+    const matches = received.slice(from).filter(row => hasError([row], message));
+    const settled = Math.max(...entries.map(entry => entry.at));
+    return { status: response.status, events: errorEvents(matches, message), handedToWaitUntil: matches.every(row => row.at <= settled), raw: matches.map(row => row.body).join('\n') };
+  };
   try {
     execFileSync(probe, [], { env: environment({ ROO_SOURCEMAPS_NETWORK_LOG: controlLog }) });
     await execute('node-network-control', ['--input-type=module', '-e',
@@ -195,6 +219,17 @@ export function GET() { throw new Error('Fixture edge error'); }
       const env = lock.childEnv(environment({ ...mode.env, NEXT_DIST_DIR: dist }));
       console.log(`checking ${mode.name}`);
       if (!mode.dev && !mode.reuse) await execute(`${mode.name}-build`, [next, 'build'], env, [lock.fd]);
+      if (mode.enabled) {
+        const server = join(work, dist, 'server');
+        const routes = (await readdir(join(root, 'app/api'), { recursive: true })).filter(file => /(^|\/)route\.js$/.test(file)).map(file => `app/api/${file}`);
+        const wrapped = [];
+        for (const route of routes) {
+          const files = await compiledFiles(server, route);
+          if (files.some(code => code.includes('auto.function.nextjs.route_handler') || code.includes('orchestrion-runtime/register'))) wrapped.push(route);
+        }
+        check(`${mode.name}: compiled API routes load no Sentry route wrapper`, [routes.length > 0, wrapped], [true, []]);
+        check(`${mode.name}: compiled pages keep Sentry server component instrumentation`, (await compiledFiles(server, 'app/page.js')).some(code => code.includes('auto.function.nextjs.server_component')), true);
+      }
       active = spawnContained(process.execPath, [next, mode.dev ? 'dev' : 'start', '--hostname', '127.0.0.1', '--port', new URL(site).port, ...(mode.dev ? [] : ['--keepAliveTimeout', String(nextTestKeepAliveTimeout)])],
         { cwd: work, env, stdio: ['ignore', 'pipe', 'pipe', lock.fd] });
       const logs = [];
@@ -256,6 +291,26 @@ export function GET() { throw new Error('Fixture edge error'); }
         const relay = await fetch(`${site}/api/client-report`, { method: 'POST', headers: { Origin: site },
           body: `${JSON.stringify({ dsn })}\n{"type":"event"}\n{"message":"Fixture direct relay"}\n` });
         check(`${mode.name}: relay deployment gate`, relay.status, mode.enabled ? 200 : 404);
+        if (mode.enabled) {
+          const fixtureFailure = failure => fetch(`${content}/__fixture`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ failure }) });
+          const deliveries = [
+            { name: 'payment-thrown', path: '/api/payment/monitoring-fixture/thrown', message: 'Fixture payment uncaught', status: 500, transaction: 'GET /api/payment/monitoring-fixture/[case]' },
+            { name: 'payment-handled', path: '/api/payment/monitoring-fixture/handled?handled=1', message: 'Fixture payment handled', status: 500, transaction: 'GET /api/payment/monitoring-fixture/[case]' },
+            { name: 'payment-start-handled', path: '/api/payment/start', init: { method: 'POST', headers: { Origin: site, 'Content-Type': 'application/json' }, body: JSON.stringify({ startTimeUTC: '2099-01-12T10:00:00.000Z', packageTitle: 'Performance Vertex' }) }, message: 'Durable rate limiter unavailable', status: 503, failure: 'limiter', transaction: 'POST /api/payment/[action]', tags: { error_code: 'FIXTURE_LIMITER_UNAVAILABLE', error_status: '0' } },
+            { name: 'route-thrown', path: '/api/monitoring-fixture', message: 'Fixture server uncaught', status: 500, transaction: 'GET /api/monitoring-fixture' },
+            { name: 'route-handled', path: '/api/holdSlot', init: { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ startTimeUTC: '2099-01-12T10:00:00.000Z', packageTitle: 'Performance Vertex' }) }, message: 'Slot hold failed', status: 500, failure: 'settings', transaction: 'POST /api/holdSlot' },
+            { name: 'after-handled', path: '/api/bookingAvailability', message: 'Commerce metric recording failed', status: 200, failure: 'metric_write', transaction: 'GET /api/bookingAvailability' },
+          ];
+          for (const { name, path, init, message, status, failure, transaction, tags } of deliveries) {
+            if (failure) await fixtureFailure(failure);
+            const delivered = await reportedDelivery(`${mode.name}-${name}`, path, init, message);
+            if (failure) await fixtureFailure('');
+            check(`${mode.name}: ${name} reaches the sink once inside a waitUntil task`, [delivered.status, delivered.events.length, delivered.handedToWaitUntil], [status, 1, true]);
+            check(`${mode.name}: ${name} keeps its parameterized route as the transaction`, delivered.events[0]?.transaction, transaction);
+            if (tags) check(`${mode.name}: ${name} keeps its tags`, { error_code: delivered.events[0]?.tags?.error_code, error_status: delivered.events[0]?.tags?.error_status }, tags);
+            check(`${mode.name}: ${name} report carries no private error text`, /Fixture private|Synthetic/.test(delivered.raw), false);
+          }
+        }
         if (!mode.enabled) await delay(2000);
         const rows = received.slice(from);
         if (mode.enabled) {
