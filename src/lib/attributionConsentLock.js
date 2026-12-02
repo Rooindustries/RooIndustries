@@ -1,5 +1,5 @@
 import { CONSENT_KEY, DECLINED_KEY, STORAGES } from "./consentSignals";
-import { CHOICES, keepInTab, keepUnsaved, readConsent } from "./consentChoice";
+import { CHOICES, keepUnsaved, readConsent } from "./consentChoice";
 import { normalizeLinkReferral } from "./refShape.js";
 import { pageFrozen, pageHidden, requestLockWhileShown, runWhileShown, whenShown } from "./lockWhileShown";
 
@@ -747,6 +747,13 @@ export const storeAttributionForConsent = () => {
 };
 
 export const choiceInFlight = () => choicesInFlight > 0;
+
+const keepInTab = (value) => {
+  try {
+    window.sessionStorage.setItem(CONSENT_KEY, value);
+  } catch {}
+  keepUnsaved(value);
+};
 
 export const runConsentTransition = (target, announce) => {
   ensureAttributionSync();
