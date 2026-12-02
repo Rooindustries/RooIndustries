@@ -627,14 +627,15 @@ const rememberMerged = (merged) => {
   memory = mergeAttributionMonotonic(merged, memory) || merged;
 };
 
-const saveSessionOrFallback = (merged) => {
+const saveSessionOrFallback = (value) => {
+  const merged = mergeAttributionMonotonic(value, unsavedFallback);
   if (!merged) return true;
   rememberMerged(merged);
   if (writeSessionRaw(merged)) {
     unsavedFallback = null;
     return true;
   }
-  unsavedFallback = mergeAttributionMonotonic(merged, unsavedFallback) || merged;
+  unsavedFallback = merged;
   return false;
 };
 

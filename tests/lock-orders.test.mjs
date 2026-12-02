@@ -479,6 +479,41 @@ const scenarios = [
     },
   },
   {
+    name: "an attribution write cut off by leaving keeps an earlier touch the tab could not save",
+    async start(browser) {
+      const visitorTab = tab("A");
+      const save = visitorTab.session.setItem.bind(visitorTab.session);
+      let full = true;
+      visitorTab.session.setItem = (key, value) => {
+        if (full) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        save(key, value);
+      };
+      const page = browser.open(visitorTab);
+      await browser.ready();
+      const visit = (creatorCode, capturedAt) => {
+        const touch = { capturedAt, landingPath: "/", creatorCode };
+        return { version: 2, journeyId: creatorCode + "-journey", firstTouch: touch, lastTouch: touch };
+      };
+      return [
+        [
+          ["A lands from a creator link while its tab storage is full", () => page.api.writeStoredAttribution(visit("earlier", "2026-12-01T00:00:00.000Z"))],
+          ["A's tab storage has room again", () => {
+            full = false;
+          }],
+          ["A follows another creator link", () => page.api.writeStoredAttribution(visit("later", "2026-12-01T00:01:00.000Z"))],
+          ["A leaves for the next page", () => {
+            page.hide();
+            browser.open(visitorTab);
+          }],
+        ],
+      ];
+    },
+    check: (browser) => {
+      const stored = JSON.parse(browser.pages[0].tab.session.getItem("sales_attribution") || "null");
+      return stored?.firstTouch?.creatorCode === "earlier" ? [] : ["the touch the tab could not save was lost"];
+    },
+  },
+  {
     name: "the checkout counter never claims or holds its lock while the page is away and has claimed by the time it leaves",
     async start(browser) {
       const release = browser.hold(COUNTED_LOCK);
