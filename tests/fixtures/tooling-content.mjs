@@ -317,7 +317,7 @@ export async function createToolingContentFixture({ origin, artifact, apiRoutes 
             session = body.session;
           }
           if (body.failure !== undefined) {
-            if (!['', 'limiter', 'settings', 'commerce_control', 'hold_write'].includes(body.failure)) throw new Error('Invalid fixture failure state.');
+            if (!['', 'limiter', 'settings', 'commerce_control', 'hold_write', 'metric_write'].includes(body.failure)) throw new Error('Invalid fixture failure state.');
             failure = body.failure;
           }
           if (body.contactDelivery !== undefined) {
@@ -421,6 +421,7 @@ export async function createToolingContentFixture({ origin, artifact, apiRoutes 
         call.status = 200;
         json(res, 200, { results });
       } else if (apiRoutes && req.method === 'POST' && url.pathname === '/rest/v1/rpc/roo_record_commerce_metric') {
+        if (failure === 'metric_write') throw Object.assign(new Error('Synthetic metric write outage.'), { status: 503, code: 'FIXTURE_METRIC_UNAVAILABLE' });
         call.status = 200;
         json(res, 200, {});
       } else if (apiRoutes && req.method === 'POST' && url.pathname === '/rest/v1/rpc/roo_validate_referral_session') {

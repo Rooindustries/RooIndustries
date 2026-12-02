@@ -241,5 +241,5 @@ export default withSentryConfig(nextConfig, {
     create: false, finalize: false, setCommits: false, deploy: false,
   },
   bundleSizeOptimizations: { excludeDebugStatements: true },
-  webpack: { autoInstrumentMiddleware: false },
+  webpack: { autoInstrumentMiddleware: false, excludeServerRoutes: [/^\/api(?:\/|$)/] },
 });
