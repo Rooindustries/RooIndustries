@@ -684,7 +684,10 @@ const scenarios = [
         [["the other tab releases the cookie lock", release]],
       ];
     },
-    check: (browser) => (browser.saved.length || browser.pages.at(-1).api.readConsent() === "unset" ? [] : ["the next page did not ask again after the Accept was cut off"]),
+    check: (browser) => [
+      ...browser.saved.filter(({ page }) => page !== "A0").map(({ page, value }) => page + " replayed the cut-off Accept and saved " + value),
+      ...(browser.saved.length || browser.pages.at(-1).api.readConsent() === "unset" ? [] : ["the next page did not ask again after the Accept was cut off"]),
+    ],
   },
   {
     name: "the checkout counter never claims or holds its lock while the page is away and has claimed by the time it leaves",

@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const {
-  test, expect, checkoutTotal, expectConfirmedTotal, cookieBanner, acceptCookies, declineCookies, settleIdle,
+  test, expect, checkoutTotal, expectConfirmedTotal, cookieBanner, acceptCookies, declineCookies, settleIdle, openCookieSettings,
 } = require("./fixtures/booking-flow.cjs");
 const { inspectChunks, holdChunks } = require("./fixtures/held-routes.cjs");
 
@@ -2361,3 +2361,69 @@ for (const failureTarget of ["sdk", "chunk"]) {
     }
   });
 }
+
+test("a checkout started while Cookie settings waits for the consent lock keeps the journey the cookies hold", async ({
+  page, flow, baseURL,
+}) => {
+  const now = Date.now();
+  const journeyId = "99999999-9999-4999-8999-999999999999";
+  const first = { capturedAt: new Date(now - 60_000).toISOString(), landingPath: "/", source: "cookie-first" };
+  const last = { capturedAt: new Date(now - 10_000).toISOString(), landingPath: "/", source: "cookie-last" };
+  const expiry = new Date(now + 20 * 60 * 1000).toISOString();
+  const startBodies = [];
+  await page.route("**/api/payment/start", (route) => {
+    startBodies.push(route.request().postDataJSON());
+    return route.fulfill({
+      json: {
+        ok: true, status: "started", paymentAccessToken: "tok-reset-wait", checkoutCreated: true,
+        providerPayload: { checkoutUrl: `${baseURL}/__test/checkout-handoff`, orderId: "ord-reset-wait" },
+      },
+    });
+  });
+  await page.goto("/robots.txt");
+  await page.context().addCookies([
+    { name: "roo_attr", value: encodeCookie({ version: 2, journeyId, firstTouch: first }), url: baseURL },
+    { name: "roo_attr_last", value: encodeCookie({ journeyId, lastTouch: last }), url: baseURL },
+  ]);
+  await page.evaluate(({ slotDate, expiry }) => {
+    sessionStorage.clear();
+    localStorage.setItem("roo-consent", "granted");
+    const checkout = {
+      packageTitle: "Performance Vertex Overhaul", packagePrice: "$84.99",
+      email: "visitor@example.invalid", discord: "fixture_visitor", specs: "pc", mainGame: "CS2",
+      localTimeZone: "Asia/Kolkata", startTimeUTC: `${slotDate}T04:30:00.000Z`,
+      displayDate: slotDate, displayTime: "10:00 AM",
+      slotHoldId: "hold-reset-wait", slotHoldToken: "tok-reset-wait", slotHoldExpiresAt: expiry,
+    };
+    sessionStorage.setItem("checkout_booking_state", JSON.stringify(checkout));
+    sessionStorage.setItem("my_slot_hold", JSON.stringify({
+      holdId: checkout.slotHoldId, holdToken: checkout.slotHoldToken, expiresAt: expiry,
+      startTimeUTC: checkout.startTimeUTC, packageTitle: checkout.packageTitle, phase: "holding",
+    }));
+  }, { slotDate: flow.state.slots[0].date, expiry });
+  await page.goto("/packages");
+  await settleIdle(page);
+
+  const holder = await page.context().newPage();
+  await holder.goto("/robots.txt");
+  await holder.evaluate(() => new Promise((held) => {
+    navigator.locks.request("roo_consent_state_lock", () => new Promise((release) => {
+      window.releaseStateLock = release;
+      held();
+    }));
+  }));
+  await openCookieSettings(page);
+  await expect.poll(() => holder.evaluate(async () =>
+    (await navigator.locks.query()).pending.some(({ name }) => name === "roo_consent_state_lock"))).toBe(true);
+
+  await page.goto("/payment");
+  await expect(page.getByRole("button", { name: "Pay your way", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Pay your way", exact: true }).click();
+  await expect(page).toHaveURL(/\/__test\/checkout-handoff$/);
+  await holder.evaluate(() => window.releaseStateLock());
+
+  const attr = startBodies.at(-1)?.bookingPayload?.salesAttribution;
+  expect(attr?.journeyId).toBe(journeyId);
+  expect(attr?.firstTouch?.source).toBe("cookie-first");
+  expect(attr?.lastTouch?.source).toBe("cookie-last");
+});

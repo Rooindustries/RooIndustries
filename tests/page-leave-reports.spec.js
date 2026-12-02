@@ -1,6 +1,7 @@
 const { evaluateBrowserTask } = require("./fixtures/browser-task.cjs");
 const { test, expect } = require("@playwright/test");
 const { navLink } = require("./fixtures/nav-link.cjs");
+const { openCookieSettings } = require("./fixtures/booking-flow.cjs");
 const http = require("node:http");
 const zlib = require("node:zlib");
 
@@ -510,6 +511,56 @@ test("going back after a cut-off Accept keeps a Decline this tab saved while sto
     await secondHolder.evaluate(() => window.releaseHeldLock());
   });
 });
+
+for (const [offChoice, saved, turnOff] of [
+  ["Cookie settings", null, (page) => openCookieSettings(page)],
+  ["Decline", "denied", (page) => cookieChoice(page).getByRole("button", { name: "Decline", exact: true }).click()],
+]) {
+  test(`going back does not apply ${offChoice} again after the next page applied it and the visitor accepted there`, async ({
+    playwright,
+    browserName,
+    launchOptions,
+    headless,
+    baseURL,
+  }) => {
+    await withBackForwardCache({ playwright, browserName, launchOptions, headless, baseURL }, async (page) => {
+      const holder = await page.context().newPage();
+      await holder.goto("/contact");
+      await page.goto("/terms");
+      const choice = () => page.evaluate(() => localStorage.getItem("roo-consent"));
+      const accept = async () => {
+        await cookieChoice(page).getByRole("button", { name: "Accept", exact: true }).click();
+        await expect.poll(choice).toBe("granted");
+      };
+      if (saved === null) await accept();
+      await expect.poll(() => busyLocks(holder)).toBe(0);
+
+      await holdLock(holder, "roo_consent_state_lock");
+      await page.evaluate(() => {
+        window.choicesAfterBack = [];
+        window.addEventListener("roo-consent-change", (event) => window.choicesAfterBack.push(event.detail));
+        window.addEventListener("roo-consent-reset", () => window.choicesAfterBack.push("unset"));
+      });
+      await turnOff(page);
+      await expect.poll(async () => (await lockWork(holder)).pending).toContain("roo_consent_state_lock");
+      await page.getByRole("navigation", { name: "Footer" }).getByRole("link", { name: "Contact", exact: true }).click();
+      await page.waitForURL("**/contact");
+      await holder.evaluate(() => window.releaseHeldLock());
+      await expect.poll(choice).toBe(saved);
+      if (saved !== null) await openCookieSettings(page);
+      await accept();
+
+      await page.goBack({ waitUntil: "commit" });
+      await page.waitForURL("**/terms", { waitUntil: "commit" });
+      await expect.poll(() => page.evaluate(() => window.restoredFromCache === true)).toBe(true);
+      await settle(page);
+      await expect.poll(() => busyLocks(page)).toBe(0);
+      expect(new Set(await page.evaluate(() => window.choicesAfterBack))).toEqual(new Set(["granted"]));
+      expect(await choice()).toBe("granted");
+      await expect(cookieChoice(page)).toBeHidden();
+    });
+  });
+}
 
 test("a malformed successful response is reported while the visitor stays", async ({ page }) => {
   const server = await startTermsServer((response) => {

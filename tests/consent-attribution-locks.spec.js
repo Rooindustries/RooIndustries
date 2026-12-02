@@ -1417,6 +1417,63 @@ test("an Accept cut off by leaving at once is dropped and the next page asks aga
   expect(await storedChoice(page)).toBeNull();
 });
 
+const fillTabStore = async (page) => {
+  const full = await page.evaluate(() => {
+    let size = 1 << 20;
+    for (let i = 0; size >= 1; i += 1) {
+      try {
+        sessionStorage.setItem("fill" + i, "x".repeat(size));
+      } catch {
+        size = Math.floor(size / 2);
+      }
+    }
+    try {
+      sessionStorage.setItem("roo-consent", "denied");
+      return false;
+    } catch {
+      return true;
+    }
+  });
+  expect(full).toBe(true);
+};
+
+test("Cookie settings and leaving at once with a full tab store asks again on the next page", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/packages");
+  await declineCookies(page);
+  const stateLock = await holdStateLock(context);
+  await fillTabStore(page);
+
+  await openCookieSettings(page);
+  await stateLock.queued();
+  await leaveForContact(page);
+
+  await expect(banner(page)).toBeVisible();
+  expect(await storedChoice(page)).toBeNull();
+  await stateLock.release();
+  await settleIdle(page);
+  expect(await storedChoice(page)).toBeNull();
+});
+
+test("a Decline and leaving at once with a full tab store is kept on the next page", async ({ page, context }) => {
+  await page.goto("/packages");
+  await expect(banner(page)).toBeVisible();
+  const stateLock = await holdStateLock(context);
+  await fillTabStore(page);
+
+  await banner(page).getByRole("button", { name: "Decline", exact: true }).click();
+  await stateLock.queued();
+  await leaveForContact(page);
+
+  expect(await storedChoice(page)).toBe("denied");
+  await expect(banner(page)).toHaveCount(0);
+  await stateLock.release();
+  await settleIdle(page);
+  expect(await storedChoice(page)).toBe("denied");
+});
+
 const productionTest = test.extend(productionHostFixtures);
 
 productionTest("Intercom chunk 404 never loads on booking and never breaks production pages", async ({
