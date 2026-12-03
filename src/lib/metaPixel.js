@@ -5,6 +5,7 @@ const META_PIXEL_SCRIPT_ID = "roo-meta-pixel";
 const META_PIXEL_SRC = "https://connect.facebook.net/en_US/fbevents.js";
 const STANDARD_EVENTS = new Set(["PageView", "ViewContent", "InitiateCheckout", "Purchase"]);
 const pixelState = { initializedId: "", granted: false };
+const waiting = [];
 
 const metaPixelAllowed = () =>
   typeof window !== "undefined" && typeof document !== "undefined" &&
@@ -37,6 +38,11 @@ const ensureFbq = () => {
   return window.fbq;
 };
 
+const track = (...args) => {
+  if (window.fbq.callMethod) window.fbq(...args);
+  else waiting.push(args);
+};
+
 export const loadMetaPixel = () => {
   try {
     if (!metaPixelAllowed()) return false;
@@ -46,6 +52,9 @@ export const loadMetaPixel = () => {
     script.id = META_PIXEL_SCRIPT_ID;
     script.async = true;
     script.src = META_PIXEL_SRC;
+    script.onload = () => {
+      for (const args of waiting.splice(0)) if (metaPixelAllowed()) window.fbq(...args);
+    };
     document.head.appendChild(script);
     return true;
   } catch {
@@ -58,6 +67,7 @@ export const revokeMetaPixel = () => {
     if (typeof window === "undefined" || typeof window.fbq !== "function") return false;
     window.fbq("consent", "revoke");
     pixelState.granted = false;
+    waiting.length = 0;
     return true;
   } catch {
     return false;
@@ -67,10 +77,10 @@ export const revokeMetaPixel = () => {
 export const metaTrack = (event, data = {}, { eventId } = {}) => {
   try {
     if (!STANDARD_EVENTS.has(event) || !metaPixelAllowed()) return false;
-    const fbq = ensureFbq();
-    if (event === "PageView") fbq("track", "PageView");
-    else if (eventId) fbq("track", event, data, { eventID: eventId });
-    else fbq("track", event, data);
+    ensureFbq();
+    if (event === "PageView") track("track", "PageView");
+    else if (eventId) track("track", event, data, { eventID: eventId });
+    else track("track", event, data);
     return true;
   } catch {
     return false;

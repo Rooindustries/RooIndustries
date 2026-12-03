@@ -609,6 +609,41 @@ if (!pixelId) {
     const fromFirstTab = () => meta.calls.filter(({ tab }) => tab === "first");
     const reviewsLink = (page) => page.locator('main a[href="/reviews"], footer a[href="/reviews"]').first();
 
+    for (const offTab of ["this tab", "another tab"]) {
+      test(`a PageView waiting for the pixel script is not sent after Cookie settings in ${offTab}`, async ({ page, context }) => {
+        let releaseScript;
+        const script = new Promise((resolve) => { releaseScript = resolve; });
+        let scriptHeld = false;
+        await page.route("https://connect.facebook.net/**", async (route) => {
+          scriptHeld = true;
+          await script;
+          return route.fallback();
+        });
+        await page.goto("/packages");
+        await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
+        await expect.poll(() => scriptHeld).toBe(true);
+        await settle(page);
+        const off = offTab === "this tab" ? page : await context.newPage();
+        if (off !== page) await off.goto("/reviews");
+        const holder = await context.newPage();
+        await holder.goto("/referrals/login");
+        await holder.evaluate(() => new Promise((held) => {
+          navigator.locks.request("roo_consent_state_lock", () => new Promise((release) => {
+            window.__releaseStateLock = release;
+            held();
+          }));
+        }));
+        await openCookieSettings(off);
+        await expect.poll(() => off.evaluate(async () =>
+          (await navigator.locks.query()).pending.some(({ name }) => name === "roo_consent_state_lock"))).toBe(true);
+        releaseScript();
+        await expect.poll(() => fromFirstTab().some(({ args }) => args[0] === "init")).toBe(true);
+        await settle(page);
+        expect(fromFirstTab().filter(({ args }) => args[0] === "track")).toEqual([]);
+        await holder.evaluate(() => window.__releaseStateLock());
+      });
+    }
+
     test("a Decline in another tab stops the pixel and removes both ad cookies here", async ({ page, context }) => {
       await page.goto("/packages?utm_source=meta&utm_campaign=spring");
       await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
