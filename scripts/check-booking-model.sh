@@ -8,26 +8,19 @@ mkdir -p "$cache_dir"
 cache_dir="$(cd "$cache_dir" && pwd)"
 jar="$cache_dir/tla2tools-$version.jar"
 download=""
-live=""
-printed=""
 states="$(mktemp -d)"
 liveness="$states/BookingHoldsLiveness.out"
 
-print_liveness() {
-  if [ -z "$printed" ] && [ -s "$liveness" ]; then
-    printed=1
-    cat "$liveness"
-  fi
-}
-
 cleanup() {
   set +e
-  print_liveness
-  if [ -n "$live" ]; then
-    kill "$live" 2>/dev/null
-    wait "$live"
-    live=""
+  if [ -s "$liveness" ]; then
+    cat "$liveness"
   fi
+  local pid
+  for pid in $(jobs -p); do
+    kill "$pid" 2>/dev/null
+  done
+  wait
   rm -rf -- "$states" ${download:+"$download"}
 }
 trap cleanup EXIT
@@ -51,14 +44,21 @@ if ! has_checksum "$jar" 2>/dev/null; then
   download=""
 fi
 
-cd "$(dirname "$0")/../formal"
-tlc=(java -XX:+UseParallelGC -jar "$jar" -deadlock -workers auto -lncheck final)
+start_tlc() {
+  local name="$1"
+  shift
+  mkdir "$states/$name"
+  java -XX:+UseParallelGC -Djava.io.tmpdir="$states/$name" -jar "$jar" -deadlock -workers auto -lncheck final \
+    -metadir "$states/$name/meta" "$@" BookingHolds.tla &
+}
 
-"${tlc[@]}" -metadir "$states/BookingHoldsLiveness" -config BookingHoldsLiveness.cfg BookingHolds.tla > "$liveness" 2>&1 &
+cd "$(dirname "$0")/../formal"
+start_tlc BookingHoldsLiveness -config BookingHoldsLiveness.cfg > "$liveness" 2>&1
 live=$!
 
 for config in BookingHolds BookingHoldsMove BookingHoldsRetries; do
-  "${tlc[@]}" -metadir "$states/$config" -config "$config.cfg" BookingHolds.tla
+  start_tlc "$config" -config "$config.cfg"
+  wait "$!"
 done
 
 witnesses=(
@@ -87,7 +87,8 @@ SYMMETRY TabPermutations
 INVARIANT $inv
 EOF
   out="$states/witness-$inv.out"
-  if "${tlc[@]}" -metadir "$states/meta-$inv" -config "$cfg" BookingHolds.tla > "$out" 2>&1; then
+  start_tlc "witness-$inv" -config "$cfg" > "$out" 2>&1
+  if wait "$!"; then
     echo "Reachability witness failed (never violated): $inv" >&2
     cat "$out" >&2
     exit 1
@@ -98,9 +99,7 @@ EOF
     exit 1
   fi
   echo "Reachability witness verified: $inv"
+  grep -E '^[0-9]+ states generated, |^The depth of the complete state graph search is |^Finished in ' "$out"
 done
 
-status=0
-wait "$live" || status=$?
-live=""
-exit "$status"
+wait "$live"
