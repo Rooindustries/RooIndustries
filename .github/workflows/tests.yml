@@ -139,7 +139,10 @@ jobs:
     needs: tested-tree
     if: ${{ !cancelled() && needs.tested-tree.outputs.tested != 'true' }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.TESTS_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 60
+    timeout-minutes: >-
+      ${{ matrix.suite.name == 'navigation'
+      && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
+      && vars.TESTS_RUNNER == 'roo-site' && 180 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -225,7 +228,11 @@ jobs:
             npm run test:remote-browser-guard
             npm run test:smoke:production
           fi
-          xvfb-run -a npx playwright test --pass-with-no-tests --reporter=dot,json "$PW_FILES"
+          if [ "$PW_SUITE" = "navigation" ] && [[ "$RUNNER_NAME" == devbox-* ]]; then
+            /usr/local/bin/devbox-timing 4 -- xvfb-run -a npx playwright test --pass-with-no-tests --reporter=dot,json "$PW_FILES"
+          else
+            xvfb-run -a npx playwright test --pass-with-no-tests --reporter=dot,json "$PW_FILES"
+          fi
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: test-timings/${{ matrix.suite.name }}.json
       - uses: ./.github/actions/save-caches
