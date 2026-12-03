@@ -9,13 +9,9 @@ cache_dir="$(cd "$cache_dir" && pwd)"
 jar="$cache_dir/tla2tools-$version.jar"
 download=""
 states="$(mktemp -d)"
-liveness="$states/BookingHoldsLiveness.out"
 
 cleanup() {
   set +e
-  if [ -s "$liveness" ]; then
-    cat "$liveness"
-  fi
   local pid
   for pid in $(jobs -p); do
     kill "$pid" 2>/dev/null
@@ -53,7 +49,7 @@ start_tlc() {
 }
 
 cd "$(dirname "$0")/../formal"
-start_tlc BookingHoldsLiveness -config BookingHoldsLiveness.cfg > "$liveness" 2>&1
+start_tlc BookingHoldsLiveness -config BookingHoldsLiveness.cfg > >(sed -u 's/^/[liveness] /') 2>&1
 live=$!
 
 for config in BookingHolds BookingHoldsMove BookingHoldsRetries; do
