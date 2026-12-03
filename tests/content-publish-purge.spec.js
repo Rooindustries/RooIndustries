@@ -10,11 +10,16 @@ const BANNER_ID = "fixture-discordBanner";
 const NO_STORE = "no-store, max-age=0";
 const BROWSER_CACHE = "public, max-age=0, must-revalidate, s-maxage=60";
 const CDN_CACHE = "public, max-age=86400, stale-while-revalidate=31536000";
-const CONTENT_PURGE = { operation: "dangerouslyDeleteByTag", target: "public-content", options: null };
+const CONTENT_PURGE = { operation: "dangerouslyDeleteByTag", target: ["public-content", "_N_T_/api/content/[resource]/route"], options: null };
+const HOUR_CACHE = "public, max-age=0, must-revalidate, s-maxage=3600";
 const PAGE_MARK = { operation: "invalidateByTag", target: "_N_T_/layout", options: null };
 
 const priceOf = async (response) =>
   (await response.json()).data.find((row) => row._id === PACKAGE)?.price;
+
+const lookupOf = (document) => `/api/content/package?title=${encodeURIComponent(document.title)}`;
+
+const lookupPrice = async (response) => (await response.json()).data?.price;
 
 const expectNotCacheable = (response) => {
   expect(response.headers()["cache-control"]).toBe(NO_STORE);
@@ -26,6 +31,35 @@ const expectCacheable = (response) => {
   expect(response.headers()["cache-control"]).toBe(BROWSER_CACHE);
   expect(response.headers()["vercel-cdn-cache-control"]).toBe(CDN_CACHE);
   expect(response.headers()["vercel-cache-tag"]).toBe("public-content");
+};
+
+const expectPrebuilt = (response) => {
+  expect(response.headers()["cache-control"]).toBe(HOUR_CACHE);
+  expect(response.headers()["x-nextjs-cache"]).toMatch(/^(HIT|MISS|STALE)$/);
+  expect(response.headers()["vercel-cdn-cache-control"]).toBeUndefined();
+  expect(response.headers()["vercel-cache-tag"]).toBeUndefined();
+};
+
+const writesOf = async (request, gate, path) =>
+  (await (await request.get(`${gate.control}/test-page-writes`)).json()).filter((entry) => entry.key === path).length;
+
+const markStale = async (gate) => {
+  const marker = gate.traced();
+  await marker.rules([{ rpc: ".", action: "fail" }]);
+  const attempt = await marker.cms("/api/admin/content/publish", gate.replaceCommand(await gate.document(PACKAGE), { price: "$1.01" }));
+  expect(attempt.status).toBe(503);
+  await expect.poll(() => marker.purges(), { timeout: 10000 }).toHaveLength(2);
+  await marker.reset();
+};
+
+const rebuildReads = async (request, gate, path) => {
+  const writes = await writesOf(request, gate, path);
+  const reader = gate.traced();
+  const answer = await reader.content(path);
+  expect(answer.headers()["x-nextjs-cache"], path).toBe("STALE");
+  const query = new URLSearchParams({ kind: "write", key: path, count: String(writes + 1) });
+  expect((await request.get(`${gate.control}/await-test-event?${query}`)).ok(), `${path} rebuilt`).toBe(true);
+  return (await reader.contentReads()).length;
 };
 
 const expectPurges = (gate, count) =>
@@ -82,7 +116,7 @@ test("publishing a package price and a coupon purges the content API right away 
     await gate.publish(pkg, { price: "$123.45" });
     await expectPurges(gate, 4);
     const listed = await gate.traced().content(PACKAGES);
-    expectCacheable(listed);
+    expectPrebuilt(listed);
     expect(await priceOf(listed)).toBe("$123.45");
     await expect.poll(async () => (await (await request.get("/packages")).text()).includes("$123.45"), {
       timeout: 60000,
@@ -99,14 +133,12 @@ test("publishing a package price and a coupon purges the content API right away 
   }
 });
 
-test("confirmed answers stay in the CDN for a day under the publish purge tag while browsers revalidate", async ({ request, baseURL }) => {
+test("confirmed package and upgrade-link answers stay in the CDN for a day under the publish purge tag while browsers revalidate", async ({ request, baseURL }) => {
   test.setTimeout(120000);
   const gate = createContentGate(request, baseURL);
   const { document } = await gate.document(PACKAGE);
   const reader = gate.traced();
   for (const path of [
-    "/api/content/discord-banner",
-    PACKAGES,
     `/api/content/package?title=${encodeURIComponent(document.title)}`,
     "/api/content/upgrade-link?slug=fixture-upgrade",
   ]) {
@@ -122,107 +154,113 @@ test("confirmed answers stay in the CDN for a day under the publish purge tag wh
   }
 });
 
-test("a server reuses its documents at an unchanged revision past 60 s and reads again after a publish", async ({ request, baseURL }) => {
-  test.setTimeout(180000);
+test("a rebuild reuses its documents at an unchanged revision past 60 s and reads again after a publish", async ({ request, baseURL }) => {
+  test.setTimeout(240000);
   const gate = createContentGate(request, baseURL);
   const original = await gate.document(PACKAGE);
-  const sections = [PACKAGES, "/api/content/discord-banner", "/api/content/tools"];
-  const read = async (path) => {
-    const reader = gate.traced();
-    const response = await reader.content(path);
-    expect(response.status(), path).toBe(200);
-    expectCacheable(response);
-    return { response, documentReads: (await reader.contentReads()).length };
-  };
+  const sections = [PACKAGES, BANNER, "/api/content/tools"];
   try {
+    for (const path of sections) expect((await gate.traced().content(path)).status(), path).toBe(200);
     await gate.publishElsewhere(original, { price: "$919.19" });
-    for (const path of sections) expect((await read(path)).documentReads, path).toBe(1);
+    await markStale(gate);
+    for (const path of sections) expect(await rebuildReads(request, gate, path), path).toBe(1);
 
     await new Promise((resolve) => setTimeout(resolve, 61000));
-    const later = Object.fromEntries(await Promise.all(sections.map(async (path) => [path, await read(path)])));
-    expect(later[PACKAGES].documentReads).toBe(0);
-    expect(await priceOf(later[PACKAGES].response)).toBe("$919.19");
-    expect(later["/api/content/discord-banner"].documentReads).toBe(0);
-    expect(later["/api/content/tools"].documentReads).toBe(1);
+    await markStale(gate);
+    const later = {};
+    for (const path of sections) later[path] = await rebuildReads(request, gate, path);
+    expect(later).toEqual({ [PACKAGES]: 0, [BANNER]: 0, "/api/content/tools": 1 });
+    expect(await priceOf(await gate.traced().content(PACKAGES))).toBe("$919.19");
 
     await gate.publishElsewhere(await gate.document(PACKAGE), { price: "$929.29" });
-    const published = await read(PACKAGES);
-    expect(published.documentReads).toBe(1);
-    expect(await priceOf(published.response)).toBe("$929.29");
-    expect((await read("/api/content/discord-banner")).documentReads).toBe(1);
+    await markStale(gate);
+    expect(await rebuildReads(request, gate, PACKAGES)).toBe(1);
+    expect(await priceOf(await gate.traced().content(PACKAGES))).toBe("$929.29");
+    expect(await rebuildReads(request, gate, BANNER)).toBe(1);
   } finally {
     await gate.restore(PACKAGE, original.document);
   }
 });
 
-test("a reused answer whose asset merge fails or overlaps a publish is sent no-store, and the next request serves the publish", async ({ request, baseURL }) => {
-  test.setTimeout(180000);
+test("a rebuild whose asset merge fails or overlaps a publish keeps the last good answer, and the next request serves the publish", async ({ request, baseURL }) => {
+  test.setTimeout(240000);
   const gate = createContentGate(request, baseURL);
   const original = await gate.document(BANNER_ID);
   const linkOf = async (response) => (await response.json()).data.link;
   try {
+    expect((await gate.traced().content(BANNER)).status()).toBe(200);
     await gate.publishElsewhere(original, { link: "https://discord.com/invite/before-overlap" });
-    const warm = await gate.traced().content(BANNER);
-    expectCacheable(warm);
-    expect(await linkOf(warm)).toBe("https://discord.com/invite/before-overlap");
+    await markStale(gate);
+    await rebuildReads(request, gate, BANNER);
+    expect(await linkOf(await gate.traced().content(BANNER))).toBe("https://discord.com/invite/before-overlap");
     await new Promise((resolve) => setTimeout(resolve, 61000));
 
+    await markStale(gate);
     const failing = gate.traced();
     await failing.rules([{ rpc: "^roo_asset_manifest_for_refs$", action: "fail", times: 1 }]);
     const kept = await failing.content(BANNER);
     expect(kept.status()).toBe(200);
-    expectNotCacheable(kept);
+    expect(kept.headers()["x-nextjs-cache"]).toBe("STALE");
     expect(await linkOf(kept)).toBe("https://discord.com/invite/before-overlap");
+    await expect.poll(async () => (await failing.calls()).includes("roo_asset_manifest_for_refs"), { timeout: 15000 }).toBe(true);
     expect(await failing.contentReads()).toEqual([]);
+    const after = await gate.traced().content(BANNER);
+    expect(after.status()).toBe(200);
+    expect(await linkOf(after)).toBe("https://discord.com/invite/before-overlap");
 
+    await markStale(gate);
     const overlapping = gate.traced();
     await overlapping.rules([{ rpc: "^roo_asset_manifest_for_refs$", action: "hold", times: 1 }]);
-    const pending = overlapping.content(BANNER);
+    const stale = await overlapping.content(BANNER);
+    expect(stale.headers()["x-nextjs-cache"]).toBe("STALE");
     await overlapping.waitForHold();
     await gate.publish(await gate.document(BANNER_ID), { link: "https://discord.com/invite/after-overlap" });
     await overlapping.release();
-    const overlapped = await pending;
-    expect(overlapped.status()).toBe(200);
-    expectNotCacheable(overlapped);
-    expect(overlapped.headers().etag).toBeUndefined();
-    expect(await linkOf(overlapped)).toBe("https://discord.com/invite/before-overlap");
+    await expect.poll(() => overlapping.keptAlive(), { timeout: 15000 }).toContain("settled");
     expect(await overlapping.contentReads()).toEqual([]);
-
-    const next = await gate.traced().content(BANNER);
-    expectCacheable(next);
-    expect(await linkOf(next)).toBe("https://discord.com/invite/after-overlap");
+    await expect.poll(async () => linkOf(await gate.traced().content(BANNER)), { timeout: 15000, intervals: [500, 1000] }).toBe("https://discord.com/invite/after-overlap");
+    expectPrebuilt(await gate.traced().content(BANNER));
   } finally {
     await gate.restore(BANNER_ID, original.document);
   }
 });
 
-test("reused answers that arrive together share one asset merge that outlives a missed deadline", async ({ request, baseURL }) => {
-  test.setTimeout(180000);
+test("visitors to a stale section share one rebuild whose asset merge outlives a missed deadline", async ({ request, baseURL }) => {
+  test.setTimeout(240000);
   const gate = createContentGate(request, baseURL);
-  const warm = await gate.traced().content(BANNER);
-  expectCacheable(warm);
-  const saved = (await warm.json()).data;
+  expect((await gate.traced().content(BANNER)).status()).toBe(200);
+  await markStale(gate);
+  await rebuildReads(request, gate, BANNER);
+  const saved = (await (await gate.traced().content(BANNER)).json()).data;
   await new Promise((resolve) => setTimeout(resolve, 61000));
 
+  await markStale(gate);
   const slow = gate.traced();
   await slow.rules([{ rpc: "^roo_asset_manifest_for_refs$", action: "hold", times: 1 }]);
   const answers = await Promise.all([slow.content(BANNER), slow.content(BANNER)]);
   for (const answer of answers) {
     expect(answer.status()).toBe(200);
-    expectNotCacheable(answer);
+    expect(answer.headers()["x-nextjs-cache"]).toBe("STALE");
     expect((await answer.json()).data).toEqual(saved);
   }
+  await slow.waitForHold();
+  await new Promise((resolve) => setTimeout(resolve, 6000));
   expect((await slow.calls()).filter((rpc) => rpc === "roo_asset_manifest_for_refs")).toHaveLength(1);
   expect(await slow.contentReads()).toEqual([]);
   expect(await slow.keptAlive()).toEqual(["registered"]);
 
   await slow.release();
   await expect.poll(() => slow.keptAlive(), { timeout: 15000 }).toEqual(["registered", "settled"]);
+  await markStale(gate);
+  const writes = await writesOf(request, gate, BANNER);
   const after = gate.traced();
-  const warmed = await after.content(BANNER);
-  expectCacheable(warmed);
-  expect((await warmed.json()).data).toEqual(saved);
+  expect((await after.content(BANNER)).headers()["x-nextjs-cache"]).toBe("STALE");
+  const query = new URLSearchParams({ kind: "write", key: BANNER, count: String(writes + 1) });
+  expect((await request.get(`${gate.control}/await-test-event?${query}`)).ok()).toBe(true);
   expect((await after.calls()).filter((rpc) => rpc !== "roo_read_public_content_revision")).toEqual([]);
+  const rebuilt = await gate.traced().content(BANNER);
+  expectPrebuilt(rebuilt);
+  expect((await rebuilt.json()).data).toEqual(saved);
 });
 
 test("a package lookup whose index read overlaps a publish is sent no-store, and the next request finds the published title", async ({ request, baseURL }) => {
@@ -292,9 +330,7 @@ test("errors, bad requests and answers not confirmed in time are sent no-store a
   const gate = createContentGate(request, baseURL);
   const reader = gate.traced();
   for (const [path, status] of [
-    ["/api/content/no-such-section", 404],
     ["/api/content/package", 400],
-    [`${PACKAGES}?page=2`, 400],
     ["/api/content/upgrade-link?slug=fixture-upgrade&slug=other-upgrade", 400],
   ]) {
     const answer = await reader.content(path);
@@ -302,6 +338,17 @@ test("errors, bad requests and answers not confirmed in time are sent no-store a
     expectNotCacheable(answer);
     expect((await answer.json()).ok).toBe(false);
   }
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const unknown = await reader.content("/api/content/no-such-section");
+    expect(unknown.status()).toBe(404);
+    expect(unknown.headers()["cache-control"]).toBe("private, no-cache, no-store, max-age=0, must-revalidate");
+    expect(unknown.headers()["x-nextjs-cache"]).toBeUndefined();
+  }
+  expect(await writesOf(request, gate, "/api/content/no-such-section")).toBe(0);
+  const queried = await reader.content(`${PACKAGES}?page=2`);
+  expect(queried.status()).toBe(200);
+  expectPrebuilt(queried);
+  expect(await queried.text()).toBe(await (await reader.content(PACKAGES)).text());
 
   const down = gate.traced();
   await down.rules([{ rpc: ".", action: "fail" }]);
@@ -311,9 +358,10 @@ test("errors, bad requests and answers not confirmed in time are sent no-store a
 
   const original = await gate.document(PACKAGE);
   try {
+    const lookup = lookupOf(original.document);
     await gate.publishElsewhere(original, { price: "$909.09" });
     const warm = gate.traced();
-    expectCacheable(await warm.content(PACKAGES));
+    expectCacheable(await warm.content(lookup));
     expect(await warm.contentReads()).not.toEqual([]);
 
     const late = gate.traced();
@@ -321,7 +369,7 @@ test("errors, bad requests and answers not confirmed in time are sent no-store a
       { rpc: "^roo_read_public_content_revision$", action: "pass", times: 1 },
       { rpc: "^roo_read_public_content_revision$", action: "hold", times: 1 },
     ]);
-    const pending = late.content(PACKAGES);
+    const pending = late.content(lookup);
     await late.waitForHold();
     await new Promise((resolve) => setTimeout(resolve, 2500));
     await late.release();
@@ -329,51 +377,57 @@ test("errors, bad requests and answers not confirmed in time are sent no-store a
     expect(unconfirmed.status()).toBe(200);
     expectNotCacheable(unconfirmed);
     expect(unconfirmed.headers().etag).toBeUndefined();
-    expect(await priceOf(unconfirmed)).toBe("$909.09");
+    expect(await lookupPrice(unconfirmed)).toBe("$909.09");
   } finally {
     await gate.restore(PACKAGE, original.document);
   }
 });
 
-test("a read that started before another server published is sent no-store and never kept", async ({ request, baseURL }) => {
-  test.setTimeout(120000);
+test("a rebuild whose read started before another server published is never stored, and a later rebuild serves the publish", async ({ request, baseURL }) => {
+  test.setTimeout(180000);
   const gate = createContentGate(request, baseURL);
   const original = await gate.document(PACKAGE);
   try {
     expect(await priceOf(await gate.traced().content(PACKAGES))).toBe(original.document.price);
     await gate.publishElsewhere(original, { price: "$301.01" });
+    await markStale(gate);
 
     const slow = gate.traced();
     await slow.rules([{ rpc: CONTENT_READ, action: "hold", times: 1 }]);
-    const pending = slow.content(PACKAGES);
+    const stale = await slow.content(PACKAGES);
+    expect(stale.headers()["x-nextjs-cache"]).toBe("STALE");
+    expect(await priceOf(stale)).toBe(original.document.price);
     await slow.waitForHold();
     await gate.publishElsewhere(await gate.document(PACKAGE), { price: "$302.02" });
     await slow.release();
-    const late = await pending;
-    expectNotCacheable(late);
-    expect(await priceOf(late)).toBe("$301.01");
+    await expect.poll(() => slow.keptAlive(), { timeout: 15000 }).toContain("settled");
 
     const down = gate.traced();
     await down.rules([{ rpc: ".", action: "fail" }]);
     const kept = await down.content(PACKAGES);
-    expectNotCacheable(kept);
+    expect(kept.status()).toBe(200);
     expect(await priceOf(kept)).toBe(original.document.price);
 
-    const current = await gate.traced().content(PACKAGES);
-    expectCacheable(current);
-    expect(await priceOf(current)).toBe("$302.02");
+    const seen = [];
+    await expect.poll(async () => {
+      seen.push(await priceOf(await gate.traced().content(PACKAGES)));
+      return seen.at(-1);
+    }, { timeout: 90000, intervals: [1000, 2000, 5000] }).toBe("$302.02");
+    expect(seen).not.toContain("$301.01");
+    expectPrebuilt(await gate.traced().content(PACKAGES));
   } finally {
     await gate.restore(PACKAGE, original.document);
   }
 });
 
-test("a failed publish keeps the CDN copy and the last good server copy while the store is down", async ({ request, baseURL }) => {
+test("a failed publish keeps the last good prebuilt answer and the last good lookup while the store is down", async ({ request, baseURL }) => {
   test.setTimeout(120000);
   const gate = createContentGate(request, baseURL);
   const original = await gate.document(PACKAGE);
-  const warm = await gate.traced().content(PACKAGES);
-  expect(warm.status()).toBe(200);
-  expect(await priceOf(warm)).toBe(original.document.price);
+  const lookup = lookupOf(original.document);
+  const warm = gate.traced();
+  expect(await priceOf(await warm.content(PACKAGES))).toBe(original.document.price);
+  expect(await lookupPrice(await warm.content(lookup))).toBe(original.document.price);
 
   const down = gate.traced();
   await down.rules([{ rpc: ".", action: "fail" }]);
@@ -384,8 +438,12 @@ test("a failed publish keeps the CDN copy and the last good server copy while th
   expect((await down.purges()).map(({ operation }) => operation)).toEqual(["invalidateByTag", "invalidateByTag"]);
   const served = await down.content(PACKAGES);
   expect(served.status()).toBe(200);
-  expectNotCacheable(served);
+  expect(served.headers()["x-nextjs-cache"]).toBe("STALE");
   expect(await priceOf(served)).toBe(original.document.price);
+  const looked = await down.content(lookup);
+  expect(looked.status()).toBe(200);
+  expectNotCacheable(looked);
+  expect(await lookupPrice(looked)).toBe(original.document.price);
   expect((await gate.document(PACKAGE)).document.price).toBe(original.document.price);
 });
 
@@ -410,28 +468,32 @@ test("unknown package titles and upgrade slugs are answered without reading the 
   expect(await junk.contentReads()).toEqual([]);
 });
 
-test("a read that misses its deadline answers with the last good copy and still warms the server through waitUntil", async ({ request, baseURL }) => {
-  test.setTimeout(120000);
+test("a rebuild that misses its read deadline keeps the last good answer and still warms the server through waitUntil", async ({ request, baseURL }) => {
+  test.setTimeout(180000);
   const gate = createContentGate(request, baseURL);
   const original = await gate.document(PACKAGE);
   try {
     expect(await priceOf(await gate.traced().content(PACKAGES))).toBe(original.document.price);
     await gate.publishElsewhere(original, { price: "$505.05" });
+    await markStale(gate);
 
     const late = gate.traced();
     await late.rules([{ rpc: CONTENT_READ, action: "hold", times: 1 }]);
-    const fallback = await late.content(PACKAGES);
-    expectNotCacheable(fallback);
-    expect(await priceOf(fallback)).toBe(original.document.price);
+    const stale = await late.content(PACKAGES);
+    expect(stale.headers()["x-nextjs-cache"]).toBe("STALE");
+    expect(await priceOf(stale)).toBe(original.document.price);
+    await late.waitForHold();
+    await new Promise((resolve) => setTimeout(resolve, 6000));
     expect(await late.keptAlive()).toEqual(["registered"]);
+    expect(await priceOf(await gate.traced().content(PACKAGES))).toBe(original.document.price);
 
     await late.release();
     await expect.poll(() => late.keptAlive(), { timeout: 15000 }).toEqual(["registered", "settled"]);
-    const after = gate.traced();
-    const warmed = await after.content(PACKAGES);
-    expectCacheable(warmed);
+    await markStale(gate);
+    expect(await rebuildReads(request, gate, PACKAGES)).toBe(0);
+    const warmed = await gate.traced().content(PACKAGES);
+    expectPrebuilt(warmed);
     expect(await priceOf(warmed)).toBe("$505.05");
-    expect(await after.contentReads()).toEqual([]);
   } finally {
     await gate.restore(PACKAGE, original.document);
   }
@@ -515,22 +577,23 @@ test("a request that arrives after a publish never reuses a revision check that 
   const gate = createContentGate(request, baseURL);
   const original = await gate.document(PACKAGE);
   try {
-    expect(await priceOf(await gate.traced().content(PACKAGES))).toBe(original.document.price);
+    const lookup = lookupOf(original.document);
+    expect(await lookupPrice(await gate.traced().content(lookup))).toBe(original.document.price);
 
     const early = gate.traced();
     await early.rules([{ rpc: "^roo_read_public_content_revision$", action: "hold", times: 1 }]);
-    const before = early.content(PACKAGES);
+    const before = early.content(lookup);
     await early.waitForHold();
     await gate.publishElsewhere(await gate.document(PACKAGE), { price: "$707.07" });
 
     const late = gate.traced();
-    const after = late.content(PACKAGES);
+    const after = late.content(lookup);
     await new Promise((resolve) => setTimeout(resolve, 1000));
     await early.release();
     expect((await before).status()).toBe(200);
     const served = await after;
     expect(served.status()).toBe(200);
-    expect(await priceOf(served)).toBe("$707.07");
+    expect(await lookupPrice(served)).toBe("$707.07");
     expect(await late.calls()).toContain("roo_read_public_content_revision");
   } finally {
     await gate.restore(PACKAGE, original.document);
@@ -559,7 +622,7 @@ for (const [action, answer, price] of [
         intervals: [250, 500, 1000],
       }).toEqual([CONTENT_PURGE, PAGE_MARK, CONTENT_PURGE, PAGE_MARK]);
       const current = await gate.traced().content(PACKAGES);
-      expectCacheable(current);
+      expectPrebuilt(current);
       expect(await priceOf(current)).toBe(price);
     } finally {
       await gate.restore(PACKAGE, original.document);
