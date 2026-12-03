@@ -1,4 +1,4 @@
-import { CONSENT_KEY, declinedSince, offPending, settleOffChoice } from "./consentSignals";
+import { CONSENT_KEY, DECLINED_KEY, declinedSince, offPending, offStamp } from "./consentSignals";
 import { CHOICES, keepUnsaved, readConsent } from "./consentChoice";
 import { normalizeLinkReferral } from "./refShape.js";
 import { pageFrozen, pageHidden, requestLockWhileShown, runWhileShown, whenShown } from "./lockWhileShown";
@@ -311,6 +311,12 @@ const restoreEpochRaw = (prevRaw) => {
     } else {
       window.localStorage.setItem(CONSENT_EPOCH_KEY, prevRaw);
     }
+  } catch {}
+};
+
+const settleOffChoice = () => {
+  try {
+    if (offStamp() > 0) window.localStorage.setItem(DECLINED_KEY, -offStamp());
   } catch {}
 };
 

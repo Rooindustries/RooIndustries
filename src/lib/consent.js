@@ -1,4 +1,4 @@
-import { CONSENT_EVENT, CONSENT_KEY, CONSENT_RESET_EVENT, recordOffChoice } from "./consentSignals";
+import { CONSENT_EVENT, CONSENT_KEY, CONSENT_RESET_EVENT, DECLINED_KEY, recordOffChoice } from "./consentSignals";
 import { CHOICES, keepUnsaved, readConsent } from "./consentChoice";
 import { choiceInFlight, ensureAttributionSync, readTabChoice, runConsentTransition } from "./attributionConsentLock";
 
@@ -31,7 +31,7 @@ const applyTabChoice = () => {
 };
 
 const followOtherTab = (event) => {
-  if (event.key !== CONSENT_KEY && event.key !== null) return;
+  if (event.key !== CONSENT_KEY && event.key !== null && event.key !== DECLINED_KEY) return;
   if (event.storageArea === window.sessionStorage) {
     applyTabChoice();
   } else if (!choiceInFlight() && !tabOffChoice()) {

@@ -762,6 +762,57 @@ test.describe("cookie choice", () => {
     await holder.close();
   });
 
+  test("Cookie settings in another tab stops a recorder load this tab's PostHog still had waiting", async ({
+    page, context, posthog: seen, baseURL,
+  }) => {
+    let releaseConfig;
+    const config = new Promise((resolve) => { releaseConfig = resolve; });
+    let configHeld = false;
+    await page.route("**/ingest/**", async (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname.startsWith("/ingest/array/") || pathname.startsWith("/ingest/flags")) {
+        configHeld = true;
+        await config;
+      }
+      return route.fallback();
+    });
+    let clicked = false;
+    const loadsAfterClick = [];
+    page.on("request", (request) => {
+      const { pathname } = new URL(request.url());
+      if (clicked && pathname.startsWith("/ingest/static/")) loadsAfterClick.push(pathname);
+    });
+    await page.goto("/packages");
+    await acceptCookies(page);
+    await expect.poll(() => pageviews(seen)).toEqual([`${baseURL}/packages`]);
+    await expect.poll(() => configHeld).toBe(true);
+    const other = await context.newPage();
+    await other.goto("/about");
+    await expect.poll(() => pageviews(seen).sort()).toEqual([`${baseURL}/about`, `${baseURL}/packages`]);
+    const holder = await context.newPage();
+    await holder.goto("/referrals/login");
+    await holder.evaluate(() => new Promise((held) => {
+      navigator.locks.request("roo_consent_state_lock", () => new Promise((release) => {
+        window.__releaseStateLock = release;
+        held();
+      }));
+    }));
+
+    await openCookieSettings(other);
+    await expect.poll(() => other.evaluate(async () =>
+      (await navigator.locks.query()).pending.some(({ name }) => name === "roo_consent_state_lock"))).toBe(true);
+    clicked = true;
+    releaseConfig();
+    for (let step = 0; step < 4; step += 1) await page.mouse.move(300 + step * 80, 420);
+    await settleIdle(page);
+    expect(await page.evaluate(() => localStorage.getItem("roo-consent"))).toBe("granted");
+    expect(loadsAfterClick).toEqual([]);
+
+    await holder.evaluate(() => window.__releaseStateLock());
+    await other.close();
+    await holder.close();
+  });
+
   test("a choice made in another tab starts and stops PostHog here", async ({
     page, context, posthog: seen, baseURL,
   }) => {

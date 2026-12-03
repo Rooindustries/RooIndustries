@@ -1691,6 +1691,52 @@ test("an Accept saved over an older Decline's whole-millisecond stamp keeps writ
   await expect.poll(async () => (await readAttrCookies(context)).roo_attr_last?.lastTouch?.source).toBe("kept_grant");
 });
 
+for (const [offChoice, saved] of [["Cookie settings", null], ["a Decline", "denied"]]) {
+  test(`${offChoice} with localStorage full and its tab closed before saving keeps another tab's landing out of the attribution cookies`, async ({
+    page,
+    context,
+  }) => {
+    await page.goto("/packages?utm_source=grant_before_quota&utm_campaign=delta");
+    await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
+    await expect(banner(page)).toBeHidden();
+    await expect.poll(async () => (await readAttrCookies(context)).roo_attr_last?.lastTouch?.source).toBe("grant_before_quota");
+    const stateLock = await holdStateLock(context);
+    await page.evaluate(() => {
+      let low = 0;
+      let high = 10 * 1024 * 1024;
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        try {
+          localStorage.setItem("roo_local_pad", "x".repeat(mid));
+          low = mid;
+        } catch {
+          high = mid - 1;
+        }
+      }
+      localStorage.setItem("roo_local_pad", "x".repeat(low));
+    });
+    await openCookieSettings(page);
+    if (saved) {
+      await leaveForContact(page);
+      await banner(page).getByRole("button", { name: "Decline", exact: true }).click();
+    }
+    await expect.poll(() => page.evaluate(async () =>
+      (await navigator.locks.query()).pending.some(({ name }) => name === "roo_consent_state_lock"))).toBe(true);
+    expect(await page.evaluate(() => localStorage.getItem("roo-consent-declined"))).toBeNull();
+    await page.close();
+    await stateLock.release();
+
+    const peer = await context.newPage();
+    await logAttrCookieWrites(peer);
+    await peer.goto("/packages?utm_source=peer_after_quota&utm_campaign=delta");
+    await expect.poll(() => sessionTouch(peer)).toMatchObject({ source: "peer_after_quota", landingPath: "/packages" });
+    await expect.poll(() => consentWorkLeft(peer)).toBe(0);
+    expect(await attrCookieWrites(peer)).toEqual([]);
+    expect(await peer.evaluate(() => localStorage.getItem("roo-consent"))).toBe(saved);
+    await expect(banner(peer)).toHaveCount(saved ? 0 : 1);
+  });
+}
+
 test("a Decline applied while a later Accept waits is not applied again by the next page over another tab's Accept", async ({
   page,
   context,

@@ -1,9 +1,9 @@
 export const CONSENT_KEY = "roo-consent";
 export const CONSENT_EVENT = "roo-consent-change";
 export const CONSENT_RESET_EVENT = "roo-consent-reset";
-const DECLINED_KEY = "roo-consent-declined";
+export const DECLINED_KEY = "roo-consent-declined";
 
-const offStamp = () => {
+export const offStamp = () => {
   try {
     return localStorage.getItem(DECLINED_KEY);
   } catch {
@@ -15,17 +15,9 @@ export const declinedSince = () => Math.abs(offStamp()) || 0;
 
 export const offPending = () => offStamp() % 1 > 0;
 
-export const settleOffChoice = () => {
-  try {
-    if (offStamp() > 0) localStorage.setItem(DECLINED_KEY, -offStamp());
-  } catch {}
-};
-
 export const recordOffChoice = (value) => {
   try {
     localStorage.setItem(DECLINED_KEY, Math.max(Date.now(), Math.ceil(declinedSince())) + 0.5);
-  } catch {}
-  try {
     sessionStorage.setItem(CONSENT_KEY, value);
     return true;
   } catch {
@@ -36,7 +28,12 @@ export const recordOffChoice = (value) => {
         localStorage.removeItem(CONSENT_KEY);
       }
     } catch {}
-    return false;
+    try {
+      sessionStorage.setItem(CONSENT_KEY, value);
+      return true;
+    } catch {
+      return false;
+    }
   }
 };
 

@@ -621,7 +621,7 @@ if (!pixelId) {
       await declineCookies(other);
       await expect.poll(() => adCookies(context)).toEqual({});
       const revokes = () => fromFirstTab().filter(({ args }) => args.join() === "consent,revoke").length;
-      await expect.poll(revokes).toBe(2);
+      await expect.poll(revokes).toBe(4);
       const before = fromFirstTab().length;
       await overhaulDetails(page).click();
       await closeDetails(page);
@@ -638,6 +638,28 @@ if (!pixelId) {
     const metaCookies = async (context) => (await context.cookies())
       .filter(({ name }) => name === "_fbp" || name === "_fbc").map(({ name, domain }) => `${name} ${domain}`).sort();
     const metaSet = ["_fbc .rooindustries.com", "_fbp .rooindustries.com"];
+
+    test("Cookie settings in another tab revokes the pixel here before the reset is saved", async ({ page, context }) => {
+      await page.goto("/packages");
+      await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
+      await expect.poll(() => tracked("PageView").length).toBe(1);
+      const other = await context.newPage();
+      await other.goto("/reviews");
+      const holder = await context.newPage();
+      await holder.goto("/referrals/login");
+      await holder.evaluate(() => new Promise((held) => {
+        navigator.locks.request("roo_consent_state_lock", () => new Promise((release) => {
+          window.__releaseStateLock = release;
+          held();
+        }));
+      }));
+      await openCookieSettings(other);
+      await expect.poll(() => other.evaluate(async () =>
+        (await navigator.locks.query()).pending.some(({ name }) => name === "roo_consent_state_lock"))).toBe(true);
+      await expect.poll(() => fromFirstTab().filter(({ args }) => args.join() === "consent,revoke").length).toBe(1);
+      expect(await page.evaluate(() => localStorage.getItem("roo-consent"))).toBe("granted");
+      await holder.evaluate(() => window.__releaseStateLock());
+    });
 
     productionTest("Decline, Cookie settings and a Decline in another tab remove Meta's own cookies", async ({
       page, context,
