@@ -25,7 +25,7 @@ const loadPage = () => {
     assert.doesNotMatch(src, /^\s*(import|export)\b/m, name + " has an import or export this check cannot load");
     body += "const __" + name + " = (() => {\n" + src + "\nreturn { " + exported.join(", ") + " };\n})();\n";
   }
-  return new Function("window", "navigator", "document", "localStorage", "sessionStorage", "setTimeout", "clearTimeout", "Date", body + "return { ...__consent, ...__attributionConsentLock, ...__checkoutStartCount };");
+  return new Function("window", "navigator", "document", "localStorage", "sessionStorage", "setTimeout", "clearTimeout", "Date", body + "return { ...__consentSignals, ...__consent, ...__attributionConsentLock, ...__checkoutStartCount };");
 };
 
 class MemoryStorage {
@@ -315,6 +315,13 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
+const runAll = async (browser) => {
+  for (let actions = browser.actions(true); actions.length; actions = browser.actions(true)) {
+    actions[0][1]();
+    await settle();
+  }
+};
+
 const SEED = 1164;
 const WALKS = 100000;
 
@@ -393,15 +400,7 @@ class FullStorage extends MemoryStorage {
 }
 
 const tab = (name, { full = false } = {}) => ({ name, session: full ? new FullStorage() : new MemoryStorage() });
-const recordReset = (page) => {
-  try {
-    page.window.sessionStorage.setItem("roo-consent", "unset");
-    return true;
-  } catch {
-    page.window.localStorage.removeItem("roo-consent");
-    return false;
-  }
-};
+const recordReset = (page) => page.api.recordOffChoice("unset");
 const openCookieSettings = (page) => page.api.resetConsent(recordReset(page));
 const consent = (browser) => browser.local.getItem("roo-consent");
 const declinedBy = (browser, label) => browser.saved.some(({ page, value }) => page === label && value === "denied");
@@ -794,6 +793,79 @@ const scenarios = [
     },
     check: (browser) => (consent(browser) === "denied" ? [] : ["consent ended " + consent(browser) + " over the Decline"]),
   })),
+  ...[
+    ["a Decline", "denied", (page) => page.api.writeConsent("denied"), [false]],
+    ["Cookie settings", null, openCookieSettings, [false, true]],
+  ].flatMap(([offChoice, expected, turnOff, stores]) => stores.flatMap((full) => [false, true].map((leaves) => ({
+    name: offChoice + (full ? " with a full tab store" : "") + " wins over another tab's older queued Accept, which never saves" + (leaves ? ", when it leaves at once" : ""),
+    storageEvents: true,
+    async start(browser) {
+      const release = browser.hold(STATE_LOCK);
+      const visitorTab = tab("A", { full });
+      const page = browser.open(visitorTab);
+      const other = browser.open(tab("B"));
+      await browser.ready();
+      other.api.writeConsent("granted");
+      await settle();
+      browser.now += 1;
+      turnOff(page);
+      return [
+        ...(leaves ? [[["A leaves for the next page", () => {
+          page.leave();
+          browser.open(visitorTab);
+        }]]] : []),
+        [["the other tab releases the state lock", release]],
+      ];
+    },
+    check: (browser) => [
+      ...(consent(browser) === expected ? [] : ["consent ended " + consent(browser) + " instead of " + offChoice]),
+      ...(browser.saved.some(({ page, value }) => page === "B0" && value === "granted") ? ["B's older Accept saved granted"] : []),
+    ],
+  })))),
+  {
+    name: "Cookie settings cut off by going back is applied on the restored page after it first hears another tab's earlier Accept",
+    storageEvents: true,
+    async start(browser) {
+      const visitorTab = tab("A");
+      const first = browser.open(visitorTab);
+      const other = browser.open(tab("B"));
+      await browser.ready();
+      first.hide();
+      const next = browser.open(visitorTab);
+      await browser.ready();
+      other.api.writeConsent("granted");
+      await runAll(browser);
+      other.leave();
+      const release = browser.hold(STATE_LOCK);
+      openCookieSettings(next);
+      return [
+        [["A goes back", () => {
+          next.hide();
+          first.show();
+        }]],
+        [["the other tab releases the state lock", release]],
+      ];
+    },
+    check: (browser) => (consent(browser) === null ? [] : ["consent ended " + consent(browser) + " instead of the Cookie settings reset"]),
+  },
+  {
+    name: "a Decline applied while a later Accept waits is not applied again by the next page over another tab's Accept",
+    storageEvents: true,
+    async start(browser) {
+      const release = browser.hold(STATE_LOCK);
+      const visitorTab = tab("A");
+      const page = browser.open(visitorTab);
+      const other = browser.open(tab("B"));
+      await browser.ready();
+      page.api.writeConsent("denied");
+      page.api.writeConsent("granted");
+      release();
+      await runAll(browser);
+      page.leave();
+      return [[["B accepts", () => other.api.writeConsent("granted")], ["A opens the next page", () => browser.open(visitorTab)]]];
+    },
+    check: (browser) => (consent(browser) === "granted" ? [] : ["consent ended " + consent(browser) + " over the Accept made after the Decline applied"]),
+  },
   {
     name: "the checkout counter never claims or holds its lock while the page is away and has claimed by the time it leaves",
     async start(browser) {

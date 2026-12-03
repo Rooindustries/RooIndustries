@@ -1528,6 +1528,142 @@ for (const leaves of [false, true]) {
   });
 }
 
+const consentWorkLeft = (tab) => tab.evaluate(async () => {
+  const { held, pending } = await navigator.locks.query();
+  return [...held, ...pending].filter(({ name }) => !name.startsWith("roo_attr_tab:")).length;
+});
+
+for (const [offChoice, saved, turnOff] of [
+  ["a Decline", "denied", (page) => banner(page).getByRole("button", { name: "Decline", exact: true }).click()],
+  ["Cookie settings", null, (page) => openCookieSettings(page)],
+]) {
+  for (const full of saved ? [false] : [false, true]) {
+    for (const leaves of [false, true]) {
+      test(`${offChoice}${full ? " with a full tab store" : ""} wins over another tab's Accept queued before it, which never saves${leaves ? ", leaving at once" : ""}`, async ({
+        page,
+        context,
+      }) => {
+        const watcher = await context.newPage();
+        await watcher.goto("/robots.txt");
+        await watcher.evaluate(() => {
+          window.sharedChoices = [];
+          window.addEventListener("storage", (event) => {
+            if (event.key === "roo-consent") window.sharedChoices.push(event.newValue);
+          });
+        });
+        const other = await context.newPage();
+        await page.goto("/packages");
+        await other.goto("/packages");
+        await expect(banner(page)).toBeVisible();
+        await expect(banner(other)).toBeVisible();
+        await settleIdle(page);
+        await settleIdle(other);
+        const stateLock = await holdStateLock(context);
+
+        await banner(other).getByRole("button", { name: "Accept", exact: true }).click();
+        await stateLock.queued();
+        if (full) await fillTabStore(page);
+        await turnOff(page);
+        await expect.poll(() => page.evaluate(async () =>
+          (await navigator.locks.query()).pending.filter(({ name }) => name === "roo_sales_attribution_cookie").length)).toBe(1);
+        if (leaves) await leaveForContact(page);
+        await stateLock.release();
+
+        await expect.poll(() => consentWorkLeft(other)).toBe(0);
+        await settleIdle(page);
+        await settleIdle(other);
+        expect(await watcher.evaluate(() => window.sharedChoices)).not.toContain("granted");
+        expect(await storedChoice(page)).toBe(saved);
+        if (saved) {
+          await expect(banner(page)).toHaveCount(0);
+          await expect(banner(other)).toBeHidden();
+        } else {
+          await expect(banner(page)).toBeVisible();
+          await expect(banner(other)).toBeVisible();
+        }
+      });
+    }
+  }
+}
+
+test("a Decline applied while a later Accept waits is not applied again by the next page over another tab's Accept", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const other = await context.newPage();
+  await page.goto("/packages");
+  await other.goto("/packages");
+  await expect(banner(page)).toBeVisible();
+  await expect(banner(other)).toBeVisible();
+  await settleIdle(page);
+  await settleIdle(other);
+  const stateLock = await holdStateLock(context);
+
+  await banner(page).getByRole("button", { name: "Decline", exact: true }).click();
+  await stateLock.queued();
+  await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
+  await stateLock.release();
+  await expect.poll(() => storedChoice(page)).toBe("denied");
+  await expect.poll(() => consentWorkLeft(page)).toBe(0);
+  await expect(banner(page)).toHaveCount(0);
+
+  const consentCode = await holdChunks(page, { origin: new URL(baseURL).origin }, (body) => body.includes("roo_consent_state_lock"));
+  await leaveForContact(page);
+  await expect.poll(() => consentCode.held).toBe(true);
+  await openCookieSettings(other);
+  await banner(other).getByRole("button", { name: "Accept", exact: true }).click();
+  await expect.poll(() => storedChoice(other)).toBe("granted");
+  await expect.poll(() => consentWorkLeft(other)).toBe(0);
+  consentCode.release();
+
+  await expect.poll(() => consentCode.answered).toBe(true);
+  await settleIdle(page);
+  await expect.poll(() => consentWorkLeft(page)).toBe(0);
+  expect(await storedChoice(page)).toBe("granted");
+  await expect(banner(page)).toHaveCount(0);
+});
+
+test("an Accept clicked on the next page right after a cut-off Cookie settings is saved is kept", async ({ page, context }) => {
+  await page.goto("/packages");
+  await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(banner(page)).toBeHidden();
+  await expect.poll(() => storedChoice(page)).toBe("granted");
+  const stateLock = await holdStateLock(context);
+  const slowTab = await context.newPage();
+  await slowTab.goto("/robots.txt");
+  await slowTab.evaluate(() => new Promise((held) => {
+    navigator.locks.request("roo_attr_tab:slow-tab", () => {
+      held();
+      return new Promise(() => {});
+    });
+  }));
+
+  await openCookieSettings(page);
+  await stateLock.queued();
+  await leaveForContact(page);
+  await expect(banner(page)).toBeVisible();
+  await expect.poll(() => waitingForStateLock(page)).toBe(1);
+  const accepted = page.evaluate(() => new Promise((done) => {
+    const acceptOnceSaved = () => {
+      if (localStorage.getItem("roo-consent") !== null) {
+        setTimeout(acceptOnceSaved, 1);
+        return;
+      }
+      [...document.querySelectorAll("[data-consent-banner] button")].find((button) => button.textContent.trim() === "Accept").click();
+      done();
+    };
+    acceptOnceSaved();
+  }));
+  await stateLock.release();
+  await accepted;
+
+  await expect.poll(() => consentWorkLeft(page)).toBe(0);
+  await settleIdle(page);
+  expect(await storedChoice(page)).toBe("granted");
+  await expect(banner(page)).toBeHidden();
+});
+
 const productionTest = test.extend(productionHostFixtures);
 
 productionTest("Intercom chunk 404 never loads on booking and never breaks production pages", async ({

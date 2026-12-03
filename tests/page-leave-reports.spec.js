@@ -653,6 +653,49 @@ test("Cookie settings cut off on the next page by Back is applied on the restore
   });
 });
 
+test("Cookie settings cut off by Back is applied on the restored page after it first hears another tab's earlier Accept", async ({
+  playwright,
+  browserName,
+  launchOptions,
+  headless,
+  baseURL,
+}) => {
+  await withBackForwardCache({ playwright, browserName, launchOptions, headless, baseURL }, async (page) => {
+    const choice = () => page.evaluate(() => localStorage.getItem("roo-consent"));
+    const holder = await page.context().newPage();
+    const otherTab = await page.context().newPage();
+    await holder.goto("/contact");
+    await otherTab.goto("/privacy");
+    await page.goto("/terms");
+    await expect(cookieChoice(page)).toBeVisible();
+    await expect(cookieChoice(otherTab)).toBeVisible();
+    await page.getByRole("navigation", { name: "Footer" }).getByRole("link", { name: "Contact", exact: true }).click();
+    await page.waitForURL("**/contact");
+    await expect(cookieChoice(page)).toBeVisible();
+    await cookieChoice(otherTab).getByRole("button", { name: "Accept", exact: true }).click();
+    await expect.poll(choice).toBe("granted");
+    await expect(cookieChoice(page)).toBeHidden();
+    await expect.poll(() => busyLocks(holder)).toBe(0);
+
+    await holdLock(holder, "roo_consent_state_lock");
+    await openCookieSettings(page);
+    await expect.poll(async () => (await lockWork(holder)).pending).toContain("roo_consent_state_lock");
+    await page.goBack({ waitUntil: "commit" });
+    await page.waitForURL("**/terms", { waitUntil: "commit" });
+    await expect.poll(() => page.evaluate(() => window.restoredFromCache === true)).toBe(true);
+    await holder.evaluate(() => window.releaseHeldLock());
+    await expect.poll(choice).toBeNull();
+    await expect(cookieChoice(page)).toBeVisible();
+
+    await page.goForward({ waitUntil: "commit" });
+    await page.waitForURL("**/contact", { waitUntil: "commit" });
+    await settle(page);
+    await expect.poll(() => busyLocks(page)).toBe(0);
+    expect(await choice()).toBeNull();
+    await expect(cookieChoice(page)).toBeVisible();
+  });
+});
+
 test("a malformed successful response is reported while the visitor stays", async ({ page }) => {
   const server = await startTermsServer((response) => {
     response.writeHead(200, { "content-type": "application/json" });
