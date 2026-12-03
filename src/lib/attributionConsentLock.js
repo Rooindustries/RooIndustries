@@ -573,9 +573,9 @@ export const ensureAttributionSync = () => {
   handlers.add(handlePeerMessage);
 };
 
-const runWriteSync = (value, onMerged) => {
+const runWriteSync = (value, onMerged, startedAt) => {
   ensureAttributionSync();
-  if (cookiesAllowed()) {
+  if (cookiesAllowed() && declinedSince() <= startedAt) {
     const existing = mergeAttributionMonotonic(
       mergeAttributionMonotonic(readCookiesRaw(), readSessionRaw()),
       unsavedFallback,
@@ -657,12 +657,13 @@ export const readStoredAttribution = () => {
 };
 
 export const writeStoredAttribution = (value, onCommitted) => {
+  const startedAt = Math.max(Date.now(), declinedSince());
   const normalized = normalizeStoredJourney(value) || value;
   rememberMerged(normalized);
   if (typeof window === "undefined") return;
   ensureAttributionSync();
   if (!hasLocks()) {
-    if (runWriteSync(normalized, rememberMerged)) onCommitted?.();
+    if (runWriteSync(normalized, rememberMerged, startedAt)) onCommitted?.();
     return;
   }
   pendingWriteSeq += 1;
@@ -670,7 +671,7 @@ export const writeStoredAttribution = (value, onCommitted) => {
   pendingWrite = mergeAttributionMonotonic(normalized, pendingWrite) || normalized;
   window.__rooAttrOverlay = pendingWrite;
   withBothLocks(() => {
-    if (runWriteSync(normalized, rememberMerged)) onCommitted?.();
+    if (runWriteSync(normalized, rememberMerged, startedAt)) onCommitted?.();
   })
     .catch((error) => {
       if (error === pageHidden) saveSessionOrFallback(mergeAttributionMonotonic(normalized, readSessionRaw()));
@@ -764,7 +765,7 @@ export const runConsentTransition = (target, announce, inTab) => {
   const request = ++choicesRequested;
   const latest = () => request === choicesRequested;
   const live = () => (inTab ? readTabChoice() : readLiveSharedConsent()) === target;
-  const clickedAt = Date.now();
+  const clickedAt = Math.max(Date.now(), declinedSince());
   const sharedAtClick = readLiveSharedConsent();
   const localFallback = (merged = null, deferCookieRemoval = false) => {
     if (latest()) keepInTab(target);

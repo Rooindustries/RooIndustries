@@ -1586,6 +1586,72 @@ for (const [offChoice, saved, turnOff] of [
   }
 }
 
+const logAttrCookieWrites = async (page) => {
+  await page.addInitScript(() => {
+    window.__attrCookieWrites = [];
+    const cookie = Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
+    Object.defineProperty(document, "cookie", {
+      configurable: true,
+      get: () => cookie.get.call(document),
+      set: (value) => {
+        const [pair, ...attributes] = String(value).split(";");
+        const [name, cookieValue] = pair.split("=");
+        const clearing = attributes.some((attribute) => /max-age\s*=\s*0\b/i.test(attribute));
+        if ((name === "roo_attr" || name === "roo_attr_last") && cookieValue && !clearing) {
+          window.__attrCookieWrites.push(name);
+        }
+        cookie.set.call(document, value);
+      },
+    });
+  });
+};
+
+const attrCookieWrites = (page) => page.evaluate(() => window.__attrCookieWrites);
+const sessionTouch = (page) => page.evaluate(() =>
+  JSON.parse(sessionStorage.getItem("sales_attribution") || "null")?.lastTouch || null);
+
+const landWhileStateLockHeld = async (page, context) => {
+  await page.goto("/packages");
+  await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(banner(page)).toBeHidden();
+  const stateLock = await holdStateLock(context);
+  const peer = await context.newPage();
+  await logAttrCookieWrites(peer);
+  await peer.goto("/packages?utm_source=landing_wait&utm_campaign=delta");
+  await stateLock.queued();
+  return { peer, stateLock };
+};
+
+test("a landing write waiting when Cookie settings is clicked writes no attribution cookie after the click", async ({
+  page,
+  context,
+}) => {
+  const { peer, stateLock } = await landWhileStateLockHeld(page, context);
+
+  await openCookieSettings(page);
+  await stateLock.release();
+  await expect.poll(() => storedChoice(page)).toBeNull();
+  await expect.poll(() => consentWorkLeft(peer)).toBe(0);
+
+  expect(await attrCookieWrites(peer)).toEqual([]);
+  expect(await readAttrCookies(context)).toEqual({});
+  await expect.poll(() => sessionTouch(peer)).toMatchObject({ source: "landing_wait", landingPath: "/packages" });
+  await expect(banner(peer)).toBeVisible();
+});
+
+test("a landing write waiting on the state lock still writes the journey when no off click follows", async ({
+  page,
+  context,
+}) => {
+  const { peer, stateLock } = await landWhileStateLockHeld(page, context);
+
+  await stateLock.release();
+  await expect.poll(async () => (await readAttrCookies(context)).roo_attr_last?.lastTouch?.source).toBe("landing_wait");
+  await expect.poll(() => consentWorkLeft(peer)).toBe(0);
+  expect(await attrCookieWrites(peer)).toEqual(["roo_attr_last"]);
+  expect(await sessionTouch(peer)).toBeNull();
+});
+
 test("a Decline applied while a later Accept waits is not applied again by the next page over another tab's Accept", async ({
   page,
   context,
