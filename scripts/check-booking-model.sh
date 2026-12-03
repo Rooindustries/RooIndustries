@@ -9,8 +9,30 @@ cache_dir="$(cd "$cache_dir" && pwd)"
 jar="$cache_dir/tla2tools-$version.jar"
 download=""
 live=""
+printed=""
 states="$(mktemp -d)"
-trap '[ -z "$live" ] || { kill "$live" 2>/dev/null || true; wait "$live" || true; }; rm -rf -- "$states" ${download:+"$download"}' EXIT
+liveness="$states/BookingHoldsLiveness.out"
+
+print_liveness() {
+  if [ -z "$printed" ] && [ -s "$liveness" ]; then
+    printed=1
+    cat "$liveness"
+  fi
+}
+
+cleanup() {
+  set +e
+  print_liveness
+  if [ -n "$live" ]; then
+    kill "$live" 2>/dev/null
+    wait "$live"
+    live=""
+  fi
+  rm -rf -- "$states" ${download:+"$download"}
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 has_checksum() {
   if command -v sha256sum >/dev/null; then
@@ -32,7 +54,6 @@ fi
 cd "$(dirname "$0")/../formal"
 tlc=(java -XX:+UseParallelGC -jar "$jar" -deadlock -workers auto -lncheck final)
 
-liveness="$states/BookingHoldsLiveness.out"
 "${tlc[@]}" -metadir "$states/BookingHoldsLiveness" -config BookingHoldsLiveness.cfg BookingHolds.tla > "$liveness" 2>&1 &
 live=$!
 
@@ -82,5 +103,4 @@ done
 status=0
 wait "$live" || status=$?
 live=""
-cat "$liveness"
 exit "$status"
