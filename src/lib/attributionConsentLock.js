@@ -1,4 +1,4 @@
-import { CONSENT_KEY, DECLINED_KEY, STORAGES, declinedSince } from "./consentSignals";
+import { CONSENT_KEY, declinedSince } from "./consentSignals";
 import { CHOICES, keepUnsaved, readConsent } from "./consentChoice";
 import { normalizeLinkReferral } from "./refShape.js";
 import { pageFrozen, pageHidden, requestLockWhileShown, runWhileShown, whenShown } from "./lockWhileShown";
@@ -764,18 +764,9 @@ export const runConsentTransition = (target, announce, inTab) => {
   const request = ++choicesRequested;
   const latest = () => request === choicesRequested;
   const live = () => (inTab ? readTabChoice() : readLiveSharedConsent()) === target;
-  const clickedAt = Math.max(Date.now(), declinedSince());
+  const clickedAt = Date.now();
   const sharedAtClick = readLiveSharedConsent();
-  const keepDecline = () => {
-    const now = String(Date.now());
-    for (const storage of STORAGES) {
-      try {
-        window[storage].setItem(DECLINED_KEY, now);
-      } catch {}
-    }
-  };
   const localFallback = (merged = null, deferCookieRemoval = false) => {
-    if (target !== "granted") keepDecline();
     if (latest()) keepInTab(target);
     if (target !== "granted") {
       if (merged) {
@@ -791,12 +782,13 @@ export const runConsentTransition = (target, announce, inTab) => {
       announce(target);
     }
   };
-  const clearLocalOverride = (targetChoice = "") => {
-    if (!latest()) return;
-    try {
-      window.sessionStorage.removeItem(CONSENT_KEY);
-    } catch {}
-    keepUnsaved(targetChoice);
+  const clearLocalOverride = () => {
+    if (latest() || readTabChoice() === target) {
+      try {
+        window.sessionStorage.removeItem(CONSENT_KEY);
+      } catch {}
+    }
+    if (latest()) keepUnsaved(target);
   };
   const promoteGrantedAttribution = (replies = []) => {
     let merged = mergeAttributionMonotonic(readCookiesRaw(), readSessionRaw());
@@ -834,8 +826,7 @@ export const runConsentTransition = (target, announce, inTab) => {
         merged,
       };
     }
-    keepDecline();
-    clearLocalOverride(target);
+    clearLocalOverride();
     if (merged) {
       saveSessionOrFallback(merged);
     }
@@ -856,7 +847,7 @@ export const runConsentTransition = (target, announce, inTab) => {
         localFallback();
         return;
       }
-      clearLocalOverride("granted");
+      clearLocalOverride();
       if (
         cookiesAllowed() &&
         (stage.changed || readSessionRaw() || pendingWrite || unsavedFallback || memory)
@@ -909,7 +900,7 @@ export const runConsentTransition = (target, announce, inTab) => {
               localFallback();
               return next;
             }
-            clearLocalOverride("granted");
+            clearLocalOverride();
             return next;
           },
           fallbackIfNotStarted,

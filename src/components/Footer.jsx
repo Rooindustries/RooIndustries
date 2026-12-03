@@ -3,17 +3,10 @@ import { Link } from "react-router-dom";
 import { FaDiscord } from "react-icons/fa";
 import PaymentMethods from "./PaymentMethods";
 import { scrollWindowTo } from "../lib/scrollWindowTo";
+import { recordOffChoice } from "../lib/consentSignals";
 
 const openCookieSettings = () => {
-  let inTab = true;
-  try {
-    sessionStorage.setItem("roo-consent", "unset");
-  } catch {
-    inTab = false;
-    try {
-      localStorage.removeItem("roo-consent");
-    } catch {}
-  }
+  const inTab = recordOffChoice("unset");
   return import("../lib/consent").then((consent) => consent.resetConsent(inTab));
 };
 
