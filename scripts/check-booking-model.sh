@@ -8,8 +8,9 @@ mkdir -p "$cache_dir"
 cache_dir="$(cd "$cache_dir" && pwd)"
 jar="$cache_dir/tla2tools-$version.jar"
 download=""
+live=""
 states="$(mktemp -d)"
-trap 'rm -rf -- "$states" ${download:+"$download"}' EXIT
+trap '[ -z "$live" ] || { kill "$live" 2>/dev/null || true; wait "$live" || true; }; rm -rf -- "$states" ${download:+"$download"}' EXIT
 
 has_checksum() {
   if command -v sha256sum >/dev/null; then
@@ -29,9 +30,14 @@ if ! has_checksum "$jar" 2>/dev/null; then
 fi
 
 cd "$(dirname "$0")/../formal"
-for config in BookingHolds BookingHoldsLiveness BookingHoldsMove BookingHoldsRetries; do
-  java -XX:+UseParallelGC -jar "$jar" -deadlock -workers auto \
-    -metadir "$states/$config" -config "$config.cfg" BookingHolds.tla
+tlc=(java -XX:+UseParallelGC -jar "$jar" -deadlock -workers auto -lncheck final)
+
+liveness="$states/BookingHoldsLiveness.out"
+"${tlc[@]}" -metadir "$states/BookingHoldsLiveness" -config BookingHoldsLiveness.cfg BookingHolds.tla > "$liveness" 2>&1 &
+live=$!
+
+for config in BookingHolds BookingHoldsMove BookingHoldsRetries; do
+  "${tlc[@]}" -metadir "$states/$config" -config "$config.cfg" BookingHolds.tla
 done
 
 witnesses=(
@@ -60,8 +66,7 @@ SYMMETRY TabPermutations
 INVARIANT $inv
 EOF
   out="$states/witness-$inv.out"
-  if java -XX:+UseParallelGC -jar "$jar" -deadlock -workers auto \
-    -metadir "$states/meta-$inv" -config "$cfg" BookingHolds.tla > "$out" 2>&1; then
+  if "${tlc[@]}" -metadir "$states/meta-$inv" -config "$cfg" BookingHolds.tla > "$out" 2>&1; then
     echo "Reachability witness failed (never violated): $inv" >&2
     cat "$out" >&2
     exit 1
@@ -73,3 +78,9 @@ EOF
   fi
   echo "Reachability witness verified: $inv"
 done
+
+status=0
+wait "$live" || status=$?
+live=""
+cat "$liveness"
+exit "$status"
