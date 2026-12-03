@@ -111,43 +111,6 @@ describe("public content privacy boundary", () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  test("server content outages return 503 instead of masquerading as caller errors", async () => {
-    delete process.env.SANITY_READ_TOKEN;
-    delete process.env.SANITY_PRIVATE_READ_TOKEN;
-    delete process.env.SANITY_WRITE_TOKEN;
-    mockSupabaseFetch.mockRejectedValueOnce(new Error("Supabase unavailable"));
-    const route = require("../../app/api/content/[resource]/route");
-    const response = await route.GET(
-      new Request("https://example.com/api/content/hero"),
-      { params: Promise.resolve({ resource: "hero" }) },
-    );
-
-    expect(response.status).toBe(503);
-    await expect(response.json()).resolves.toEqual({
-      ok: false,
-      error: "Public content is temporarily unavailable.",
-    });
-  });
-
-  test("caches a complete Supabase content rollout at the edge", async () => {
-    process.env.DATA_PRIMARY_BACKEND = "sanity";
-    process.env.SUPABASE_CONTENT_CANARY_PERCENT = "100";
-    const route = require("../../app/api/content/[resource]/route");
-    const response = await route.GET(
-      new Request("https://example.com/api/content/benchmarks"),
-      { params: Promise.resolve({ resource: "benchmarks" }) },
-    );
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get("x-roo-content-backend")).toBe("supabase");
-    expect(response.headers.get("cache-control")).toBe(
-      "public, max-age=0, must-revalidate, s-maxage=60",
-    );
-    expect(response.headers.get("vercel-cache-tag")).toBe("public-content");
-    expect(response.headers.get("set-cookie")).toBeNull();
-    expect(response.headers.get("vary")).toBeNull();
-  });
-
   test("deduplicates warm Supabase content reads", async () => {
     const { fetchPublicContent } = require("../server/content/publicContent");
     const request = () =>

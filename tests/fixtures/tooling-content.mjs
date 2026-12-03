@@ -172,7 +172,7 @@ export async function createToolingContentFixture({ origin, artifact, apiRoutes 
   let contentRevision = 1;
   let enqueueDelayMs = 0;
   let emailDelayMs = 0;
-  let contentOutage = false;
+  let contentOutage = process.env.TOOLING_CONTENT_OUTAGE ? process.env.TOOLING_CONTENT_OUTAGE.split(',') : false;
   let contentMissing = [];
   const changedContent = new Set();
   const emails = [];

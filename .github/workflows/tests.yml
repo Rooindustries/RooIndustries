@@ -603,9 +603,10 @@ jobs:
             .next-e2e-revalidation-static/cache/webpack
             .next-e2e-image-sizes/cache/webpack
             .next-e2e-pages-timer/cache/webpack
+            .next-e2e-prebuild-outage/cache/webpack
       - uses: ./.github/actions/hold-ports
         with:
-          playwright-ports: "3251 3261 3271 3281"
+          playwright-ports: "3251 3261 3271 3281 3291"
       - name: Run benchmarks revalidation suite
         id: benchmarks-revalidation
         env:
@@ -624,6 +625,12 @@ jobs:
           PW_PORT: "3281"
           PW_SERVER_ID: pages-timer
         run: xvfb-run -a npm run test:pages:timer -- --output=test-results/pages-timer
+      - name: Run prebuild outage suite
+        if: ${{ !cancelled() }}
+        env:
+          PW_PORT: "3291"
+          PW_SERVER_ID: prebuild-outage
+        run: xvfb-run -a npm run test:content:prebuild-outage -- --output=test-results/prebuild-outage
       - name: Run stored image sizes suite
         if: ${{ !cancelled() }}
         env:

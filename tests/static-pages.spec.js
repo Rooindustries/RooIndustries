@@ -4,6 +4,7 @@ const { test, expect } = require("@playwright/test");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { PREBUILT_ROUTES } = require("../src/lib/routes");
+const { PUBLIC_CONTENT_RESOURCES } = require("../src/lib/publicContentQueries.js");
 const { withoutCanonicalUrl } = require("../scripts/lib/rsc-canonical-url.cjs");
 
 test.use({ javaScriptEnabled: true, serviceWorkers: "block", reducedMotion: "reduce" });
@@ -113,7 +114,9 @@ const readRebuiltPage = async (request, route, revalidateSeconds) => {
 test("the middleware query strip covers exactly the prebuilt pages", async ({}, testInfo) => {
   const manifest = await readPrerenderManifest(testInfo);
   test.skip(!manifest, "Needs the build's prerender manifest: run with the test-owned server or NEXT_DIST_DIR.");
-  expect(Object.keys(manifest.routes).sort()).toEqual([...PREBUILT_ROUTES].sort());
+  const routes = Object.keys(manifest.routes);
+  expect(routes.filter((route) => !route.startsWith("/api/")).sort()).toEqual([...PREBUILT_ROUTES].sort());
+  expect(routes.filter((route) => route.startsWith("/api/")).sort()).toEqual(PUBLIC_CONTENT_RESOURCES.filter((resource) => resource !== "package" && resource !== "upgrade-link").map((resource) => `/api/content/${resource}`).sort());
 });
 
 for (const route of ["/packages", "/faq", "/about", "/contact", "/privacy", "/terms", "/tools", "/meet-the-team", "/benchmarks", "/reviews"]) {
