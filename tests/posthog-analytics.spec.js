@@ -727,6 +727,41 @@ test.describe("cookie choice", () => {
     await other.close();
   });
 
+  test("Cookie settings in another tab stops this tab's events before the reset is saved", async ({
+    page, context, posthog: seen, baseURL,
+  }) => {
+    await page.goto("/packages");
+    await acceptCookies(page);
+    await expect.poll(() => pageviews(seen)).toEqual([`${baseURL}/packages`]);
+    const other = await context.newPage();
+    await other.goto("/about");
+    await expect.poll(() => pageviews(seen).sort()).toEqual([`${baseURL}/about`, `${baseURL}/packages`]);
+    const holder = await context.newPage();
+    await holder.goto("/referrals/login");
+    await holder.evaluate(() => new Promise((held) => {
+      navigator.locks.request("roo_consent_state_lock", () => new Promise((release) => {
+        window.__releaseStateLock = release;
+        held();
+      }));
+    }));
+
+    await openCookieSettings(other);
+    await expect.poll(() => other.evaluate(async () =>
+      (await navigator.locks.query()).pending.some(({ name }) => name === "roo_consent_state_lock"))).toBe(true);
+    await seeDetails(page);
+    await settleIdle(page);
+    expect(named(seen, "view_item")).toEqual([]);
+    expect(await outbox(page)).toBeNull();
+
+    await holder.evaluate(() => window.__releaseStateLock());
+    await expect(cookieBanner(page)).toBeVisible();
+    await seeDetails(page);
+    await settleIdle(page);
+    expect(named(seen, "view_item")).toEqual([]);
+    await other.close();
+    await holder.close();
+  });
+
   test("a choice made in another tab starts and stops PostHog here", async ({
     page, context, posthog: seen, baseURL,
   }) => {

@@ -1,4 +1,4 @@
-import { CONSENT_KEY } from "./consentSignals";
+import { CONSENT_KEY, offPending } from "./consentSignals";
 
 export const CHOICES = new Set(["granted", "denied"]);
 
@@ -16,7 +16,8 @@ const storedChoice = (storage) => {
 export const readConsent = () => {
   if (typeof window === "undefined") return "unset";
   if (pageChoice && storedChoice("localStorage") !== pageChoice.over) pageChoice = null;
-  return pageChoice?.value || storedChoice("sessionStorage") || storedChoice("localStorage") || "unset";
+  const value = pageChoice?.value || storedChoice("sessionStorage") || storedChoice("localStorage") || "unset";
+  return value === "granted" && offPending() ? "denied" : value;
 };
 
 export const keepUnsaved = (value) => {

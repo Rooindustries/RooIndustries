@@ -1,4 +1,4 @@
-import { CONSENT_KEY, declinedSince } from "./consentSignals";
+import { CONSENT_KEY, declinedSince, offPending, settleOffChoice } from "./consentSignals";
 import { CHOICES, keepUnsaved, readConsent } from "./consentChoice";
 import { normalizeLinkReferral } from "./refShape.js";
 import { pageFrozen, pageHidden, requestLockWhileShown, runWhileShown, whenShown } from "./lockWhileShown";
@@ -316,6 +316,7 @@ const restoreEpochRaw = (prevRaw) => {
 
 const commitSharedTransition = (target) => {
   const goal = CHOICES.has(target) ? target : "unset";
+  if (goal === "granted") settleOffChoice();
   const cur = readEpoch();
   if (readLiveSharedConsent() === goal) {
     return { ok: true, changed: false, epoch: cur, goal };
@@ -573,9 +574,9 @@ export const ensureAttributionSync = () => {
   handlers.add(handlePeerMessage);
 };
 
-const runWriteSync = (value, onMerged, startedAt) => {
+const runWriteSync = (value, onMerged) => {
   ensureAttributionSync();
-  if (cookiesAllowed() && declinedSince() <= startedAt) {
+  if (cookiesAllowed()) {
     const existing = mergeAttributionMonotonic(
       mergeAttributionMonotonic(readCookiesRaw(), readSessionRaw()),
       unsavedFallback,
@@ -657,13 +658,12 @@ export const readStoredAttribution = () => {
 };
 
 export const writeStoredAttribution = (value, onCommitted) => {
-  const startedAt = Math.max(Date.now(), declinedSince());
   const normalized = normalizeStoredJourney(value) || value;
   rememberMerged(normalized);
   if (typeof window === "undefined") return;
   ensureAttributionSync();
   if (!hasLocks()) {
-    if (runWriteSync(normalized, rememberMerged, startedAt)) onCommitted?.();
+    if (runWriteSync(normalized, rememberMerged)) onCommitted?.();
     return;
   }
   pendingWriteSeq += 1;
@@ -671,7 +671,7 @@ export const writeStoredAttribution = (value, onCommitted) => {
   pendingWrite = mergeAttributionMonotonic(normalized, pendingWrite) || normalized;
   window.__rooAttrOverlay = pendingWrite;
   withBothLocks(() => {
-    if (runWriteSync(normalized, rememberMerged, startedAt)) onCommitted?.();
+    if (runWriteSync(normalized, rememberMerged)) onCommitted?.();
   })
     .catch((error) => {
       if (error === pageHidden) saveSessionOrFallback(mergeAttributionMonotonic(normalized, readSessionRaw()));
@@ -688,7 +688,7 @@ export const storeAttributionForConsent = () => {
   if (typeof window === "undefined") return;
   ensureAttributionSync();
   if (!cookiesAllowed()) {
-    if (!ALL_COOKIES.some((name) => readCookie(name))) return;
+    if (!ALL_COOKIES.some((name) => readCookie(name)) || (offPending() && readLiveSharedConsent() === "granted")) return;
     const runUnlockedClear = () => {
       if (cookiesAllowed()) return;
       const cookies = readCookiesRaw();
@@ -765,7 +765,7 @@ export const runConsentTransition = (target, announce, inTab) => {
   const request = ++choicesRequested;
   const latest = () => request === choicesRequested;
   const live = () => (inTab ? readTabChoice() : readLiveSharedConsent()) === target;
-  const clickedAt = Math.max(Date.now(), declinedSince());
+  const seen = declinedSince();
   const sharedAtClick = readLiveSharedConsent();
   const localFallback = (merged = null, deferCookieRemoval = false) => {
     if (latest()) keepInTab(target);
@@ -892,7 +892,7 @@ export const runConsentTransition = (target, announce, inTab) => {
           () => {
             started = true;
             const shared = readLiveSharedConsent();
-            if (declinedSince() > clickedAt || (shared !== "granted" && shared !== sharedAtClick)) {
+            if (declinedSince() !== seen || (shared !== "granted" && shared !== sharedAtClick)) {
               announce(readConsent());
               return null;
             }

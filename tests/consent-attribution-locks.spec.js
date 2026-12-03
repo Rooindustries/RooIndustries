@@ -1652,6 +1652,45 @@ test("a landing write waiting on the state lock still writes the journey when no
   expect(await sessionTouch(peer)).toBeNull();
 });
 
+test("a landing in another tab after Cookie settings writes no attribution cookie when the reset's tab closed before saving it", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/packages?utm_source=before_reset&utm_campaign=delta");
+  await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(banner(page)).toBeHidden();
+  await expect.poll(async () => (await readAttrCookies(context)).roo_attr_last?.lastTouch?.source).toBe("before_reset");
+  const stateLock = await holdStateLock(context);
+  await openCookieSettings(page);
+  await stateLock.queued();
+  await page.close();
+  await stateLock.release();
+
+  const peer = await context.newPage();
+  await logAttrCookieWrites(peer);
+  await peer.goto("/packages?utm_source=after_reset&utm_campaign=delta");
+  await expect.poll(() => sessionTouch(peer)).toMatchObject({ source: "after_reset", landingPath: "/packages" });
+  await expect.poll(() => consentWorkLeft(peer)).toBe(0);
+  expect(await attrCookieWrites(peer)).toEqual([]);
+  expect((await readAttrCookies(context)).roo_attr_last?.lastTouch?.source).toBe("before_reset");
+});
+
+test("an Accept saved over an older Decline's whole-millisecond stamp keeps writing attribution cookies", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/packages");
+  await declineCookies(page);
+  await openCookieSettings(page);
+  await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(banner(page)).toBeHidden();
+  await page.evaluate(() => localStorage.setItem("roo-consent-declined", String(Date.now() - 60000)));
+
+  await page.goto("/packages?utm_source=kept_grant&utm_campaign=delta");
+  await expect(banner(page)).toHaveCount(0);
+  await expect.poll(async () => (await readAttrCookies(context)).roo_attr_last?.lastTouch?.source).toBe("kept_grant");
+});
+
 test("a Decline applied while a later Accept waits is not applied again by the next page over another tab's Accept", async ({
   page,
   context,

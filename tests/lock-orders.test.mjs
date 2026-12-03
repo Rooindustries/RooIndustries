@@ -822,6 +822,30 @@ const scenarios = [
       ...(browser.saved.some(({ page, value }) => page === "B0" && value === "granted") ? ["B's older Accept saved granted"] : []),
     ],
   })))),
+  ...[["the same time as", 0], ["an earlier time than", -1]].flatMap(([reads, step]) => [
+    ["a Decline", "denied", (page) => page.api.writeConsent("denied")],
+    ["Cookie settings", null, openCookieSettings],
+  ].map(([offChoice, expected, turnOff]) => ({
+    name: offChoice + " whose clock reads " + reads + " another tab's older queued Accept wins over it",
+    storageEvents: true,
+    async start(browser) {
+      const release = browser.hold(STATE_LOCK);
+      const page = browser.open(tab("A"));
+      const other = browser.open(tab("B"));
+      await browser.ready();
+      const acceptedAt = browser.now;
+      browser.local.setItem("roo-consent-declined", String(acceptedAt));
+      other.api.writeConsent("granted");
+      await settle();
+      browser.now = acceptedAt + step;
+      turnOff(page);
+      return [[["the other tab releases the state lock", release]]];
+    },
+    check: (browser) => [
+      ...(consent(browser) === expected ? [] : ["consent ended " + consent(browser) + " instead of " + offChoice]),
+      ...(browser.saved.some(({ page, value }) => page === "B0" && value === "granted") ? ["B's older Accept saved granted"] : []),
+    ],
+  }))),
   {
     name: "Cookie settings cut off by going back is applied on the restored page after it first hears another tab's earlier Accept",
     storageEvents: true,
