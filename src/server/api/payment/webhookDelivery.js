@@ -2,9 +2,9 @@ import { runLegacyApiHandler } from "../../../lib/nextApiAdapter.js";
 import { logSafeWarnEvent } from "../../safeErrorLog.js";
 
 const deliveryEvent = {
-  paypal: (headers, body) => ({ eventId: body.id || headers["paypal-transmission-id"], eventType: body.event_type }),
-  razorpay: (headers, body) => ({ eventId: body.id || headers["x-razorpay-event-id"], eventType: body.event }),
-  dodo: (headers, body) => ({ eventId: headers["webhook-id"], eventType: body.type }),
+  paypal: (headers, body) => ({ eventIds: [body.id, headers["paypal-transmission-id"]], eventType: body.event_type }),
+  razorpay: (headers, body) => ({ eventIds: [body.id, headers["x-razorpay-event-id"]], eventType: body.event }),
+  dodo: (headers, body) => ({ eventIds: [headers["webhook-id"]], eventType: body.type }),
 };
 
 const PROVIDER_IDENTIFIER = /^(?=.*[A-Za-z])[A-Za-z0-9._:-]{1,100}$/;
@@ -14,12 +14,12 @@ const identifier = (value) =>
 
 const logWebhookRejection = ({ provider, httpStatus, reason, headers, body = {} }) => {
   if (httpStatus >= 200 && httpStatus < 300) return;
-  const { eventId, eventType } = deliveryEvent[provider](headers, body);
+  const { eventIds, eventType } = deliveryEvent[provider](headers, body);
   logSafeWarnEvent("payment_webhook_rejected", {
     provider,
     status: httpStatus,
     reason,
-    event_id: identifier(eventId),
+    event_id: eventIds.map(identifier).find(Boolean),
     event_type: identifier(eventType),
   });
 };

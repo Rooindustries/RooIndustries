@@ -135,6 +135,11 @@ export const validateDodoPayment = ({ record, payment }) => {
   return { ok: true };
 };
 
+export const dodoLookupFailure = (lookup, error) =>
+  error instanceof SyntaxError ? `dodo_${lookup}_lookup_response_invalid` : `dodo_${lookup}_lookup_failed_${error?.status || "exception"}`;
+
+export const isDodoObject = (value, idField) => typeof value?.[idField] === "string";
+
 export const retrieveDodoPayment = (paymentId) => createDodoClient().payments.retrieve(paymentId);
 export const retrieveDodoRefund = (refundId) => createDodoClient().refunds.retrieve(refundId);
 
@@ -195,8 +200,13 @@ export const validateDodoReversalDetails = async ({ payment, hydrateRefund = ret
       r.payment_id === payment.payment_id && r.currency === DODO_CURRENCY;
     if (!inlineOk) {
       let hydrated;
-      try { hydrated = await hydrateRefund(id); } catch { return { ok: false, retryable: true, reason: "dodo_refund_lookup_pending" }; }
-      if (!hydrated || hydrated.refund_id !== id || hydrated.payment_id !== payment.payment_id ||
+      try { hydrated = await hydrateRefund(id); } catch (error) {
+        return { ok: false, retryable: true, reason: "dodo_refund_lookup_pending", lookupFailure: dodoLookupFailure("refund", error) };
+      }
+      if (!isDodoObject(hydrated, "refund_id")) {
+        return { ok: false, reason: "dodo_refund_details_incomplete", lookupFailure: "dodo_refund_lookup_response_invalid" };
+      }
+      if (hydrated.refund_id !== id || hydrated.payment_id !== payment.payment_id ||
           hydrated.currency !== DODO_CURRENCY || String(hydrated.status || "").trim().toLowerCase() !== "succeeded" ||
           !Number.isSafeInteger(hydrated.amount) || hydrated.amount <= 0) {
         return { ok: false, reason: "dodo_refund_details_incomplete" };
@@ -324,7 +334,7 @@ export const verifyDodoCapture = async ({ record, payment: suppliedPayment }) =>
   }
   const reversal = await validateDodoReversalDetails({ payment });
   if (!reversal.ok) {
-    return { ok: false, captured: true, retryable: false, reason: reversal.reason };
+    return { ok: false, captured: true, retryable: false, reason: reversal.reason, lookupFailure: reversal.lookupFailure };
   }
   if (reversal.hasUnresolvedDispute || reversal.hasTerminalDispute) {
     return { ok: false, captured: true, retryable: false, reason: "dodo_payment_disputed" };
@@ -353,14 +363,21 @@ const DODO_WEBHOOK_FAILURES = {
   "No matching signature found": "dodo_webhook_signature_invalid",
 };
 
+const isBase64Key = (secret) => {
+  const encoded = secret.replace(/^whsec_/, "").replace(/=+$/, "");
+  return Boolean(encoded) && Buffer.from(encoded, "base64").toString("base64").replace(/=+$/, "") === encoded;
+};
+
 export const unwrapDodoWebhook = ({ rawBody, headers }) => {
   const secret = read("DODO_PAYMENTS_WEBHOOK_KEY");
   if (!secret) throw failure("dodo_webhook_key_missing", 409);
   const client = createDodoClient();
+  if (!isBase64Key(secret)) {
+    throw Object.assign(new Error("dodo_webhook_key_invalid"), { code: "dodo_webhook_key_invalid" });
+  }
   try {
     return client.webhooks.unwrap(rawBody, { headers, key: secret });
   } catch (error) {
-    throw Object.assign(error, { code: DODO_WEBHOOK_FAILURES[error.message] ||
-      (error.message.startsWith("Base64Coder:") ? "dodo_webhook_key_invalid" : "dodo_webhook_verification_failed") });
+    throw Object.assign(error, { code: DODO_WEBHOOK_FAILURES[error.message] || "dodo_webhook_verification_failed" });
   }
 };

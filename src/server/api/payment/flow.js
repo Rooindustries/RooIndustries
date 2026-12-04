@@ -37,7 +37,9 @@ import { isTerminalDisputeStatus, resolveDisputeReferralAccounting } from "../..
 const { resolveStoreBackend, outsideSetting } = envValue;
 import {
   createDodoCheckout,
+  dodoLookupFailure,
   inspectDodoCheckout,
+  isDodoObject,
   retrieveDodoPayment,
   retrieveDodoRefund,
   settledDodoPaymentState,
@@ -1634,6 +1636,7 @@ const acquireFinalizationLease = async ({ client, record, source }) => {
       });
       return {
         acquired: false,
+        conflictExhausted: true,
         terminal:
           isPaymentTerminalStatus(freshStatus) &&
           freshStatus !== PAYMENT_STATUS_NEEDS_RECOVERY &&
@@ -2002,6 +2005,7 @@ const markRetryableFinalizeFailure = async ({
   watchUntil = "",
   lastSeenState = "",
   priorStatus = "",
+  lookupFailure = "",
 }) => {
   const operation = await currentPaymentOperation({ client, record });
   const current = operation.record;
@@ -2078,7 +2082,7 @@ const markRetryableFinalizeFailure = async ({
     ok: false,
     httpStatus: 202,
     paymentRecord: nextRecord,
-    reason: Number(details?.createBookingStatus || 0) > 0 ? `booking_commit_failed_${details.createBookingStatus}` : reason,
+    reason: lookupFailure || (Number(details?.createBookingStatus || 0) > 0 ? `booking_commit_failed_${details.createBookingStatus}` : reason),
     ...(preserveLateWatchReview &&
     nextRecord?.reconciliationRecoveryTerminal === true &&
     isTransientVerificationFailure(reason)
@@ -2484,7 +2488,7 @@ const finalizePaymentRecordInternal = async ({
     return {
       ok: false,
       httpStatus: 202,
-      reason: "payment_finalization_in_progress",
+      reason: lease.conflictExhausted ? "payment_record_update_conflict" : "payment_finalization_in_progress",
       paymentRecord: lease.record,
       response: {
         ...buildPublicStatusBody(lease.record),
@@ -2527,6 +2531,7 @@ const finalizePaymentRecordInternal = async ({
         details: providerData,
         keepWatch: verification.retryable === true || verification.captured === true,
         priorStatus: lease.previousStatus,
+        lookupFailure: verification.lookupFailure,
       });
     }
 
@@ -6806,6 +6811,7 @@ export const refreshDodoPayment = async ({
       await persistCaptureBeforeReject();
       return {
         httpStatus: reversalCheck.retryable ? 503 : 409,
+        reason: reversalCheck.lookupFailure,
         body: { ok: false, code: reversalCheck.reason || "dodo_refund_details_incomplete" },
       };
     }
@@ -7014,13 +7020,14 @@ export const refreshDodoPayment = async ({
     let refund = summary;
     if (refund.amount == null || !refund.currency) {
       try { refund = await retrieveDodoRefund(refund.refund_id); }
-      catch {
+      catch (error) {
         await persistCaptureBeforeReject();
-        return { httpStatus: 503, body: { ok: false, code: "dodo_refund_lookup_pending" } };
+        return { httpStatus: 503, reason: dodoLookupFailure("refund", error), body: { ok: false, code: "dodo_refund_lookup_pending" } };
       }
       if (refund.refund_id !== summary.refund_id || refund.payment_id !== payment.payment_id || refund.status !== "succeeded") {
         await persistCaptureBeforeReject();
-        return { httpStatus: 503, body: { ok: false, code: "dodo_refund_details_pending" } };
+        return { httpStatus: 503, ...(isDodoObject(refund, "refund_id") ? {} : { reason: "dodo_refund_lookup_response_invalid" }),
+          body: { ok: false, code: "dodo_refund_details_pending" } };
       }
       if (refund.amount == null || !refund.currency) {
         const reason = "dodo_refund_details_incomplete";
@@ -7189,12 +7196,13 @@ export const handleDodoWebhook = async ({ req, client = null, applyBookingRefund
     record = await getPaymentRecordById(client, String(payment.metadata?.paymentRecordId || ""));
   } catch (error) {
     if (error.retryable === false) return { httpStatus: 409, reason: error.code || "dodo_configuration_unavailable", body: { ok: false, code: "dodo_configuration_unavailable", error: "Dodo Payments is not available in this environment." } };
-    return { httpStatus: 503, reason: payment ? "payment_record_lookup_failed"
-      : error instanceof SyntaxError ? "dodo_payment_lookup_response_invalid" : `dodo_payment_lookup_failed_${error.status || "exception"}`,
+    return { httpStatus: 503, reason: payment === undefined ? dodoLookupFailure("payment", error)
+      : isDodoObject(payment, "payment_id") ? "payment_record_lookup_failed" : "dodo_payment_lookup_response_invalid",
       body: { ok: false, error: "Payment lookup is temporarily unavailable." } };
   }
   if (payment.payment_id !== paymentId) {
-    return { httpStatus: 409, body: { ok: false, code: "dodo_payment_binding_mismatch" } };
+    return { httpStatus: 409, ...(isDodoObject(payment, "payment_id") ? {} : { reason: "dodo_payment_lookup_response_invalid" }),
+      body: { ok: false, code: "dodo_payment_binding_mismatch" } };
   }
   if (!record?._id || record.provider !== "dodo") return { httpStatus: 200, body: { ok: true, ignored: true } };
   if (!record.providerOrderId && payment.checkout_session_id) {
