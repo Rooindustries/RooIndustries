@@ -13,6 +13,12 @@ const runMs = 300000;
 const payments = [];
 let deliveries = 0;
 let seeded = 0;
+const catchUpFailures = [];
+const logError = console.error;
+console.error = (label, metadata, ...rest) => {
+  if (label === 'PayPal refund catch-up failed') catchUpFailures.push(metadata.code);
+  logError(label, metadata, ...rest);
+};
 
 const paypalWebhook = (eventType, resource, eventId = `WH-FIXTURE-${++deliveries}`) => {
   const event = { id: eventId, event_type: eventType, resource_type: eventType.startsWith('CUSTOMER.DISPUTE') ? 'dispute' : 'capture', resource };
@@ -45,6 +51,10 @@ const operations = {
       bookingId: record.bookingId, lockId: buildBookingSlotId(payload.startTimeUTC) };
   },
   refundInPayPal: (orderId, refund) => paypalApi.refund(orderId, refund),
+  markRefundedInPayPal(orderId) { paypalApi.order(orderId).purchase_units[0].payments.captures[0].status = 'REFUNDED'; },
+  forgetCapture: id => commerce.patch(id).unset(['providerPaymentId']).commit(),
+  patchPayment: (id, fields) => commerce.patch(id).set(fields).commit(),
+  catchUpFailures: () => catchUpFailures,
   setDispute: dispute => paypalApi.setDispute(dispute),
   setOutage: value => paypalApi.setOutage(value),
   async state(ids) {

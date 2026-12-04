@@ -5828,12 +5828,9 @@ const PAYPAL_CATCH_UP_MS = 180 * 24 * 60 * 60 * 1000;
 const PAYPAL_CATCH_UP_WINDOW_MS = 60 * 60 * 60 * 1000;
 const PAYPAL_CATCH_UP_READS = 5;
 
-export const catchUpPayPalRefunds = async ({
-  client = createCommerceWriteClient(),
-  backend = resolveStoreBackend(client?.backend),
-  applyBookingRefund = null,
-} = {}) => {
+export const catchUpPayPalRefunds = async ({ client }) => {
   if (resolvePaymentProviders()?.paypal?.enabled !== true) return { skipped: true };
+  const backend = resolveStoreBackend(client.backend);
   const policy = resolveSupabaseRuntimePolicy();
   const currentGeneration = Math.max(0, Number(policy.commerceFailoverGeneration) || 0);
   const now = Date.now();
@@ -5846,14 +5843,14 @@ export const catchUpPayPalRefunds = async ({
       statuses: [PAYMENT_STATUS_BOOKED, PAYMENT_STATUS_EMAIL_PARTIAL, PAYMENT_STATUS_NEEDS_RECOVERY],
       from: new Date(Math.max(bucket * PAYPAL_CATCH_UP_WINDOW_MS, now - PAYPAL_CATCH_UP_MS)).toISOString(),
       to: new Date((bucket + 1) * PAYPAL_CATCH_UP_WINDOW_MS).toISOString() }
-  )).filter((record) => record.providerOrderId && record.providerPaymentId &&
+  )).filter((record) => record.providerOrderId &&
     (record.status !== PAYMENT_STATUS_NEEDS_RECOVERY || record.dodoDisputeActive === true) &&
     selectPaymentAuthority({ backendOwner: record.backendOwner, cutoverGeneration: record.cutoverGeneration, policy }) === backend &&
     Number(record.cutoverGeneration || 0) <= currentGeneration);
   const page = Math.floor(run / windows) % Math.max(1, Math.ceil(records.length / PAYPAL_CATCH_UP_READS));
   const batch = records.slice(page * PAYPAL_CATCH_UP_READS, (page + 1) * PAYPAL_CATCH_UP_READS);
   const lookups = await Promise.all(batch.map((record) => inspectPayPalOrder({ orderId: record.providerOrderId })));
-  const refundHandler = applyBookingRefund || (await loadBookingRefundHandler());
+  const refundHandler = await loadBookingRefundHandler();
   const summary = { checked: batch.length, applied: 0, failed: 0 };
   const fail = (code) => {
     summary.failed += 1;
@@ -5861,18 +5858,24 @@ export const catchUpPayPalRefunds = async ({
   };
   for (const [index, record] of batch.entries()) {
     const lookup = lookups[index];
-    if (!["captured", "refunded"].includes(lookup.state) || lookup.providerPaymentId !== record.providerPaymentId) {
+    if (!["captured", "refunded"].includes(lookup.state) ||
+        (record.providerPaymentId && lookup.providerPaymentId !== record.providerPaymentId)) {
       fail(lookup.reason || "paypal_payment_id_mismatch");
       continue;
     }
     try {
-      for (const refund of lookup.details.purchase_units[0].payments?.refunds || []) {
-        const refundId = String(refund?.id || "").trim();
-        if (String(refund?.status || "").trim().toUpperCase() !== "COMPLETED" ||
-            (record.refunds || []).some((entry) => entry?.status === "processed" &&
+      const refunds = (lookup.details.purchase_units[0].payments?.refunds || []).filter((refund) =>
+        String(refund?.status || "").trim().toUpperCase() === "COMPLETED");
+      if (lookup.state === "refunded" && !refunds.length) {
+        fail("paypal_refund_entry_missing");
+        continue;
+      }
+      for (const refund of refunds) {
+        const refundId = String(refund.id || "").trim();
+        if ((record.refunds || []).some((entry) => entry?.status === "processed" &&
               matchesRefundIdentity(entry, refundId, getRefundArrayKey("paypal", refundId)))) continue;
         const result = await processPaymentRefund({ client, provider: "paypal",
-          providerOrderId: record.providerOrderId, providerPaymentId: record.providerPaymentId,
+          providerOrderId: record.providerOrderId, providerPaymentId: lookup.providerPaymentId,
           providerRefundId: refundId, eventType: "provider_refund_snapshot", refundStatus: refund.status,
           amount: refund.amount?.value ?? 0, currency: String(refund.amount?.currency_code || "").trim(),
           applyBookingRefund: refundHandler, backendOwner: record.backendOwner });

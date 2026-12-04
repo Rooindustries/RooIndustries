@@ -21,6 +21,7 @@ const outcome = ({ booking, payment, lock, coupon, referral }) => ({
   refunds: payment.refunds.map(({ status, amount, amountInSubunits, currency, reversed }) => ({ status, amount, amountInSubunits, currency, reversed })),
   lock: lock.status, timesUsed: coupon.timesUsed, successfulReferrals: referral.successfulReferrals,
 });
+const stored = ({ _rev, _updatedAt, ...fields }) => fields;
 const catchUp = async (native, payments, expected) => {
   await native('readNext', payments.map(payment => payment.paymentRecordId));
   const response = await native('reconcile');
@@ -104,6 +105,43 @@ test('a PayPal outage during the catch-up leaves the payment untouched and the n
   expect((await native('state', payment)).booking).toMatchObject({ status: 'refunded', refundStatus: 'full', commissionAmount: 0 });
 });
 
+test('a refund on a booked PayPal payment with no stored capture id is caught up through the capture its order reports', async ({ native }) => {
+  const payment = await native('book');
+  const bound = await native('book');
+  await native('forgetCapture', payment.paymentRecordId);
+  await native('patchPayment', bound.paymentRecordId, { providerPaymentId: 'CAPTUREELSEWHERE' });
+  await native('readNext', [payment.paymentRecordId]);
+  const booked = await native('state', payment);
+  expect(booked.payment.providerPaymentId ?? '').toBe('');
+  expect((await native('reconcile')).body.summary.paypalRefundCatchUp).toEqual({ checked: 1, applied: 0, failed: 0 });
+  expect(await native('state', payment)).toEqual(booked);
+  await native('refundInPayPal', payment.orderId, refund('REFUNDNOCAPTURE', payment.amount));
+  await native('refundInPayPal', bound.orderId, refund('REFUNDBOUNDELSEWHERE', bound.amount));
+  await native('readNext', [payment.paymentRecordId, bound.paymentRecordId]);
+  const elsewhere = await native('state', bound);
+  expect((await native('reconcile')).body.summary.paypalRefundCatchUp).toEqual({ checked: 2, applied: 1, failed: 1 });
+  expect((await native('catchUpFailures')).at(-1)).toBe('paypal_payment_id_mismatch');
+  expect(await native('state', bound)).toEqual(elsewhere);
+  const refunded = await native('state', payment);
+  expect(refunded.booking).toMatchObject({ status: 'refunded', refundStatus: 'full', commissionAmount: 0,
+    refundedAmount: Number(payment.amount), slotReleasedAfterRefund: true,
+    couponRestoredAfterRefund: true, referralReversedAfterRefund: true });
+  expect(refunded.payment).toMatchObject({ status: 'refunded', refundState: 'full', refundRequiresBookingSync: false,
+    refunds: [expect.objectContaining({ providerRefundId: 'REFUNDNOCAPTURE', providerPaymentId: payment.captureId, status: 'processed' })] });
+  expect(refunded).toMatchObject({ lock: { status: 'released' }, coupon: { timesUsed: 3 }, referral: { successfulReferrals: 5 } });
+});
+
+test('a capture PayPal reports as refunded with no refund entry to apply is counted and logged as a catch-up failure', async ({ native }) => {
+  const payment = await native('book');
+  await native('markRefundedInPayPal', payment.orderId);
+  await native('readNext', [payment.paymentRecordId]);
+  const untouched = await native('state', payment);
+  expect(await native('reconcile')).toMatchObject({ status: 200, body: { ok: true,
+    summary: { paypalRefundCatchUp: { checked: 1, applied: 0, failed: 1 }, reconcileRunCompleted: true } } });
+  expect((await native('catchUpFailures')).at(-1)).toBe('paypal_refund_entry_missing');
+  expect(await native('state', payment)).toEqual(untouched);
+});
+
 test('a PayPal dispute marks the booking while open and reverses the creator commission once it ends against Roo', async ({ native }) => {
   const payment = await native('book');
   const booked = await native('state', payment);
@@ -163,6 +201,26 @@ test('a PayPal dispute that ends for Roo restores the booking and its creator co
     paymentVerificationState: 'server_verified' });
   expect(won.payment).toMatchObject({ status: 'booked', dodoDisputeActive: false, providerRecoveryTerminal: false, recoveryReason: '' });
   expect(won).toMatchObject({ lock: { status: 'active' }, coupon: { timesUsed: 4 }, referral: { successfulReferrals: 6 } });
+});
+
+test('a PayPal dispute resolved with an outcome Roo does not recognise keeps the booking held and the commission blocked', async ({ native }) => {
+  const payment = await native('book');
+  const booked = await native('state', payment);
+  await native('setDispute', dispute(payment, 'PP-D-NONE', 'UNDER_REVIEW'));
+  expect((await native('paypalWebhook', 'CUSTOMER.DISPUTE.CREATED', { dispute_id: 'PP-D-NONE', status: 'UNDER_REVIEW' })).status).toBe(200);
+  const open = await native('state', payment);
+  for (const outcomeCode of ['NONE', '']) {
+    await native('setDispute', dispute(payment, 'PP-D-NONE', 'RESOLVED', outcomeCode));
+    expect((await native('paypalWebhook', 'CUSTOMER.DISPUTE.RESOLVED', { dispute_id: 'PP-D-NONE', status: 'RESOLVED' })).status).toBe(200);
+    const held = await native('state', payment);
+    expect(stored(held.booking)).toEqual(stored(open.booking));
+    expect(held.booking).toMatchObject({ status: 'pending', dodoDisputeActive: true, commissionAmount: 0,
+      paymentVerificationState: 'disputed', dodoDisputeBookingStatus: 'captured' });
+    expect(held.payment).toMatchObject({ status: 'needs_recovery', dodoDisputeActive: true, providerRecoveryTerminal: false,
+      recoveryReason: 'paypal_payment_disputed', dodoDisputes: [expect.objectContaining({ status: 'RESOLVED', outcome: outcomeCode })] });
+    expect(held).toMatchObject({ lock: { status: 'active' }, coupon: { timesUsed: 4 }, referral: { successfulReferrals: 6 } });
+  }
+  expect(booked.booking.commissionAmount).toBeGreaterThan(0);
 });
 
 test('a lost PayPal dispute and its reversal settle the booking once in either order', async ({ native }) => {
