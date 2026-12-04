@@ -203,6 +203,22 @@ test('a PayPal dispute that ends for Roo restores the booking and its creator co
   expect(won).toMatchObject({ lock: { status: 'active' }, coupon: { timesUsed: 4 }, referral: { successfulReferrals: 6 } });
 });
 
+test('a PayPal dispute on a booked payment with no stored capture id marks the booking through the capture its order reports', async ({ native }) => {
+  const payment = await native('book');
+  await native('forgetCapture', payment.paymentRecordId);
+  await native('setDispute', dispute(payment, 'PP-D-NOCAPTURE', 'WAITING_FOR_SELLER_RESPONSE'));
+  const reads = await native('paypalReads', `/v2/payments/captures/${payment.captureId}`);
+  expect(await native('paypalWebhook', 'CUSTOMER.DISPUTE.CREATED', { dispute_id: 'PP-D-NOCAPTURE', status: 'WAITING_FOR_SELLER_RESPONSE' }))
+    .toMatchObject({ status: 200, body: { ok: true, status: 'needs_recovery' } });
+  expect(await native('paypalReads', `/v2/payments/captures/${payment.captureId}`)).toBe(reads + 1);
+  const open = await native('state', payment);
+  expect(open.booking).toMatchObject({ status: 'pending', dodoDisputeActive: true, commissionAmount: 0,
+    paymentVerificationState: 'disputed', dodoDisputeBookingStatus: 'captured' });
+  expect(open.payment).toMatchObject({ status: 'needs_recovery', dodoDisputeActive: true, recoveryReason: 'paypal_payment_disputed',
+    dodoDisputes: [expect.objectContaining({ disputeId: 'PP-D-NOCAPTURE', paymentId: payment.captureId })] });
+  expect(open).toMatchObject({ lock: { status: 'active' }, referral: { successfulReferrals: 6 } });
+});
+
 test('a PayPal dispute resolved with an outcome Roo does not recognise keeps the booking held and the commission blocked', async ({ native }) => {
   const payment = await native('book');
   const booked = await native('state', payment);

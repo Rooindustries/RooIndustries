@@ -6667,7 +6667,17 @@ const processPayPalDispute = async ({ client, disputeId }) => {
   let result = { httpStatus: 200, body: { ok: true, ignored: true } };
   for (const captureId of lookup.captureIds) {
     let record = await loadPaymentRecordForFinalize({ client, provider: "paypal", providerPaymentId: captureId });
-    if (!record?._id) continue;
+    if (!record?._id) {
+      const capture = await inspectPayPalCapture({ paymentId: captureId });
+      if (["paypal_capture_lookup_failed_403", "paypal_capture_lookup_failed_404"].includes(capture.reason)) continue;
+      if (capture.state !== "found") {
+        return { httpStatus: 503, retryWebhook: true,
+          body: { ok: false, code: capture.reason, error: "PayPal dispute details are temporarily unavailable." } };
+      }
+      record = capture.providerOrderId
+        ? await loadPaymentRecordForFinalize({ client, provider: "paypal", providerOrderId: capture.providerOrderId }) : null;
+      if (!record?._id || (record.providerPaymentId && record.providerPaymentId !== captureId)) continue;
+    }
     const dispute = { _key: getRefundArrayKey("paypal", disputeId), provider: "paypal", disputeId,
       paymentId: captureId, status: lookup.status, outcome: lookup.outcome,
       amount: lookup.amount, currency: lookup.currency, createdAt: lookup.createdAt };
