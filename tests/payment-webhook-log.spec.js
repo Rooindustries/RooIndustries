@@ -10,12 +10,14 @@ const payerEmail = "payer@fixture.invalid";
 const amount = "49.00";
 const sentSignatures = [];
 let webhooks;
+let apiFixture;
 let restoreNetworkGuard;
 
 test.beforeAll(async ({ baseURL }) => {
   const { installNetworkGuard } = await import("../scripts/lib/test-target-safety.mjs");
   webhooks = await import("./fixtures/payment-webhooks.mjs");
-  restoreNetworkGuard = installNetworkGuard([baseURL]);
+  apiFixture = await import("./fixtures/api-routes.mjs");
+  restoreNetworkGuard = installNetworkGuard([baseURL, apiFixture.apiFixtureOrigin(baseURL)]);
 });
 
 test.afterAll(() => restoreNetworkGuard?.());
@@ -182,6 +184,23 @@ test.describe("configured providers", () => {
       expect(response.status, reason).toBe(status);
       expect(response.body.error).toBe(error);
       await expectLogged(testInfo, id, [{ provider: "dodo", status, reason, event_type: "payment.succeeded" }]);
+    }
+  });
+
+  test("a delivery the server fails on while storing its receipt logs the failure", async ({ baseURL }, testInfo) => {
+    await apiFixture.configureApiFixture(baseURL, { reset: true, failure: "hold_write" });
+    try {
+      const id = newId();
+      const body = JSON.stringify({ id, payload: {} });
+      const response = await fetch(new URL("/api/payment/webhook/razorpay", baseURL), {
+        method: "POST",
+        headers: { "content-type": "application/json", ...razorpayHeaders(id, body) },
+        body,
+      });
+      expect(response.status).toBe(500);
+      await expectLogged(testInfo, id, [{ provider: "razorpay", status: 500, reason: "unhandled_exception" }]);
+    } finally {
+      await apiFixture.configureApiFixture(baseURL, { reset: true });
     }
   });
 
