@@ -1,5 +1,6 @@
 import {
   authorizeCronRequest,
+  catchUpPayPalRefunds,
   reconcilePaymentSessions,
 } from "./flow.js";
 import { cleanupExpiredRateLimitBuckets } from "../ref/rateLimit.js";
@@ -95,6 +96,7 @@ export default async function handler(req, res) {
     duty("bookingPaidEvents",() => reportBookingPaidEvents()),
     duty("contactMessages",(deadline) => retryContactMessages({limit:20,deadline})),
     duty("emailOnlyRecovery",async () => ({supabase:await reconcileBookingEmailDispatches({client:client || createPaymentBackendClient("supabase")})})),
+    duty("paypalRefundCatchUp",() => catchUpPayPalRefunds({client:client || createPaymentBackendClient("supabase")})),
     duty("commerceMetricsCleaned",async () => {
       const result=await createSupabaseAdminClient().rpc("roo_cleanup_commerce_metrics",{});if(result.error)throw result.error;return Number(result.data || 0);
     }),

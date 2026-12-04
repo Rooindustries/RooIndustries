@@ -870,6 +870,30 @@ export const inspectPayPalCapture = async ({ paymentId }) => {
   } catch { return { state: "unavailable", reason: "paypal_capture_lookup_exception" }; }
 };
 
+export const inspectPayPalDispute = async ({ disputeId }) => {
+  if (!disputeId) return { state: "unavailable", reason: "paypal_dispute_id_missing" };
+  const tokenResult = await getPayPalToken();
+  if (!tokenResult.ok) return { state: "unavailable", reason: tokenResult.reason };
+  try {
+    const response = await fetch(`${getPayPalBaseUrl()}/v1/customer/disputes/${encodeURIComponent(disputeId)}`, {
+      signal: AbortSignal.timeout(8000),
+      headers: { Authorization: `Bearer ${tokenResult.token}` },
+    });
+    if (!response.ok) return { state: "unavailable", reason: `paypal_dispute_lookup_failed_${response.status}` };
+    const dispute = await response.json();
+    if (String(dispute.dispute_id || "").trim() !== disputeId) {
+      return { state: "unavailable", reason: "paypal_dispute_id_mismatch" };
+    }
+    return { state: "found", status: String(dispute.status || "").trim().toUpperCase(),
+      outcome: String(dispute.dispute_outcome?.outcome_code || "").trim().toUpperCase(),
+      captureIds: (Array.isArray(dispute.disputed_transactions) ? dispute.disputed_transactions : [])
+        .map((transaction) => String(transaction?.seller_transaction_id || "").trim()).filter(Boolean),
+      amount: String(dispute.dispute_amount?.value ?? ""),
+      currency: String(dispute.dispute_amount?.currency_code || "").trim().toUpperCase(),
+      createdAt: String(dispute.create_time || "") };
+  } catch { return { state: "unavailable", reason: "paypal_dispute_lookup_exception" }; }
+};
+
 export const verifyPayPalWebhookSignature = async ({
   rawBody,
   headers = {},

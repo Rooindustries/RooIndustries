@@ -206,6 +206,7 @@ export const applyBookingRefund = async ({ client, paymentRecord, refund = {} })
       originalAmount: originalCommissionAmount, paidAmount: totalAmount,
       refundedAmount: booking.refundedAmount, additionalRefundAmount: refund.amount,
       currencyFactor: toSubunits(1, currency),
+      blocked: booking.dodoDisputeActive === true,
     });
     const refundedAmount = commission.refundedAmount;
     if (!refundId || !Number.isFinite(Number(booking.refundedAmount || 0)) ||

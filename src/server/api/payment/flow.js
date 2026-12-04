@@ -33,7 +33,7 @@ import { resolveCompatibleQuoteFingerprint, resolveQuoteRequestCurrency, validat
 import { commitAtomicDodoRequiresPaymentMethodCancel } from "./dodoCancel.js";
 import envValue from "../../supabase/envValue.cjs";
 import { calculateCreatorCommission, originalBookingCommission } from "../../referrals/commissionMoney.js";
-import { isTerminalDisputeStatus, resolveDisputeReferralAccounting } from "../../referrals/disputeAccounting.js";
+import { isDisputeLost, isUnresolvedDispute, resolveDisputeReferralAccounting } from "../../referrals/disputeAccounting.js";
 const { resolveStoreBackend, outsideSetting } = envValue;
 import {
   createDodoCheckout,
@@ -75,7 +75,7 @@ import { getBookingSettings, isSlotAllowedForPackage } from "../../booking/slotP
 import { issueHoldToken, verifyHoldToken } from "../../booking/holdToken.js";
 import { isBookingBlockingStatus } from "../../booking/bookingStatus.js";
 import providerConfig from "./providerConfig.js";
-import { assertRazorpayAmountIncrement, createPayPalOrder, createRazorpayOrder, getPayPalCurrency, getPayPalRefundCaptureId, getRazorpayCurrency, inspectPayPalCapture, inspectPayPalOrder, inspectRazorpayOrder, inspectRazorpayPayment, parseMoneySubunits, toSubunits, verifyPayPalOrder, verifyPayPalWebhookSignature, verifyRazorpayPayment, verifyRazorpaySignature, verifyRazorpayWebhookSignature, getRazorpayWebhookSignatureFailure } from "./providerClients.js";
+import { assertRazorpayAmountIncrement, createPayPalOrder, createRazorpayOrder, getPayPalCurrency, getPayPalRefundCaptureId, getRazorpayCurrency, inspectPayPalCapture, inspectPayPalDispute, inspectPayPalOrder, inspectRazorpayOrder, inspectRazorpayPayment, parseMoneySubunits, toSubunits, verifyPayPalOrder, verifyPayPalWebhookSignature, verifyRazorpayPayment, verifyRazorpaySignature, verifyRazorpayWebhookSignature, getRazorpayWebhookSignatureFailure } from "./providerClients.js";
 import {
   createPaymentAccessToken,
   isPaymentAccessTokenRecordMatch,
@@ -5035,6 +5035,7 @@ export const reconcilePaymentSessions = async ({
       if (record.provider === "dodo" && !localRecovery && !exhaustedLiveResume && !exhaustedCleanupResume && (!dodoEnabled || record.providerRecoveryTerminal === true)) {
         continue;
       }
+      if (record.provider !== "dodo" && record.dodoDisputeActive === true && !localRecovery) continue;
       const exhaustedWatch = isExhaustedWatch(record);
       if (exhaustedLiveResume) {
         const resumed = await resumeExhaustedDodoRecord({ client, record, mode: "live", dodoEnabled, patchRecord: patchPaymentRecord });
@@ -5823,6 +5824,71 @@ export const reconcilePaymentSessions = async ({
   };
 };
 
+const PAYPAL_CATCH_UP_MS = 180 * 24 * 60 * 60 * 1000;
+const PAYPAL_CATCH_UP_WINDOW_MS = 60 * 60 * 60 * 1000;
+const PAYPAL_CATCH_UP_READS = 5;
+
+export const catchUpPayPalRefunds = async ({
+  client = createCommerceWriteClient(),
+  backend = resolveStoreBackend(client?.backend),
+  applyBookingRefund = null,
+} = {}) => {
+  if (resolvePaymentProviders()?.paypal?.enabled !== true) return { skipped: true };
+  const policy = resolveSupabaseRuntimePolicy();
+  const currentGeneration = Math.max(0, Number(policy.commerceFailoverGeneration) || 0);
+  const now = Date.now();
+  const run = Math.floor(now / 300000);
+  const windows = Math.ceil(PAYPAL_CATCH_UP_MS / PAYPAL_CATCH_UP_WINDOW_MS) + 1;
+  const bucket = Math.floor(now / PAYPAL_CATCH_UP_WINDOW_MS) - (run % windows);
+  const records = (await client.fetch(
+    `*[_type == $type && provider == $provider && status in $statuses && createdAt >= $from && createdAt < $to]`,
+    { type: PAYMENT_RECORD_TYPE, provider: "paypal",
+      statuses: [PAYMENT_STATUS_BOOKED, PAYMENT_STATUS_EMAIL_PARTIAL, PAYMENT_STATUS_NEEDS_RECOVERY],
+      from: new Date(Math.max(bucket * PAYPAL_CATCH_UP_WINDOW_MS, now - PAYPAL_CATCH_UP_MS)).toISOString(),
+      to: new Date((bucket + 1) * PAYPAL_CATCH_UP_WINDOW_MS).toISOString() }
+  )).filter((record) => record.providerOrderId && record.providerPaymentId &&
+    (record.status !== PAYMENT_STATUS_NEEDS_RECOVERY || record.dodoDisputeActive === true) &&
+    selectPaymentAuthority({ backendOwner: record.backendOwner, cutoverGeneration: record.cutoverGeneration, policy }) === backend &&
+    Number(record.cutoverGeneration || 0) <= currentGeneration);
+  const page = Math.floor(run / windows) % Math.max(1, Math.ceil(records.length / PAYPAL_CATCH_UP_READS));
+  const batch = records.slice(page * PAYPAL_CATCH_UP_READS, (page + 1) * PAYPAL_CATCH_UP_READS);
+  const lookups = await Promise.all(batch.map((record) => inspectPayPalOrder({ orderId: record.providerOrderId })));
+  const refundHandler = applyBookingRefund || (await loadBookingRefundHandler());
+  const summary = { checked: batch.length, applied: 0, failed: 0 };
+  const fail = (code) => {
+    summary.failed += 1;
+    logSafeError("PayPal refund catch-up failed", Object.assign(new Error(code), { code }));
+  };
+  for (const [index, record] of batch.entries()) {
+    const lookup = lookups[index];
+    if (!["captured", "refunded"].includes(lookup.state) || lookup.providerPaymentId !== record.providerPaymentId) {
+      fail(lookup.reason || "paypal_payment_id_mismatch");
+      continue;
+    }
+    try {
+      for (const refund of lookup.details.purchase_units[0].payments?.refunds || []) {
+        const refundId = String(refund?.id || "").trim();
+        if (String(refund?.status || "").trim().toUpperCase() !== "COMPLETED" ||
+            (record.refunds || []).some((entry) => entry?.status === "processed" &&
+              matchesRefundIdentity(entry, refundId, getRefundArrayKey("paypal", refundId)))) continue;
+        const result = await processPaymentRefund({ client, provider: "paypal",
+          providerOrderId: record.providerOrderId, providerPaymentId: record.providerPaymentId,
+          providerRefundId: refundId, eventType: "provider_refund_snapshot", refundStatus: refund.status,
+          amount: refund.amount?.value ?? 0, currency: String(refund.amount?.currency_code || "").trim(),
+          applyBookingRefund: refundHandler, backendOwner: record.backendOwner });
+        if (result.httpStatus >= 400) {
+          fail(result.body?.code || "paypal_refund_catch_up_refused");
+          break;
+        }
+        summary.applied += 1;
+      }
+    } catch (error) {
+      fail(getSafeErrorCode(error, "paypal_refund_catch_up_failed"));
+    }
+  }
+  return summary;
+};
+
 const findOrCreateWebhookRecoveryRecord = async ({
   client,
   provider,
@@ -6589,6 +6655,32 @@ export const handleRazorpayWebhook = async ({
   return result;
 };
 
+const processPayPalDispute = async ({ client, disputeId }) => {
+  const lookup = await inspectPayPalDispute({ disputeId });
+  if (lookup.state !== "found") {
+    return { httpStatus: 503, retryWebhook: true,
+      body: { ok: false, code: lookup.reason, error: "PayPal dispute details are temporarily unavailable." } };
+  }
+  let result = { httpStatus: 200, body: { ok: true, ignored: true } };
+  for (const captureId of lookup.captureIds) {
+    let record = await loadPaymentRecordForFinalize({ client, provider: "paypal", providerPaymentId: captureId });
+    if (!record?._id) continue;
+    const dispute = { _key: getRefundArrayKey("paypal", disputeId), provider: "paypal", disputeId,
+      paymentId: captureId, status: lookup.status, outcome: lookup.outcome,
+      amount: lookup.amount, currency: lookup.currency, createdAt: lookup.createdAt };
+    const disputes = [...(record.dodoDisputes || []).filter((entry) => entry.disputeId !== disputeId), dispute];
+    record = await applyPaymentDisputes({ client, record, disputes,
+      disputed: disputes.some((entry) => isUnresolvedDispute(entry) || isDisputeLost(entry)),
+      providerPaymentState: "succeeded", source: "webhook" });
+    if (!record) {
+      return { httpStatus: 503, retryWebhook: true,
+        body: { ok: false, code: "payment_record_unavailable", error: "Payment details are temporarily unavailable." } };
+    }
+    result = { httpStatus: 200, body: buildPublicStatusBody(record) };
+  }
+  return result;
+};
+
 export const handlePayPalWebhook = async ({
   req,
   client = createCommerceWriteClient(),
@@ -6652,11 +6744,8 @@ export const handlePayPalWebhook = async ({
       client,
       provider: "paypal",
       providerOrderId: String(relatedIds.order_id || "").trim(),
-      providerPaymentId: String(
-        eventType === "PAYMENT.CAPTURE.REVERSED"
-          ? resource.id || relatedIds.capture_id || resource.capture_id || ""
-          : getPayPalRefundCaptureId(resource)
-      ).trim(),
+      providerPaymentId: String(getPayPalRefundCaptureId(resource) ||
+        (eventType === "PAYMENT.CAPTURE.REVERSED" ? resource.id : "") || "").trim(),
       providerRefundId: String(resource.id || "").trim(),
       eventType,
       refundStatus: String(
@@ -6673,6 +6762,13 @@ export const handlePayPalWebhook = async ({
       applyBookingRefund: refundHandler,
       backendOwner,
     });
+  } else if (["CUSTOMER.DISPUTE.CREATED", "CUSTOMER.DISPUTE.UPDATED", "CUSTOMER.DISPUTE.RESOLVED"].includes(eventType)) {
+    try {
+      result = await processPayPalDispute({ client, disputeId: String(resource.dispute_id || "").trim() });
+    } catch (error) {
+      result = { httpStatus: 503, retryWebhook: true, reason: getSafeErrorCode(error, "paypal_dispute_processing_failed"),
+        body: { ok: false, error: "PayPal dispute processing will be retried." } };
+    }
   } else if (eventType !== "PAYMENT.CAPTURE.COMPLETED") {
     result = {
       httpStatus: 200,
@@ -6714,6 +6810,140 @@ export const handlePayPalWebhook = async ({
     await completeWebhookReceipt({ client, receipt: receiptClaim.receipt, result });
   }
   return result;
+};
+
+const applyPaymentDisputes = async ({ client, record, disputes, disputed, providerPaymentState, source }) => {
+  const hasUnresolvedDispute = disputes.some(isUnresolvedDispute);
+  const terminalDispute = hasUnresolvedDispute ? null : disputes.find(isDisputeLost);
+  let disputeBooking;
+  if ((disputed || record.dodoDisputeActive === true) && record.bookingId) {
+    disputeBooking = await client.fetch(`*[_type == "booking" && _id == $id][0]{...}`, { id: record.bookingId });
+    if (disputeBooking && disputeBooking.status !== "refunded" && !disputeBooking.refundAccountingAppliedAt) {
+      requirePaymentRevision(disputeBooking);
+    }
+  }
+  const terminalReason = terminalDispute
+    ? `${record.provider}_${String(terminalDispute.outcome || terminalDispute.status).toLowerCase()}_owner_review` : "";
+  const retainedDisputes = record.dodoDisputes || [];
+  const sameDisputes = retainedDisputes.length === disputes.length && disputes.every(dispute => {
+    const previous = retainedDisputes.find(entry => entry.disputeId === dispute.disputeId);
+    return previous && Object.entries(dispute).every(([key, value]) => previous[key] === value);
+  });
+  const missingReferralAccounting = !!terminalDispute && disputeBooking &&
+    disputeBooking.status !== "refunded" && !disputeBooking.refundAccountingAppliedAt &&
+    disputeBooking.dodoReferralDisputeAccounted !== true;
+  const disputeVerified = Boolean(terminalDispute && !hasUnresolvedDispute);
+  const alreadyFullRefund =
+    record.status === PAYMENT_STATUS_REFUNDED ||
+    String(record.refundState || "").trim().toLowerCase() === "full";
+  const disputeReversalNeedsUpdate = !alreadyFullRefund && (disputeVerified
+    ? record.providerPaymentState !== "disputed" || record.providerReversalVerified !== true
+    : record.providerReversalVerified === true || record.providerPaymentState === "disputed");
+  const unchanged = record.dodoDisputeActive === disputed && sameDisputes &&
+    record.providerRecoveryTerminal === !!terminalDispute && !missingReferralAccounting &&
+    !disputeReversalNeedsUpdate &&
+    (!hasUnresolvedDispute || (record.providerPaymentState === "succeeded" && record.providerReversalVerified === false));
+  if (unchanged) return record;
+  const booking = disputeBooking || (record.bookingId
+    ? await client.fetch(`*[_type == "booking" && _id == $id][0]{...}`, { id: record.bookingId })
+    : null);
+  const transaction = client.transaction();
+  if (booking && booking.status !== "refunded" && !booking.refundAccountingAppliedAt) {
+    const originalStatus = booking.dodoDisputeActive
+      ? booking.dodoDisputeBookingStatus : booking.status;
+    const preserveLegacyCommission = String(booking.commissionCalculationVersion) !== "2" &&
+      !Number(booking.refundedAmount || 0);
+    const commission = calculateCreatorCommission(booking, {
+      originalAmount: booking.dodoOriginalCommissionAmount ?? originalBookingCommission(booking),
+      paidAmount: booking.dodoTotalAmount || booking.netAmount,
+      refundedAmount: booking.refundedAmount,
+      blocked: disputed,
+      preserveOriginalPrecision: preserveLegacyCommission,
+    });
+    const referralId = booking.referral?._ref;
+    const accounting = resolveDisputeReferralAccounting(booking, record);
+    let referralReversed = accounting.reversed;
+    let referralDisputeAccounted = accounting.consumed;
+    const reverseReferral = !!terminalDispute && !!referralId &&
+      booking.referralAccountingApplied !== false && booking.referralReversedAfterRefund !== true &&
+      !referralDisputeAccounted;
+    const restoreReferral = !disputed && !!referralId &&
+      referralReversed &&
+      ["captured", "completed"].includes(originalStatus) &&
+      (booking.status === "pending" || ["captured", "completed"].includes(booking.status));
+    if (reverseReferral || restoreReferral) {
+      const referral = await client.fetch(`*[_type == "referral" && _id == $id][0]{_id,_rev,successfulReferrals}`, { id: referralId });
+      if (referral?._id) requirePaymentRevision(referral);
+      if (referral?._id && (restoreReferral || Number(referral.successfulReferrals || 0) > 0)) {
+        transaction.patch(referral._id, (patch) => {
+          const guarded = guardPaymentRevision(patch, referral);
+          return restoreReferral
+            ? guarded.inc({ successfulReferrals: 1 })
+            : guarded.dec({ successfulReferrals: 1 });
+        });
+        referralReversed = !restoreReferral;
+      }
+    }
+    if (terminalDispute) referralDisputeAccounted = true;
+    else if (restoreReferral && !referralReversed) referralDisputeAccounted = false;
+    transaction.patch(booking._id, (patch) => {
+      const guarded = guardPaymentRevision(patch, booking);
+      return guarded.set({
+        status: disputed && ["captured", "completed"].includes(booking.status)
+          ? "pending"
+          : !disputed && booking.dodoDisputeActive && booking.status === "pending"
+            ? originalStatus : booking.status,
+        dodoDisputeActive: disputed,
+        dodoReferralDisputeAccounted: referralDisputeAccounted,
+        dodoReferralReversedAfterDispute: referralReversed,
+        dodoDisputeBookingStatus: originalStatus,
+        dodoOriginalCommissionAmount: commission.originalAmount,
+        ...(preserveLegacyCommission ? {} : { commissionCalculationVersion: 2 }),
+        commissionAmount: commission.amount,
+        paymentVerificationState: disputed ? "disputed" : "server_verified",
+      });
+    });
+  }
+  transaction.patch(record._id, (patch) => {
+    const guarded = guardPaymentRevision(patch, record);
+    const preserveOwnerReview = hasExplicitOwnerReview(record);
+    return guarded.set(boundToWatchDeadline(record, {
+      dodoDisputeActive: disputed,
+      dodoDisputes: disputes,
+      ...(preserveOwnerReview ? { recoveryOwnerReviewRequired: true } : {}),
+      ...(hasUnresolvedDispute && !alreadyFullRefund
+        ? { providerPaymentState: "succeeded", providerReversalVerified: false }
+        : !alreadyFullRefund && disputeVerified
+          ? { providerPaymentState: "disputed", providerReversalVerified: true }
+          : !alreadyFullRefund && (record.providerReversalVerified === true || record.providerPaymentState === "disputed")
+            ? {
+                providerPaymentState,
+                providerReversalVerified: false,
+              }
+            : {}),
+      ...(record.dodoDisputeActive === true && !disputed ? {
+        recoveryAttemptCount: 0,
+        recoveryFailureCount: 0,
+        reconciliationRecoveryTerminal: false,
+      } : {}),
+      providerRecoveryTerminal: !!terminalDispute,
+      providerRecoveryTerminalReason: terminalReason,
+      verificationState: disputed ? "disputed" : "server_verified",
+      status: alreadyFullRefund
+        ? PAYMENT_STATUS_REFUNDED
+        : disputed || !record.bookingId ? PAYMENT_STATUS_NEEDS_RECOVERY
+          : record.emailDispatchRequired || record.recoveryNotificationRequired ? PAYMENT_STATUS_EMAIL_PARTIAL : PAYMENT_STATUS_BOOKED,
+      recoveryReason: alreadyFullRefund
+        ? String(record.recoveryReason || "").trim()
+        : terminalReason || (disputed ? `${record.provider}_payment_disputed` : ""),
+      nextRecoveryAt: alreadyFullRefund ? "" : disputed && !terminalDispute ? getNextPaymentRecoveryAt(record.attemptCount || 0) : "",
+      events: terminalDispute ? mergePaymentRecordEvents(record.events,
+        buildPaymentRecordEvent({ status: alreadyFullRefund ? PAYMENT_STATUS_REFUNDED : PAYMENT_STATUS_NEEDS_RECOVERY, source, reason: terminalReason, data: terminalDispute })) : record.events || [],
+      updatedAt: nowIso(),
+    }));
+  });
+  await transaction.commit();
+  return getPaymentRecordById(client, record._id);
 };
 
 export const refreshDodoPayment = async ({
@@ -6799,12 +7029,11 @@ export const refreshDodoPayment = async ({
     amount: dispute.amount, currency: dispute.currency, businessId: dispute.business_id,
     createdAt: dispute.created_at, isResolvedByRdr: dispute.is_resolved_by_rdr ?? null, remarks: dispute.remarks ?? null,
   })) : record.dodoDisputes || [];
-  const hasUnresolvedDispute = dodoDisputes.some((entry) =>
-    ["dispute_opened", "dispute_challenged"].includes(entry?.status)
-  );
-  const terminalDispute = hasUnresolvedDispute ? null : dodoDisputes.find(dispute => isTerminalDisputeStatus(dispute.status));
-  const disputed = disputes.some((dispute) => !["dispute_won", "dispute_cancelled"].includes(dispute.dispute_status)) ||
-    (record.dodoDisputeActive === true && disputes.length === 0);
+  const hasUnresolvedDispute = dodoDisputes.some(isUnresolvedDispute);
+  const terminalDispute = hasUnresolvedDispute ? null : dodoDisputes.find(isDisputeLost);
+  const disputed = disputes.length
+    ? dodoDisputes.some((dispute) => isUnresolvedDispute(dispute) || isDisputeLost(dispute))
+    : record.dodoDisputeActive === true;
   if (payment.status === "succeeded" && (disputes.length > 0 || record.dodoDisputeActive === true)) {
     const reversalCheck = await validateDodoReversalDetails({ payment, hydrateRefund: retrieveDodoRefund });
     if (!reversalCheck.ok) {
@@ -6828,140 +7057,10 @@ export const refreshDodoPayment = async ({
       }
     }
   }
-  let disputeBooking;
-  if ((disputed || record.dodoDisputeActive === true) && record.bookingId) {
-    disputeBooking = await client.fetch(`*[_type == "booking" && _id == $id][0]{...}`, { id: record.bookingId });
-    if (disputeBooking && disputeBooking.status !== "refunded" && !disputeBooking.refundAccountingAppliedAt) {
-      requirePaymentRevision(disputeBooking);
-    }
-  }
   if (disputed || record.dodoDisputeActive === true || disputes.length) {
-    const terminalReason = terminalDispute ? `dodo_${terminalDispute.status}_owner_review` : "";
-    const retainedDisputes = record.dodoDisputes || [];
-    const sameDisputes = retainedDisputes.length === dodoDisputes.length && dodoDisputes.every(dispute => {
-      const previous = retainedDisputes.find(entry => entry.disputeId === dispute.disputeId);
-      return previous && Object.entries(dispute).every(([key, value]) => previous[key] === value);
-    });
-    const missingReferralAccounting = !!terminalDispute && disputeBooking &&
-      disputeBooking.status !== "refunded" && !disputeBooking.refundAccountingAppliedAt &&
-      disputeBooking.dodoReferralDisputeAccounted !== true;
-    const hasUnresolvedDispute = dodoDisputes.some((entry) =>
-      ["dispute_opened", "dispute_challenged"].includes(entry?.status)
-    );
-    const disputeVerified = Boolean(terminalDispute && !hasUnresolvedDispute);
-    const alreadyFullRefund =
-      record.status === PAYMENT_STATUS_REFUNDED ||
-      String(record.refundState || "").trim().toLowerCase() === "full";
-    const disputeReversalNeedsUpdate = !alreadyFullRefund && (disputeVerified
-      ? record.providerPaymentState !== "disputed" || record.providerReversalVerified !== true
-      : record.providerReversalVerified === true || record.providerPaymentState === "disputed");
-    const unchanged = record.dodoDisputeActive === disputed && sameDisputes &&
-      record.providerRecoveryTerminal === !!terminalDispute && !missingReferralAccounting &&
-      !disputeReversalNeedsUpdate &&
-      (!hasUnresolvedDispute || (record.providerPaymentState === "succeeded" && record.providerReversalVerified === false));
-    if (!unchanged) {
-      const booking = disputeBooking || (record.bookingId
-        ? await client.fetch(`*[_type == "booking" && _id == $id][0]{...}`, { id: record.bookingId })
-        : null);
-      const transaction = client.transaction();
-      if (booking && booking.status !== "refunded" && !booking.refundAccountingAppliedAt) {
-        const originalStatus = booking.dodoDisputeActive
-          ? booking.dodoDisputeBookingStatus : booking.status;
-        const preserveLegacyCommission = String(booking.commissionCalculationVersion) !== "2" &&
-          !Number(booking.refundedAmount || 0);
-        const commission = calculateCreatorCommission(booking, {
-          originalAmount: booking.dodoOriginalCommissionAmount ?? originalBookingCommission(booking),
-          paidAmount: booking.dodoTotalAmount || booking.netAmount,
-          refundedAmount: booking.refundedAmount,
-          blocked: disputed,
-          preserveOriginalPrecision: preserveLegacyCommission,
-        });
-        const referralId = booking.referral?._ref;
-        const accounting = resolveDisputeReferralAccounting(booking, record);
-        let referralReversed = accounting.reversed;
-        let referralDisputeAccounted = accounting.consumed;
-        const reverseReferral = !!terminalDispute && !!referralId &&
-          booking.referralAccountingApplied !== false && booking.referralReversedAfterRefund !== true &&
-          !referralDisputeAccounted;
-        const restoreReferral = !disputed && !!referralId &&
-          referralReversed &&
-          ["captured", "completed"].includes(originalStatus) &&
-          (booking.status === "pending" || ["captured", "completed"].includes(booking.status));
-        if (reverseReferral || restoreReferral) {
-          const referral = await client.fetch(`*[_type == "referral" && _id == $id][0]{_id,_rev,successfulReferrals}`, { id: referralId });
-          if (referral?._id) requirePaymentRevision(referral);
-          if (referral?._id && (restoreReferral || Number(referral.successfulReferrals || 0) > 0)) {
-            transaction.patch(referral._id, (patch) => {
-              const guarded = guardPaymentRevision(patch, referral);
-              return restoreReferral
-                ? guarded.inc({ successfulReferrals: 1 })
-                : guarded.dec({ successfulReferrals: 1 });
-            });
-            referralReversed = !restoreReferral;
-          }
-        }
-        if (terminalDispute) referralDisputeAccounted = true;
-        else if (restoreReferral && !referralReversed) referralDisputeAccounted = false;
-        transaction.patch(booking._id, (patch) => {
-          const guarded = guardPaymentRevision(patch, booking);
-          return guarded.set({
-            status: disputed && ["captured", "completed"].includes(booking.status)
-              ? "pending"
-              : !disputed && booking.dodoDisputeActive && booking.status === "pending"
-                ? originalStatus : booking.status,
-            dodoDisputeActive: disputed,
-            dodoReferralDisputeAccounted: referralDisputeAccounted,
-            dodoReferralReversedAfterDispute: referralReversed,
-            dodoDisputeBookingStatus: originalStatus,
-            dodoOriginalCommissionAmount: commission.originalAmount,
-            ...(preserveLegacyCommission ? {} : { commissionCalculationVersion: 2 }),
-            commissionAmount: commission.amount,
-            paymentVerificationState: disputed ? "disputed" : "server_verified",
-          });
-        });
-      }
-      transaction.patch(record._id, (patch) => {
-        const guarded = guardPaymentRevision(patch, record);
-        const preserveOwnerReview = hasExplicitOwnerReview(record);
-        return guarded.set(boundToWatchDeadline(record, {
-          dodoDisputeActive: disputed,
-          dodoDisputes,
-          ...(preserveOwnerReview ? { recoveryOwnerReviewRequired: true } : {}),
-          ...(hasUnresolvedDispute && !alreadyFullRefund
-            ? { providerPaymentState: "succeeded", providerReversalVerified: false }
-            : !alreadyFullRefund && disputeVerified
-              ? { providerPaymentState: "disputed", providerReversalVerified: true }
-              : !alreadyFullRefund && (record.providerReversalVerified === true || record.providerPaymentState === "disputed")
-                ? {
-                    providerPaymentState: payment.status === "succeeded" ? "succeeded" : String(payment.status || "").trim() || "succeeded",
-                    providerReversalVerified: false,
-                  }
-                : {}),
-          ...(record.dodoDisputeActive === true && !disputed ? {
-            recoveryAttemptCount: 0,
-            recoveryFailureCount: 0,
-            reconciliationRecoveryTerminal: false,
-          } : {}),
-          providerRecoveryTerminal: !!terminalDispute,
-          providerRecoveryTerminalReason: terminalReason,
-          verificationState: disputed ? "disputed" : "server_verified",
-          status: alreadyFullRefund
-            ? PAYMENT_STATUS_REFUNDED
-            : disputed || !record.bookingId ? PAYMENT_STATUS_NEEDS_RECOVERY
-              : record.emailDispatchRequired || record.recoveryNotificationRequired ? PAYMENT_STATUS_EMAIL_PARTIAL : PAYMENT_STATUS_BOOKED,
-          recoveryReason: alreadyFullRefund
-            ? String(record.recoveryReason || "").trim()
-            : terminalReason || (disputed ? "dodo_payment_disputed" : ""),
-          nextRecoveryAt: alreadyFullRefund ? "" : disputed && !terminalDispute ? getNextPaymentRecoveryAt(record.attemptCount || 0) : "",
-          events: terminalDispute ? mergePaymentRecordEvents(record.events,
-            buildPaymentRecordEvent({ status: alreadyFullRefund ? PAYMENT_STATUS_REFUNDED : PAYMENT_STATUS_NEEDS_RECOVERY, source, reason: terminalReason, data: terminalDispute })) : record.events || [],
-          updatedAt: nowIso(),
-        }));
-      });
-      await transaction.commit();
-      record = await getPaymentRecordById(client, record._id);
-      if (!record) return { httpStatus: 503, body: { ok: false, code: "payment_record_unavailable", error: "Payment details are temporarily unavailable." } };
-    }
+    record = await applyPaymentDisputes({ client, record, disputes: dodoDisputes, disputed,
+      providerPaymentState: String(payment.status || "").trim() || "succeeded", source });
+    if (!record) return { httpStatus: 503, body: { ok: false, code: "payment_record_unavailable", error: "Payment details are temporarily unavailable." } };
   }
   const alreadyFullyRefunded =
     record.status === PAYMENT_STATUS_REFUNDED ||

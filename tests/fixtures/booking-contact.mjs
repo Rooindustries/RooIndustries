@@ -7,8 +7,9 @@ import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { installNetworkGuard, refuseEnvFiles } from '../../scripts/lib/test-target-safety.mjs';
 import { portFromEnv } from '../../scripts/lib/free-tcp-port.mjs';
+import { createPayPalApi, paypalEnv, paypalOrigin } from './paypal-api.mjs';
 
-export async function createBookingContactFixture({ artifactName = 'booking-contact' } = {}) {
+export async function createBookingContactFixture({ artifactName = 'booking-contact', paypal = false } = {}) {
   refuseEnvFiles();
   const host = process.env.ROO_TEST_HOST || '127.0.0.1';
   const requested = portFromEnv('BOOKING_CONTACT_PORT');
@@ -25,7 +26,9 @@ export async function createBookingContactFixture({ artifactName = 'booking-cont
     CRON_SECRET: 'fixture-only-cron', REF_ADMIN_KEY: 'fixture-only-admin',
     REF_SESSION_SECRET: 'fixture-only-ref-session', RESEND_API_KEY: 're_fixture',
     FROM_EMAIL: 'noreply@example.invalid', OWNER_EMAIL: 'owner@example.invalid',
+    ...(paypal ? paypalEnv : {}),
   });
+  const paypalApi = paypal ? createPayPalApi() : null;
   registerHooks({ resolve(specifier, context, nextResolve) {
     try { return nextResolve(specifier, context); } catch (error) {
       if (specifier === 'next/server') return nextResolve('next/server.js', context);
@@ -102,6 +105,8 @@ export async function createBookingContactFixture({ artifactName = 'booking-cont
           and position('>' || legacy_sanity_id || '<' in ${request.body.html || ''}) > 0`;
       }
       evidence.providerRequests.push(request);
+      const paypalAnswer = paypalApi?.handle(request);
+      if (paypalAnswer) return paypalAnswer;
       if (request.path === '/products/pdt_fixture') return { body: {
         product_id: 'pdt_fixture', is_recurring: false,
         price: { type: 'one_time_price', currency: 'USD', pay_what_you_want: true,
@@ -141,7 +146,7 @@ export async function createBookingContactFixture({ artifactName = 'booking-cont
         : { body: { id: `email_fixture_${evidence.providerRequests.length}` } };
       throw new Error(`Unhandled local provider request ${request.path}`);
     });
-    const providerOrigins = new Set(['https://test.dodopayments.com', 'https://api.resend.com']);
+    const providerOrigins = new Set(['https://test.dodopayments.com', 'https://api.resend.com', ...(paypal ? [paypalOrigin] : [])]);
     globalThis.fetch = (input, init) => {
       const url = new URL(typeof input === 'string' || input instanceof URL ? String(input) : input.url);
       if (providerOrigins.has(url.origin)) {
@@ -168,6 +173,7 @@ export async function createBookingContactFixture({ artifactName = 'booking-cont
       '/api/payment/cancel': '../../src/server/api/payment/cancel.js',
       '/api/payment/reconcile': '../../src/server/api/payment/reconcile.js',
       '/api/payment/webhook/dodo': '../../src/server/api/payment/webhookDodo.js',
+      '/api/payment/webhook/paypal': '../../src/server/api/payment/webhookPayPal.js',
       '/api/ref/getUpgradeInfo': '../../src/server/api/ref/getUpgradeInfo.js',
       '/api/ref/updateBookingStatus': '../../src/server/api/ref/updateBookingStatus.js',
       '/api/ref/createBooking': '../../src/server/api/ref/createBooking.js',
@@ -306,7 +312,7 @@ export async function createBookingContactFixture({ artifactName = 'booking-cont
       return dodoWebhook(paymentId, 'refund.succeeded', eventId);
     };
     return { get, post, start, hold, snapshot, recordFor, seedUpgrade, commerce, content, database, dateSlots, details, evidence, save, stop,
-      setPaymentTax, setPaymentTaxInclusive, setPaymentAmountOverrides, refundPayment, dodoWebhook,
+      setPaymentTax, setPaymentTaxInclusive, setPaymentAmountOverrides, refundPayment, dodoWebhook, paypalApi,
       setEmailFailure(value) { emailFailure = value; },
       setCheckoutPaymentStarted(value) { checkoutPaymentStarted = value; },
       setProviderLookupFailure(value) { providerLookupFailure = value; },
