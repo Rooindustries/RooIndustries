@@ -1,7 +1,8 @@
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { paypalWebhookId, providerHoldDir } from './payment-webhooks.mjs';
+import { dodoKeyHeader, paypalWebhookId, providerHoldDir } from './payment-webhooks.mjs';
 
 const holds = providerHoldDir(process.env.NEXT_DIST_DIR);
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -47,6 +48,13 @@ const providers = {
   'api-m.sandbox.paypal.com': paypal,
   'api.razorpay.com': razorpay,
   'test.dodopayments.com': dodo,
+};
+
+const dodoKey = process.env.DODO_PAYMENTS_WEBHOOK_KEY;
+const emit = http.Server.prototype.emit;
+http.Server.prototype.emit = function (event, request, ...rest) {
+  if (event === 'request' && dodoKey) process.env.DODO_PAYMENTS_WEBHOOK_KEY = request.headers[dodoKeyHeader] ?? dodoKey;
+  return emit.call(this, event, request, ...rest);
 };
 
 const inner = globalThis.fetch;

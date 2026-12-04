@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import DodoPayments from "dodopayments";
+import { Webhook } from "standardwebhooks";
 import envValue from "../../supabase/envValue.cjs";
 import providerConfig from "./providerConfig.js";
 import { isTerminalDisputeStatus } from "../../referrals/disputeAccounting.js";
@@ -363,9 +364,12 @@ const DODO_WEBHOOK_FAILURES = {
   "No matching signature found": "dodo_webhook_signature_invalid",
 };
 
-const isBase64Key = (secret) => {
-  const encoded = secret.replace(/^whsec_/, "").replace(/=+$/, "");
-  return Boolean(encoded) && Buffer.from(encoded, "base64").toString("base64").replace(/=+$/, "") === encoded;
+const decodesToKey = (secret) => {
+  try {
+    return new Webhook(secret).key.length > 0;
+  } catch {
+    return false;
+  }
 };
 
 export const unwrapDodoWebhook = ({ rawBody, headers }) => {
@@ -375,7 +379,7 @@ export const unwrapDodoWebhook = ({ rawBody, headers }) => {
   try {
     return client.webhooks.unwrap(rawBody, { headers, key: secret });
   } catch (error) {
-    throw Object.assign(error, { code: isBase64Key(secret)
+    throw Object.assign(error, { code: decodesToKey(secret)
       ? DODO_WEBHOOK_FAILURES[error.message] || "dodo_webhook_verification_failed" : "dodo_webhook_key_invalid" });
   }
 };

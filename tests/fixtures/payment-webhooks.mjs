@@ -17,14 +17,19 @@ const configuredEnv = {
   DODO_PAYMENTS_WEBHOOK_KEY: `whsec_${dodoSecret.toString('base64')}`,
 };
 
-const malformedDodoKey = 'whsec_fixture-dodo-key-not-base64';
-const nonCanonicalDodoKey = `whsec_${dodoSecret.toString('base64').replace(/[^=](?==+$)/, (digit) => base64Digits[base64Digits.indexOf(digit) + 1])}`;
-const dodoKeys = { misconfigured: malformedDodoKey, 'misconfigured-empty': 'whsec_', 'noncanonical-key': nonCanonicalDodoKey };
+export const dodoKeyHeader = 'x-fixture-dodo-webhook-key';
+export const dodoKeys = {
+  canonical: configuredEnv.DODO_PAYMENTS_WEBHOOK_KEY,
+  nonCanonical: `whsec_${dodoSecret.toString('base64').replace(/[^=](?==+$)/, (digit) => base64Digits[base64Digits.indexOf(digit) + 1])}`,
+  prefixOnly: 'whsec_',
+  notBase64: 'whsec_fixture-dodo-key-not-base64',
+  excessPadding: `${configuredEnv.DODO_PAYMENTS_WEBHOOK_KEY}==`,
+  tooShort: 'whsec_Zmk',
+};
 
 export const paymentWebhookEnv = mode => ({
   ENABLE_PREVIEW_PAYMENTS: '1',
   ...(mode === 'configured' ? configuredEnv : {}),
-  ...(dodoKeys[mode] ? { ...configuredEnv, DODO_PAYMENTS_WEBHOOK_KEY: dodoKeys[mode] } : {}),
 });
 
 export const secretValues = [
@@ -33,10 +38,8 @@ export const secretValues = [
   configuredEnv.RAZORPAY_KEY_SECRET,
   configuredEnv.RAZORPAY_WEBHOOK_SECRET,
   configuredEnv.DODO_PAYMENTS_API_KEY,
-  configuredEnv.DODO_PAYMENTS_WEBHOOK_KEY,
   dodoSecret.toString(),
-  malformedDodoKey,
-  nonCanonicalDodoKey,
+  ...Object.values(dodoKeys),
 ];
 
 export const providerHoldDir = distDir => `${distDir}-provider-holds`;
