@@ -879,7 +879,7 @@ export const verifyPayPalWebhookSignature = async ({
     return { ok: false, reason: "paypal_webhook_not_configured" };
   }
   if (!rawBody) {
-    return { ok: false, reason: "paypal_webhook_body_missing" };
+    return { ok: false, error: "paypal_webhook_not_configured", reason: "paypal_webhook_body_missing" };
   }
 
   const transmissionId = String(

@@ -340,6 +340,12 @@ jobs:
           PW_PORT: "3271"
           PW_SERVER_ID: routes-webhooks
         run: xvfb-run -a npm run test:payment-webhook-log:misconfigured-empty -- --output=test-results/payment-webhook-log-misconfigured-empty
+      - name: Run payment webhook log suite with a non-canonical provider key
+        if: ${{ !cancelled() }}
+        env:
+          PW_PORT: "3271"
+          PW_SERVER_ID: routes-webhooks
+        run: xvfb-run -a npm run test:payment-webhook-log:noncanonical-key -- --output=test-results/payment-webhook-log-noncanonical-key
       - name: Run creator portal against an external fixture server
         if: ${{ !cancelled() }}
         run: npm run test:fixture-ports:browser

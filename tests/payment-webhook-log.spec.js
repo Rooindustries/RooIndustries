@@ -139,7 +139,7 @@ test.describe("configured providers", () => {
 
     const empty = newId();
     expect(await deliver(baseURL, "paypal", { headers: paypalHeaders(empty, "valid") }))
-      .toEqual({ status: 401, body: { ok: false, error: "paypal_webhook_body_missing" } });
+      .toEqual({ status: 401, body: { ok: false, error: "paypal_webhook_not_configured" } });
     await expectLogged(testInfo, empty, [{ provider: "paypal", status: 401, reason: "paypal_webhook_body_missing" }]);
   });
 
@@ -296,6 +296,24 @@ test.describe("a malformed provider key", () => {
     expect(await deliver(baseURL, "dodo", { headers: dodoHeaders(id, body), body }))
       .toEqual({ status: 401, body: { ok: false, error: "Dodo webhook verification failed." } });
     await expectLogged(testInfo, id, [{ provider: "dodo", status: 401, reason: "dodo_webhook_key_invalid", event_type: "payment.succeeded" }]);
+  });
+});
+
+test.describe("a webhook key in a non-canonical encoding", () => {
+  test.skip(mode !== "noncanonical-key", "Needs the non-canonical provider key fixture.");
+
+  test("a signed Dodo delivery is accepted and a forged one logs the key as the reason", async ({ baseURL }, testInfo) => {
+    const signed = newId();
+    const signedBody = dodoEvent("pay_fixture", "subscription.active");
+    expect(await deliver(baseURL, "dodo", { headers: dodoHeaders(signed, signedBody), body: signedBody }))
+      .toEqual({ status: 200, body: { ok: true, ignored: true } });
+
+    const forged = newId();
+    const forgedBody = dodoEvent("pay_fixture");
+    expect(await deliver(baseURL, "dodo", { headers: dodoHeaders(forged, `${forgedBody} `), body: forgedBody }))
+      .toEqual({ status: 401, body: { ok: false, error: "Dodo webhook verification failed." } });
+    await expectLogged(testInfo, forged, [{ provider: "dodo", status: 401, reason: "dodo_webhook_key_invalid", event_type: "payment.succeeded" }]);
+    expect(readLog(testInfo)).not.toContain(signed);
   });
 });
 

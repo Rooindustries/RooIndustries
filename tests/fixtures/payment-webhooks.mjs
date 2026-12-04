@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 
-const dodoSecret = Buffer.from('fixture-dodo-webhook-secret');
+const dodoSecret = Buffer.from('fixture-dodo-webhook-secret-1');
+const base64Digits = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 export const paypalWebhookId = 'fixture-paypal-webhook-id';
 
 const configuredEnv = {
@@ -17,12 +18,13 @@ const configuredEnv = {
 };
 
 const malformedDodoKey = 'whsec_fixture-dodo-key-not-base64';
-const malformedDodoKeys = { misconfigured: malformedDodoKey, 'misconfigured-empty': 'whsec_' };
+const nonCanonicalDodoKey = `whsec_${dodoSecret.toString('base64').replace(/[^=](?==+$)/, (digit) => base64Digits[base64Digits.indexOf(digit) + 1])}`;
+const dodoKeys = { misconfigured: malformedDodoKey, 'misconfigured-empty': 'whsec_', 'noncanonical-key': nonCanonicalDodoKey };
 
 export const paymentWebhookEnv = mode => ({
   ENABLE_PREVIEW_PAYMENTS: '1',
   ...(mode === 'configured' ? configuredEnv : {}),
-  ...(malformedDodoKeys[mode] ? { ...configuredEnv, DODO_PAYMENTS_WEBHOOK_KEY: malformedDodoKeys[mode] } : {}),
+  ...(dodoKeys[mode] ? { ...configuredEnv, DODO_PAYMENTS_WEBHOOK_KEY: dodoKeys[mode] } : {}),
 });
 
 export const secretValues = [
@@ -34,6 +36,7 @@ export const secretValues = [
   configuredEnv.DODO_PAYMENTS_WEBHOOK_KEY,
   dodoSecret.toString(),
   malformedDodoKey,
+  nonCanonicalDodoKey,
 ];
 
 export const providerHoldDir = distDir => `${distDir}-provider-holds`;

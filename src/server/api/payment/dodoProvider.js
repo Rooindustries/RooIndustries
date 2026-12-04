@@ -372,12 +372,10 @@ export const unwrapDodoWebhook = ({ rawBody, headers }) => {
   const secret = read("DODO_PAYMENTS_WEBHOOK_KEY");
   if (!secret) throw failure("dodo_webhook_key_missing", 409);
   const client = createDodoClient();
-  if (!isBase64Key(secret)) {
-    throw Object.assign(new Error("dodo_webhook_key_invalid"), { code: "dodo_webhook_key_invalid" });
-  }
   try {
     return client.webhooks.unwrap(rawBody, { headers, key: secret });
   } catch (error) {
-    throw Object.assign(error, { code: DODO_WEBHOOK_FAILURES[error.message] || "dodo_webhook_verification_failed" });
+    throw Object.assign(error, { code: isBase64Key(secret)
+      ? DODO_WEBHOOK_FAILURES[error.message] || "dodo_webhook_verification_failed" : "dodo_webhook_key_invalid" });
   }
 };
