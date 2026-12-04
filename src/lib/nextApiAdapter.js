@@ -7,10 +7,11 @@ const MAX_JSON_DEPTH = 20;
 const MAX_JSON_NODES = 2000;
 
 class RequestInputError extends Error {
-  constructor(message, status = 400, code = "invalid_request") {
+  constructor(message, status = 400, code = "invalid_request", reason = code) {
     super(message);
     this.status = status;
     this.code = code;
+    this.reason = reason;
   }
 }
 
@@ -96,7 +97,7 @@ const hasDuplicateJsonKeys = (rawBody) => {
 
 const validateJsonShape = (root) => {
   if (!root || typeof root !== "object" || Array.isArray(root)) {
-    throw new RequestInputError("JSON body must be an object.");
+    throw new RequestInputError("JSON body must be an object.", 400, "invalid_request", "json_not_object");
   }
   const pending = [{ value: root, depth: 1 }];
   let nodes = 0;
@@ -108,11 +109,11 @@ const validateJsonShape = (root) => {
     }
     if (!value || typeof value !== "object") continue;
     if (Array.isArray(value) && value.length > 500) {
-      throw new RequestInputError("JSON array is too large.", 413, "payload_too_complex");
+      throw new RequestInputError("JSON array is too large.", 413, "payload_too_complex", "json_array_too_large");
     }
     for (const [key, child] of Object.entries(value)) {
       if (["__proto__", "prototype", "constructor"].includes(key)) {
-        throw new RequestInputError("JSON body contains an unsafe property.");
+        throw new RequestInputError("JSON body contains an unsafe property.", 400, "invalid_request", "json_unsafe_property");
       }
       if (child && typeof child === "object") {
         pending.push({ value: child, depth: depth + 1 });
@@ -150,10 +151,12 @@ const readRequestBody = async (request) => {
     rawBody = (await readBoundedBody(request, MAX_REQUEST_BODY_BYTES, 5_000)).toString("utf8");
   } catch (error) {
     const status = Number(error?.status || 400);
+    const code = status === 413 ? "payload_too_large" : status === 408 ? "request_timeout" : "invalid_request";
     throw new RequestInputError(
       error?.message || "Request body could not be read.",
       status,
-      status === 413 ? "payload_too_large" : status === 408 ? "request_timeout" : "invalid_request"
+      code,
+      code === "invalid_request" ? "body_unreadable" : code
     );
   }
   if (!rawBody) return { body: {}, rawBody: "" };
@@ -169,7 +172,7 @@ const readRequestBody = async (request) => {
     throw new RequestInputError("Malformed JSON body.", 400, "malformed_json");
   }
   if (hasDuplicateJsonKeys(rawBody)) {
-    throw new RequestInputError("Duplicate JSON properties are not allowed.");
+    throw new RequestInputError("Duplicate JSON properties are not allowed.", 400, "invalid_request", "json_duplicate_key");
   }
   validateJsonShape(body);
   return { body, rawBody };
@@ -279,16 +282,19 @@ export const runLegacyApiHandler = async ({
   handler,
   query = {},
   methodOverride = "",
+  onRejected = () => {},
 }) => {
   const url = new URL(request.url);
   const method = String(methodOverride || request.method || "GET").toUpperCase();
   if (!isSameOriginMutation(request)) {
+    onRejected({ httpStatus: 403, reason: "cross_origin_rejected" });
     return Response.json(
       { ok: false, error: "Cross-origin request rejected.", code: "cross_origin_rejected" },
       { status: 403, headers: { "Cache-Control": "no-store" } }
     );
   }
   if (hasDuplicateQueryKeys(url.searchParams)) {
+    onRejected({ httpStatus: 400, reason: "duplicate_query" });
     return Response.json(
       { ok: false, error: "Duplicate query parameters are not allowed.", code: "duplicate_query" },
       { status: 400, headers: { "Cache-Control": "no-store" } }
@@ -300,6 +306,7 @@ export const runLegacyApiHandler = async ({
     ({ body, rawBody } = await readRequestBody(request));
   } catch (error) {
     if (!(error instanceof RequestInputError)) throw error;
+    onRejected({ httpStatus: error.status, reason: error.reason });
     return Response.json(
       { ok: false, error: error.message, code: error.code },
       { status: error.status, headers: { "Cache-Control": "no-store" } }

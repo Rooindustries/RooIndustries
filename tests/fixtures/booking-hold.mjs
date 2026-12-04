@@ -75,6 +75,9 @@ export async function createBookingHoldFixture() {
     let paymentCurrency = "USD";
     let lookupsBeforeOutage = Infinity;
     let refundStatus = null;
+    let pendingRefund = false;
+    let openDispute = false;
+    let refundLookup = null;
     const lookups = new Map();
     const sessions = new Map();
     database.setProviderHandler(async request => {
@@ -102,8 +105,9 @@ export async function createBookingHoldFixture() {
         const id = request.path.split("/").pop().replace(/^payment_/, "");
         const session = sessions.get(id);
         assert.ok(session && paymentStatus, "Unknown fixture payment");
+        const paymentId = `payment_${id}`;
         return { body: {
-          payment_id: `payment_${id}`,
+          payment_id: paymentId,
           checkout_session_id: id,
           metadata: session.metadata,
           status: paymentStatus,
@@ -111,12 +115,14 @@ export async function createBookingHoldFixture() {
           tax: overcharge ? null : 0,
           currency: paymentCurrency,
           product_cart: session.product_cart,
-          refunds: [],
-          disputes: [],
-          refund_status: refundStatus,
+          refunds: pendingRefund ? [{ refund_id: "rfnd_fixture", payment_id: paymentId, status: "succeeded", amount: null, currency: null }] : [],
+          disputes: openDispute ? [{ dispute_id: "dsp_fixture", payment_id: paymentId, dispute_status: "dispute_opened",
+            dispute_stage: "dispute", amount: "1.00", currency: "USD" }] : [],
+          refund_status: pendingRefund ? "partial" : refundStatus,
           customer: session.customer,
         } };
       }
+      if (request.path === "/refunds/rfnd_fixture" && request.method === "GET" && refundLookup) return refundLookup;
       throw new Error(`Unhandled fixture provider request ${request.path}`);
     });
     const providers = new Set(["https://test.dodopayments.com", "https://api.resend.com"]);
@@ -282,6 +288,9 @@ export async function createBookingHoldFixture() {
       paymentCurrency = options?.currency || "USD";
       lookupsBeforeOutage = options?.lookupsBeforeOutage ?? Infinity;
       refundStatus = options?.refundStatus ?? null;
+      pendingRefund = options?.pendingRefund === true;
+      openDispute = options?.openDispute === true;
+      refundLookup = options?.refundLookup ?? null;
       lookups.clear();
     };
     const paymentRecord = holdId => commerce.fetch(
@@ -365,6 +374,12 @@ if (process.argv.includes("--worker")) {
   process.once("SIGTERM", shutdown);
   process.once("SIGINT", shutdown);
   process.once("disconnect", () => { fixture.stop(); });
+  const webhookRejections = [];
+  const consoleWarn = console.warn;
+  console.warn = (...args) => {
+    if (String(args[0]).startsWith('{"event":"payment_webhook_rejected"')) webhookRejections.push(JSON.parse(args[0]));
+    consoleWarn(...args);
+  };
   const forwardedMethods = ["get", "setPaymentStatus", "holdRunsOut", "restoreClock", "advanceClock", "reconcile", "paymentSucceeded",
     "paymentRecord", "patchPaymentRecord", "seedParkedRecords", "setPaymentGeneration",
     "setPackageSlots", "restoreSettings", "createBooking", "setHoldPhase", "snapshot", "setSlots", "nearSlot", "extraSlot",
@@ -391,6 +406,7 @@ if (process.argv.includes("--worker")) {
         value = { booking, payment, proof, redemption, bookings, proofs };
       }
       else if (method === "evidence") value = fixture.evidence;
+      else if (method === "webhookRejections") value = webhookRejections;
       else if (method === "verifyHold") {
         const stored = await fixture.commerce.getDocument(args[0].holdId);
         const { verifyHoldToken } = await import("../../src/server/booking/holdToken.js");

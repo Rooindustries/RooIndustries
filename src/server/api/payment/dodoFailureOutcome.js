@@ -50,9 +50,10 @@ const MAX_DODO_HOLD_RETRIES = 3;
 const isValidHoldRetentionWindow = (holdDoc) =>
   Boolean(holdDoc?._id && isFutureIso(holdDoc.expiresAt));
 
-const makeResponse = (ok, httpStatus, paymentRecord, buildPublicStatusBody, includeRefreshedHold) => ({
+const makeResponse = (ok, httpStatus, paymentRecord, buildPublicStatusBody, includeRefreshedHold, reason) => ({
   ok,
   httpStatus,
+  reason,
   paymentRecord,
   response: buildPublicStatusBody(paymentRecord, { includeRefreshedHold }),
 });
@@ -80,7 +81,7 @@ const stageCleanupFailure = async (args) => {
       return makeResponse(true, 200, current, buildPublicStatusBody, includeRefreshedHold);
     }
     const retained = await holdCapturedReleaseForReview({ client, record: current, patchRecord });
-    return makeResponse(false, 202, retained, buildPublicStatusBody, includeRefreshedHold);
+    return makeResponse(false, 202, retained, buildPublicStatusBody, includeRefreshedHold, "captured_payment_release_requires_review");
   }
   const completedStatus = String(current.status || "").trim().toLowerCase();
   if (completedStatus === targetStatus && !isCleanupPending(current) && current.resourceReleasePending !== true) {
@@ -97,7 +98,7 @@ const stageCleanupFailure = async (args) => {
         ? "dodo_partial_capture_requires_recovery" : "dodo_payment_still_live",
       patchRecord,
     });
-    return makeResponse(vetoed.ok, vetoed.httpStatus, vetoed.paymentRecord, buildPublicStatusBody, includeRefreshedHold);
+    return makeResponse(vetoed.ok, vetoed.httpStatus, vetoed.paymentRecord, buildPublicStatusBody, includeRefreshedHold, vetoed.reason);
   }
   const nextFailures = normalizePaymentFailureCount(current.recoveryFailureCount) + 1;
   if (nextFailures >= 12) return finalizeExhaustedCleanup({ ...args, record: current, freshLiveTerminal: effectiveFreshLiveTerminal });
@@ -130,7 +131,7 @@ const stageCleanupFailure = async (args) => {
     if (!isConflict(error)) throw error;
     staged = (await getPaymentRecordById(client, current._id)) || current;
   }
-  return makeResponse(false, 202, staged, buildPublicStatusBody, includeRefreshedHold);
+  return makeResponse(false, 202, staged, buildPublicStatusBody, includeRefreshedHold, "resource_release_pending");
 };
 
 const buildHoldOutcome = ({ isCancel, isUpgrade, holdDoc, holdOwned, current, failureFields, now }) => {
@@ -196,13 +197,13 @@ const commitDodoTerminalOutcome = async ({
     const status = String(current.status || "").trim().toLowerCase();
     const storedState = String(current.providerPaymentState || "").trim().toLowerCase();
     if (deadlinePinnedRev && (current._rev !== deadlinePinnedRev || String(current.providerStateCheckedAt || "") !== String(deadlinePinnedCheckedAt || ""))) {
-      return makeResponse(false, 202, current, buildPublicStatusBody, includeRefreshedHold);
+      return makeResponse(false, 202, current, buildPublicStatusBody, includeRefreshedHold, "payment_record_changed");
     }
     if (isLockedOrSettled(current)) return makeResponse(true, 200, current, buildPublicStatusBody, includeRefreshedHold);
     if (hasKnownCaptureRecord(current)) {
       if (isActiveGate1Recovery(current)) return makeResponse(true, 200, current, buildPublicStatusBody, includeRefreshedHold);
       const retained = await holdCapturedReleaseForReview({ client, record: current, patchRecord });
-      return makeResponse(false, 202, retained, buildPublicStatusBody, includeRefreshedHold);
+      return makeResponse(false, 202, retained, buildPublicStatusBody, includeRefreshedHold, "captured_payment_release_requires_review");
     }
     const freshRevisionMatchedTerminal =
       liveTerminalValid && (!deadlinePinnedRev || (current._rev === deadlinePinnedRev && String(current.providerStateCheckedAt || "") === String(deadlinePinnedCheckedAt || "")));
@@ -214,7 +215,7 @@ const commitDodoTerminalOutcome = async ({
         reason: partialCaptured ? "dodo_partial_capture_requires_recovery" : "dodo_payment_still_live",
         patchRecord,
       });
-      return makeResponse(vetoed.ok, vetoed.httpStatus, vetoed.paymentRecord, buildPublicStatusBody, includeRefreshedHold);
+      return makeResponse(vetoed.ok, vetoed.httpStatus, vetoed.paymentRecord, buildPublicStatusBody, includeRefreshedHold, vetoed.reason);
     }
     if (status === targetStatus && !isCleanupPending(current) && current.resourceReleasePending !== true) {
       return makeResponse(true, 200, current, buildPublicStatusBody, includeRefreshedHold);
@@ -301,7 +302,7 @@ const commitDodoTerminalOutcome = async ({
       if (isConflict(error)) {
         if (!deadlinePinnedRev && attempt < maxAttempts - 1) continue;
         const fresh = (await getPaymentRecordById(client, current._id)) || current;
-        return makeResponse(false, 202, fresh, buildPublicStatusBody, includeRefreshedHold);
+        return makeResponse(false, 202, fresh, buildPublicStatusBody, includeRefreshedHold, "payment_record_update_conflict");
       }
       return stageCleanupFailure(stageArgs);
     }
@@ -312,7 +313,7 @@ const commitDodoTerminalOutcome = async ({
     return makeResponse(true, 200, committed, buildPublicStatusBody, includeRefreshedHold);
   }
   const latest = (await getPaymentRecordById(client, record._id)) || record;
-  return makeResponse(false, 202, latest, buildPublicStatusBody, includeRefreshedHold);
+  return makeResponse(false, 202, latest, buildPublicStatusBody, includeRefreshedHold, "payment_record_update_conflict");
 };
 
 export const commitDodoFailureOutcome = (args) => commitDodoTerminalOutcome({ ...args, mode: "failed" });
