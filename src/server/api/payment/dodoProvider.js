@@ -360,6 +360,7 @@ export const unwrapDodoWebhook = ({ rawBody, headers }) => {
   try {
     return client.webhooks.unwrap(rawBody, { headers, key: secret });
   } catch (error) {
-    throw Object.assign(error, { code: DODO_WEBHOOK_FAILURES[error.message] || "dodo_webhook_verification_failed" });
+    throw Object.assign(error, { code: DODO_WEBHOOK_FAILURES[error.message] ||
+      (error.message.startsWith("Base64Coder:") ? "dodo_webhook_key_invalid" : "dodo_webhook_verification_failed") });
   }
 };

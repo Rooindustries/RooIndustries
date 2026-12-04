@@ -214,13 +214,13 @@ export const vetoDodoPendingCleanup = async ({
         },
         event: buildPaymentRecordEvent({ status: PAYMENT_STATUS_NEEDS_RECOVERY, source, reason }),
       });
-      return { ok: false, httpStatus: 202, paymentRecord: saved };
+      return { ok: false, httpStatus: 202, reason, paymentRecord: saved };
     } catch (error) {
       if (!isConflict(error)) throw error;
       current = (await getPaymentRecordById(client, current._id)) || current;
     }
   }
-  return { ok: false, httpStatus: 202, paymentRecord: current };
+  return { ok: false, httpStatus: 202, reason: "payment_record_update_conflict", paymentRecord: current };
 };
 
 export const finalizeExhaustedCleanup = async ({
@@ -240,7 +240,7 @@ export const finalizeExhaustedCleanup = async ({
       reason: partialCaptured ? "dodo_partial_capture_requires_recovery" : "dodo_payment_still_live",
       patchRecord,
     });
-    return { ok: vetoed.ok, httpStatus: vetoed.httpStatus, paymentRecord: vetoed.paymentRecord, response: buildPublicStatusBody(vetoed.paymentRecord, { includeRefreshedHold }) };
+    return { ok: vetoed.ok, httpStatus: vetoed.httpStatus, reason: vetoed.reason, paymentRecord: vetoed.paymentRecord, response: buildPublicStatusBody(vetoed.paymentRecord, { includeRefreshedHold }) };
   }
   const terminalStatus =
     targetStatus === PAYMENT_STATUS_FAILED || String(current.status || "").trim().toLowerCase() === PAYMENT_STATUS_FAILED
@@ -277,7 +277,7 @@ export const finalizeExhaustedCleanup = async ({
     if (!isConflict(error)) throw error;
     saved = (await getPaymentRecordById(client, current._id)) || current;
   }
-  return { ok: false, httpStatus: 202, paymentRecord: saved, response: buildPublicStatusBody(saved, { includeRefreshedHold }) };
+  return { ok: false, httpStatus: 202, reason: "resource_release_exhausted", paymentRecord: saved, response: buildPublicStatusBody(saved, { includeRefreshedHold }) };
 };
 
 export const resumeExhaustedDodoRecord = async ({ client, record, mode, dodoEnabled = true, patchRecord }) => {

@@ -7,6 +7,11 @@ const deliveryEvent = {
   dodo: (headers, body) => ({ eventId: headers["webhook-id"], eventType: body.type }),
 };
 
+const PROVIDER_IDENTIFIER = /^(?=.*[A-Za-z])[A-Za-z0-9._:-]{1,100}$/;
+
+const identifier = (value) =>
+  typeof value === "string" && PROVIDER_IDENTIFIER.test(value) ? value : undefined;
+
 const logWebhookRejection = ({ provider, httpStatus, reason, headers, body = {} }) => {
   if (httpStatus >= 200 && httpStatus < 300) return;
   const { eventId, eventType } = deliveryEvent[provider](headers, body);
@@ -14,8 +19,8 @@ const logWebhookRejection = ({ provider, httpStatus, reason, headers, body = {} 
     provider,
     status: httpStatus,
     reason,
-    event_id: eventId,
-    event_type: eventType,
+    event_id: identifier(eventId),
+    event_type: identifier(eventType),
   });
 };
 

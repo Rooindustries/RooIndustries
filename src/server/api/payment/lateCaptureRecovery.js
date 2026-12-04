@@ -231,7 +231,7 @@ export const webhookFinalizationResult = (finalized) => {
       !String(finalized.paymentRecord?.bookingId || "").trim() &&
       isTransientVerificationFailure(finalized.paymentRecord?.recoveryReason));
   return retry
-    ? { httpStatus: 503, reason: finalized.reason || finalized.paymentRecord.recoveryReason,
+    ? { httpStatus: 503, reason: finalized.retryWebhook === true ? finalized.reason : finalized.paymentRecord.recoveryReason,
       body: { ...finalized.response, ok: false }, retryWebhook: true }
     : { httpStatus: finalized.httpStatus, reason: finalized.reason, body: finalized.response };
 };
@@ -271,13 +271,13 @@ export const recordCapturedProviderState = async ({
     const status = String(current.status || "").trim().toLowerCase();
     const effectiveStatus = status === "finalizing" && normalizedPrior ? normalizedPrior : status;
     const clearingLateWatch = isWebhookLateWatchRecovery(current, source, normalizedPrior);
-    if (
-      ["booked", "email_partial", "refunded"].includes(status) ||
-      current.dodoDisputeActive === true ||
-      ["refunded", "disputed"].includes(current.providerPaymentState) ||
-      (!clearingLateWatch && hasPreservedOwnerReview(current))
-    ) {
-      return { owned: false, record: current };
+    if (["booked", "email_partial", "refunded"].includes(status)) return { owned: false, record: current };
+    if (current.dodoDisputeActive === true) return { owned: false, record: current, reason: "dodo_payment_disputed" };
+    if (["refunded", "disputed"].includes(current.providerPaymentState)) {
+      return { owned: false, record: current, reason: "provider_capture_conflicts_with_settled_state" };
+    }
+    if (!clearingLateWatch && hasPreservedOwnerReview(current)) {
+      return { owned: false, record: current, reason: "payment_owner_review_required" };
     }
     if (typeof validateBinding === "function") {
       const check = validateBinding(current);

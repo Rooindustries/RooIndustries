@@ -952,7 +952,8 @@ export const verifyPayPalWebhookSignature = async ({
   try {
     data = await response.json();
   } catch {
-    return { ok: false, retryable: true, reason: "paypal_webhook_verify_exception" };
+    return { ok: false, retryable: true, error: "paypal_webhook_verify_exception",
+      reason: response.ok ? "paypal_webhook_verify_response_invalid" : `paypal_webhook_verify_failed_${response.status}` };
   }
   if (!response.ok) {
     return { ok: false, retryable: [401, 403, 429].includes(response.status) || response.status >= 500,
