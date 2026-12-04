@@ -7,6 +7,7 @@ const mode = process.env.TOOLING_PAYMENT_WEBHOOKS;
 test.skip(process.env.TOOLING_API_ROUTES !== "1" || !mode, "Run with npm run test:payment-webhook-log.");
 
 const payerEmail = "payer@fixture.invalid";
+const payerName = "Jane Fixture";
 const amount = "49.00";
 const sentSignatures = [];
 let webhooks;
@@ -31,7 +32,7 @@ const linesFor = (testInfo, eventId) => rejectionLines(testInfo).filter((line) =
 
 test.afterEach(async ({}, testInfo) => {
   const log = readLog(testInfo);
-  for (const value of [...webhooks.secretValues, ...sentSignatures, payerEmail, amount]) {
+  for (const value of [...webhooks.secretValues, ...sentSignatures, payerEmail, payerName, amount]) {
     expect(log).not.toContain(value);
   }
   for (const line of rejectionLines(testInfo)) {
@@ -48,6 +49,13 @@ const deliver = async (baseURL, provider, { headers = {}, body = "", query = "" 
     body,
   });
   return { status: response.status, body: await response.json() };
+};
+
+const linesAfter = async (testInfo, send) => {
+  const before = rejectionLines(testInfo).length;
+  const response = await send();
+  await expect.poll(() => rejectionLines(testInfo).length).toBeGreaterThan(before);
+  return { response, lines: rejectionLines(testInfo).slice(before) };
 };
 
 const expectLogged = (testInfo, eventId, lines) =>
@@ -119,11 +127,13 @@ test.describe("configured providers", () => {
       [(id) => paypalHeaders(id, "forged"), 401, "paypal_webhook_signature_invalid"],
       [(id) => paypalHeaders(id, "http-500"), 503, "paypal_webhook_verify_failed_500"],
       [(id) => paypalHeaders(id, "http-400"), 401, "paypal_webhook_verify_failed_400"],
+      [(id) => paypalHeaders(id, "html-502"), 503, "paypal_webhook_verify_failed_502", "paypal_webhook_verify_exception"],
+      [(id) => paypalHeaders(id, "html-200"), 503, "paypal_webhook_verify_response_invalid", "paypal_webhook_verify_exception"],
     ];
-    for (const [headers, status, reason] of cases) {
+    for (const [headers, status, reason, error = reason] of cases) {
       const id = newId();
       const response = await deliver(baseURL, "paypal", { headers: headers(id), body: paypalEvent(id) });
-      expect(response).toEqual({ status, body: { ok: false, error: reason } });
+      expect(response).toEqual({ status, body: { ok: false, error } });
       await expectLogged(testInfo, `WH-${id}`, [{ provider: "paypal", status, reason, event_type: "PAYMENT.CAPTURE.COMPLETED" }]);
     }
 
@@ -180,6 +190,8 @@ test.describe("configured providers", () => {
       [(id, body) => dodoHeaders(id, body, now - 3600), "pay_fixture", 401, "dodo_webhook_timestamp_too_old", "Dodo webhook verification failed."],
       [dodoHeaders, "", 400, "dodo_payment_id_missing", "Missing payment ID."],
       [dodoHeaders, "pay_unavailable_fixture", 503, "dodo_payment_lookup_failed_503", "Payment lookup is temporarily unavailable."],
+      [dodoHeaders, "pay_gateway_fixture", 503, "dodo_payment_lookup_failed_502", "Payment lookup is temporarily unavailable."],
+      [dodoHeaders, "pay_garbled_fixture", 503, "dodo_payment_lookup_response_invalid", "Payment lookup is temporarily unavailable."],
       [dodoHeaders, "pay_mismatch_fixture", 409, "dodo_payment_binding_mismatch"],
     ];
     for (const [headers, paymentId, status, reason, error] of cases) {
@@ -189,6 +201,39 @@ test.describe("configured providers", () => {
       expect(response.status, reason).toBe(status);
       expect(response.body.error).toBe(error);
       await expectLogged(testInfo, id, [{ provider: "dodo", status, reason, event_type: "payment.succeeded" }]);
+    }
+  });
+
+  test("a verified event id delivered again with a different body logs the receipt binding mismatch", async ({ baseURL }, testInfo) => {
+    const retry = { status: 503, body: { ok: false, duplicate: true, processing: true, error: "Webhook processing is still in progress. Please retry." } };
+    const paypal = newId();
+    const paypalFirst = paypalEvent(paypal, "CHECKOUT.ORDER.APPROVED");
+    expect(await deliver(baseURL, "paypal", { headers: paypalHeaders(paypal, "valid"), body: paypalFirst }))
+      .toEqual({ status: 200, body: { ok: true, ignored: true } });
+    expect(await deliver(baseURL, "paypal", { headers: paypalHeaders(paypal, "valid"), body: `${paypalFirst} ` })).toEqual(retry);
+    await expectLogged(testInfo, `WH-${paypal}`, [
+      { provider: "paypal", status: 503, reason: "webhook_receipt_binding_mismatch", event_type: "CHECKOUT.ORDER.APPROVED" },
+    ]);
+
+    const razorpay = newId();
+    const razorpayFirst = JSON.stringify({ id: razorpay, payload: {} });
+    const razorpayAgain = JSON.stringify({ id: razorpay, payload: { retried: true } });
+    expect(await deliver(baseURL, "razorpay", { headers: razorpayHeaders(razorpay, razorpayFirst), body: razorpayFirst }))
+      .toEqual({ status: 200, body: { ok: true, ignored: true } });
+    expect(await deliver(baseURL, "razorpay", { headers: razorpayHeaders(razorpay, razorpayAgain), body: razorpayAgain })).toEqual(retry);
+    await expectLogged(testInfo, razorpay, [{ provider: "razorpay", status: 503, reason: "webhook_receipt_binding_mismatch" }]);
+  });
+
+  test("a forged delivery's id and type are logged only when they are shaped like provider identifiers", async ({ baseURL }, testInfo) => {
+    const forged = [
+      ["paypal", { "paypal-transmission-id": newId() }, { id: payerName, event_type: amount }, 401, "paypal_webhook_headers_missing"],
+      ["razorpay", {}, { id: 4900, event: payerName }, 401, "razorpay_webhook_signature_missing"],
+      ["dodo", { "webhook-id": amount }, { type: payerName }, 401, "dodo_webhook_headers_missing"],
+    ];
+    for (const [provider, headers, body, status, reason] of forged) {
+      const { response, lines } = await linesAfter(testInfo, () => deliver(baseURL, provider, { headers, body: JSON.stringify(body) }));
+      expect(response.status, provider).toBe(status);
+      expect(lines).toEqual([{ event: "payment_webhook_rejected", provider, status, reason }]);
     }
   });
 
@@ -234,6 +279,18 @@ test.describe("configured providers", () => {
     expect(readLog(testInfo)).not.toContain(dodoId);
     expect(readLog(testInfo)).not.toContain(paypalIgnored);
     expect(readLog(testInfo)).not.toContain(paypalCapture);
+  });
+});
+
+test.describe("a malformed provider key", () => {
+  test.skip(mode !== "misconfigured", "Needs the misconfigured provider fixture.");
+
+  test("a Dodo delivery checked against a malformed webhook key logs a configuration reason", async ({ baseURL }, testInfo) => {
+    const id = newId();
+    const body = dodoEvent("pay_fixture");
+    expect(await deliver(baseURL, "dodo", { headers: dodoHeaders(id, body), body }))
+      .toEqual({ status: 401, body: { ok: false, error: "Dodo webhook verification failed." } });
+    await expectLogged(testInfo, id, [{ provider: "dodo", status: 401, reason: "dodo_webhook_key_invalid", event_type: "payment.succeeded" }]);
   });
 });
 

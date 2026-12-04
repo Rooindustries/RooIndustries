@@ -365,6 +365,12 @@ if (process.argv.includes("--worker")) {
   process.once("SIGTERM", shutdown);
   process.once("SIGINT", shutdown);
   process.once("disconnect", () => { fixture.stop(); });
+  const webhookRejections = [];
+  const consoleWarn = console.warn;
+  console.warn = (...args) => {
+    if (String(args[0]).startsWith('{"event":"payment_webhook_rejected"')) webhookRejections.push(JSON.parse(args[0]));
+    consoleWarn(...args);
+  };
   const forwardedMethods = ["get", "setPaymentStatus", "holdRunsOut", "restoreClock", "advanceClock", "reconcile", "paymentSucceeded",
     "paymentRecord", "patchPaymentRecord", "seedParkedRecords", "setPaymentGeneration",
     "setPackageSlots", "restoreSettings", "createBooking", "setHoldPhase", "snapshot", "setSlots", "nearSlot", "extraSlot",
@@ -391,6 +397,7 @@ if (process.argv.includes("--worker")) {
         value = { booking, payment, proof, redemption, bookings, proofs };
       }
       else if (method === "evidence") value = fixture.evidence;
+      else if (method === "webhookRejections") value = webhookRejections;
       else if (method === "verifyHold") {
         const stored = await fixture.commerce.getDocument(args[0].holdId);
         const { verifyHoldToken } = await import("../../src/server/booking/holdToken.js");

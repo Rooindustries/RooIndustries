@@ -16,9 +16,12 @@ const configuredEnv = {
   DODO_PAYMENTS_WEBHOOK_KEY: `whsec_${dodoSecret.toString('base64')}`,
 };
 
+const malformedDodoKey = 'whsec_fixture-dodo-key-not-base64';
+
 export const paymentWebhookEnv = mode => ({
   ENABLE_PREVIEW_PAYMENTS: '1',
   ...(mode === 'configured' ? configuredEnv : {}),
+  ...(mode === 'misconfigured' ? { ...configuredEnv, DODO_PAYMENTS_WEBHOOK_KEY: malformedDodoKey } : {}),
 });
 
 export const secretValues = [
@@ -29,6 +32,7 @@ export const secretValues = [
   configuredEnv.DODO_PAYMENTS_API_KEY,
   configuredEnv.DODO_PAYMENTS_WEBHOOK_KEY,
   dodoSecret.toString(),
+  malformedDodoKey,
 ];
 
 export const providerHoldDir = distDir => `${distDir}-provider-holds`;

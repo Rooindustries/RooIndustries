@@ -48,6 +48,8 @@ const test = base.extend({
         patchPaymentRecord: (id, set) => call("patchPaymentRecord", id, set),
         seedParkedRecords: (id, variants) => call("seedParkedRecords", id, variants),
         setPaymentGeneration: (id, generation) => call("setPaymentGeneration", id, generation),
+        createBooking: startTimeUTC => call("createBooking", startTimeUTC),
+        webhookRejections: () => call("webhookRejections"),
       });
     } finally {
       if (child.exitCode === null) {
@@ -489,3 +491,37 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     }
   });
 }
+
+test("a paid Dodo checkout whose webhook has to be retried logs why on every attempt", async ({ page, context, flow, native }) => {
+  await routeToNative(context, native, await native.nextSlotDate());
+  await native.setPaymentStatus("processing");
+  try {
+    const held = await startDodoCheckout(page, flow, native);
+    const { _id: recordId } = await native.paymentRecord(held._id);
+    const deliver = async () => {
+      const before = (await native.webhookRejections()).length;
+      const response = await native.paymentSucceeded(held._id);
+      return { status: response.status, lines: (await native.webhookRejections()).slice(before) };
+    };
+    const retried = reason => ({ status: 503, lines: [{ event: "payment_webhook_rejected", provider: "dodo", status: 503, reason,
+      event_id: `fixture_paid_${recordId}`, event_type: "payment.succeeded" }] });
+    expect(await deliver()).toEqual(retried("dodo_payment_processing"));
+
+    await native.setPaymentStatus("succeeded");
+    const leaseExpiresAt = new Date(Date.now() + 60_000).toISOString();
+    await native.patchPaymentRecord(held._id, { status: "finalizing", finalizationLeaseId: "fixture-other-finalizer", finalizationLeaseExpiresAt: leaseExpiresAt });
+    expect(await deliver()).toEqual(retried("payment_finalization_in_progress"));
+
+    await native.patchPaymentRecord(held._id, { status: "needs_recovery", finalizationLeaseId: "", finalizationLeaseExpiresAt: "", recoveryOwnerReviewRequired: true });
+    expect(await deliver()).toEqual(retried("payment_owner_review_required"));
+
+    await native.patchPaymentRecord(held._id, { status: "refunded", recoveryOwnerReviewRequired: false, refundRequiresBookingSync: true });
+    expect(await deliver()).toEqual(retried("refund_requires_booking_sync"));
+
+    await native.patchPaymentRecord(held._id, { status: "needs_recovery", refundRequiresBookingSync: false });
+    await native.createBooking(held.startTimeUTC);
+    expect(await deliver()).toEqual(retried("booking_commit_failed_409"));
+  } finally {
+    await native.setPaymentStatus(null);
+  }
+});

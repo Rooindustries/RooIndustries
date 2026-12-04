@@ -5,6 +5,10 @@ import { paypalWebhookId, providerHoldDir } from './payment-webhooks.mjs';
 
 const holds = providerHoldDir(process.env.NEXT_DIST_DIR);
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const html = status => new Response('<html><body>Gateway error</body></html>', { status, headers: { 'content-type': 'text/html' } });
+
+const consoleError = console.error;
+console.error = (...args) => consoleError('[console.error]', ...args);
 
 const holdUntilReleased = async id => {
   fs.mkdirSync(holds, { recursive: true });
@@ -18,6 +22,8 @@ const paypal = (url, init) => {
   const { transmission_sig: signature, webhook_id: webhookId } = JSON.parse(String(init.body || '{}'));
   const failed = /^http-(\d{3})$/.exec(signature);
   if (failed) return json(Number(failed[1]), { name: 'FIXTURE_ERROR' });
+  const page = /^html-(\d{3})$/.exec(signature);
+  if (page) return html(Number(page[1]));
   return json(200, { verification_status: signature === 'valid' && webhookId === paypalWebhookId ? 'SUCCESS' : 'FAILURE' });
 };
 
@@ -30,6 +36,8 @@ const razorpay = async url => {
 const dodo = url => {
   const id = decodeURIComponent(url.pathname.split('/').pop());
   if (id.startsWith('pay_mismatch_')) return json(200, { payment_id: 'pay_other', status: 'succeeded', metadata: {} });
+  if (id.startsWith('pay_gateway_')) return html(502);
+  if (id.startsWith('pay_garbled_')) return new Response('{"payment_id":', { status: 200, headers: { 'content-type': 'application/json' } });
   return json(503, { message: 'Fixture Dodo API unavailable.' });
 };
 
