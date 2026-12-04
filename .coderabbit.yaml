@@ -7,7 +7,3 @@ reviews:
   finishing_touches:
     docstrings:
       enabled: false
-  auto_review:
-    base_branches:
-      - "^servi/archive-tourney-results$"
-      - "^servi/retire-tourney-api$"
