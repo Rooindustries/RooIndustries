@@ -62,6 +62,20 @@ const seeDetails = async (page) => {
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 };
+const fillLocal = (page) => page.evaluate(() => {
+  let low = 0;
+  let high = 10 * 1024 * 1024;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    try {
+      localStorage.setItem("roo_local_pad", "x".repeat(mid));
+      low = mid;
+    } catch {
+      high = mid - 1;
+    }
+  }
+  localStorage.setItem("roo_local_pad", "x".repeat(low));
+});
 const browserNow = (page) => page.evaluate(() => Date.now());
 const interactUntilReplay = (page, seen, found) => {
   let step = 0;
@@ -812,6 +826,87 @@ test.describe("cookie choice", () => {
     await other.close();
     await holder.close();
   });
+
+  test("an Accept that can't save the shared choice sends nothing, before or after another tab's Decline", async ({
+    page, context, posthog: seen,
+  }) => {
+    await page.goto("/packages");
+    const off = await context.newPage();
+    await off.goto("/about");
+    await expect(cookieBanner(page)).toBeVisible();
+    await expect(cookieBanner(off)).toBeVisible();
+    await fillLocal(page);
+
+    await cookieBanner(page).getByRole("button", { name: "Accept", exact: true }).click();
+    await settleIdle(page);
+    expect(seen.events).toEqual([]);
+    await expect(cookieBanner(page)).toBeVisible();
+    expect(await page.evaluate(() => [localStorage.getItem("roo-consent"), sessionStorage.getItem("roo-consent")]))
+      .toEqual([null, null]);
+    await cookieBanner(off).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(cookieBanner(off)).toBeHidden();
+    await seeDetails(page);
+    await settleIdle(page);
+
+    expect(await postHogCode(seen)).toEqual([]);
+    expect(seen.events).toEqual([]);
+    expect(await journeyOf(page)).toBeUndefined();
+  });
+
+  test("a grant kept only in this tab by an earlier release turns nothing on", async ({ page, posthog: seen }) => {
+    await page.goto("/about");
+    await page.evaluate(() => sessionStorage.setItem("roo-consent", "granted"));
+    await page.goto("/packages");
+    await seeDetails(page);
+    await settleIdle(page);
+
+    expect(await postHogCode(seen)).toEqual([]);
+    expect(seen.events).toEqual([]);
+    await expect(cookieBanner(page)).toBeVisible();
+  });
+
+  for (const [offChoice, turnOff] of [
+    ["a Decline", (page) => cookieBanner(page).getByRole("button", { name: "Decline", exact: true }).click()],
+    ["Cookie settings", (page) => openCookieSettings(page)],
+  ]) {
+    test(`${offChoice} that can save nothing shared still cancels another tab's older queued Accept`, async ({
+      page, context, posthog: seen,
+    }) => {
+      await page.goto("/packages?utm_source=older_accept&utm_campaign=delta");
+      const off = await context.newPage();
+      await off.goto("/about");
+      await expect(cookieBanner(page)).toBeVisible();
+      await expect(cookieBanner(off)).toBeVisible();
+      await fillLocal(page);
+      const holder = await context.newPage();
+      await holder.goto("/referrals/login");
+      await holder.evaluate(() => new Promise((held) => {
+        navigator.locks.request("roo_consent_state_lock", () => new Promise((release) => {
+          window.__releaseStateLock = release;
+          held();
+        }));
+      }));
+      const waiting = (tab) => tab.evaluate(async () =>
+        (await navigator.locks.query()).pending.some(({ name }) => name === "roo_consent_state_lock"));
+
+      await cookieBanner(page).getByRole("button", { name: "Accept", exact: true }).click();
+      await expect.poll(() => waiting(page)).toBe(true);
+      await turnOff(off);
+      expect(await off.evaluate(() => [localStorage.getItem("roo-consent"), localStorage.getItem("roo-consent-declined")]))
+        .toEqual([null, null]);
+      await off.close();
+      await holder.evaluate(() => window.__releaseStateLock());
+
+      await expect.poll(() => waiting(page)).toBe(false);
+      await settleIdle(page);
+      expect(pageviews(seen)).toEqual([]);
+      expect(await journeyOf(page)).toBeUndefined();
+      await expect(cookieBanner(page)).toBeVisible();
+      expect(await page.evaluate(() => [localStorage.getItem("roo-consent"), sessionStorage.getItem("roo-consent")]))
+        .toEqual([null, null]);
+      await holder.close();
+    });
+  }
 
   test("a choice made in another tab starts and stops PostHog here", async ({
     page, context, posthog: seen, baseURL,

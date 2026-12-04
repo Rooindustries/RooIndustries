@@ -6,9 +6,7 @@ export const DECLINED_KEY = "roo-consent-declined";
 export const offStamp = () => {
   try {
     return localStorage.getItem(DECLINED_KEY);
-  } catch {
-    return null;
-  }
+  } catch {}
 };
 
 export const declinedSince = () => Math.abs(offStamp()) || 0;
@@ -31,9 +29,7 @@ export const recordOffChoice = (value) => {
     try {
       sessionStorage.setItem(CONSENT_KEY, value);
       return true;
-    } catch {
-      return false;
-    }
+    } catch {}
   }
 };
 

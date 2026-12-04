@@ -595,14 +595,14 @@ if (!pixelId) {
       expect(tracked("PageView").map(({ path }) => path)).toEqual(["/packages", "/reviews", "/packages"]);
     });
 
-    for (const { name, prepare, run } of checkoutStartCases) {
+    for (const { name, prepare, run, choiceSaved } of checkoutStartCases) {
       test(`InitiateCheckout is sent exactly once when ${name}`, async ({ page, flow, baseURL }) => {
         await prepare(page);
         await page.goto("/packages");
         await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
-        await expect.poll(() => tracked("PageView").length).toBe(1);
+        await expect.poll(() => tracked("PageView").length).toBe(choiceSaved ? 1 : 0);
         await run(page, flow, baseURL);
-        expect(tracked("InitiateCheckout")).toHaveLength(1);
+        expect(tracked("InitiateCheckout")).toHaveLength(choiceSaved ? 1 : 0);
       });
     }
 

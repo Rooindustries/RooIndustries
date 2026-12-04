@@ -774,16 +774,15 @@ export const runConsentTransition = (target, announce, inTab) => {
   const seen = declinedSince();
   const sharedAtClick = readLiveSharedConsent();
   const localFallback = (merged = null, deferCookieRemoval = false) => {
+    if (target === "granted") return announce(readConsent());
     if (latest()) keepInTab(target);
-    if (target !== "granted") {
-      if (merged) {
-        saveSessionOrFallback(merged);
-      }
-      if (deferCookieRemoval) {
-        removeCookies(["_fbp", "_fbc"]);
-      } else {
-        removeCookies();
-      }
+    if (merged) {
+      saveSessionOrFallback(merged);
+    }
+    if (deferCookieRemoval) {
+      removeCookies(["_fbp", "_fbc"]);
+    } else {
+      removeCookies();
     }
     if (!deferCookieRemoval) {
       announce(target);

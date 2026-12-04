@@ -17,7 +17,8 @@ export const readConsent = () => {
   if (typeof window === "undefined") return "unset";
   if (pageChoice && storedChoice("localStorage") !== pageChoice.over) pageChoice = null;
   const value = pageChoice?.value || storedChoice("sessionStorage") || storedChoice("localStorage") || "unset";
-  return value === "granted" && offPending() ? "denied" : value;
+  if (value === "granted") return offPending() ? "denied" : storedChoice("localStorage") || "unset";
+  return value;
 };
 
 export const keepUnsaved = (value) => {
