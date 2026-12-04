@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { providerHoldDir } from './payment-webhooks.mjs';
+import { paypalWebhookId, providerHoldDir } from './payment-webhooks.mjs';
 
 const holds = providerHoldDir(process.env.NEXT_DIST_DIR);
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -15,10 +15,10 @@ const holdUntilReleased = async id => {
 const paypal = (url, init) => {
   if (url.pathname === '/v1/oauth2/token') return json(200, { access_token: 'fixture-paypal-token', expires_in: 3600 });
   if (url.pathname !== '/v1/notifications/verify-webhook-signature') return json(404, {});
-  const signature = JSON.parse(String(init.body || '{}')).transmission_sig;
+  const { transmission_sig: signature, webhook_id: webhookId } = JSON.parse(String(init.body || '{}'));
   const failed = /^http-(\d{3})$/.exec(signature);
   if (failed) return json(Number(failed[1]), { name: 'FIXTURE_ERROR' });
-  return json(200, { verification_status: signature === 'valid' ? 'SUCCESS' : 'FAILURE' });
+  return json(200, { verification_status: signature === 'valid' && webhookId === paypalWebhookId ? 'SUCCESS' : 'FAILURE' });
 };
 
 const razorpay = async url => {

@@ -1,12 +1,13 @@
 import crypto from 'node:crypto';
 
 const dodoSecret = Buffer.from('fixture-dodo-webhook-secret');
+export const paypalWebhookId = 'fixture-paypal-webhook-id';
 
 const configuredEnv = {
   PAYPAL_ENV: 'sandbox',
   PAYPAL_CLIENT_ID: 'fixture-paypal-client',
   PAYPAL_CLIENT_SECRET: 'fixture-paypal-client-secret',
-  PAYPAL_WEBHOOK_ID: 'fixture-paypal-webhook-id',
+  PAYPAL_WEBHOOK_ID: paypalWebhookId,
   RAZORPAY_KEY_ID: 'rzp_test_fixture',
   RAZORPAY_KEY_SECRET: 'fixture-razorpay-key-secret',
   RAZORPAY_WEBHOOK_SECRET: 'fixture-razorpay-webhook-secret-0123456789',

@@ -62,9 +62,9 @@ const paypalHeaders = (id, signature) => ({
   "paypal-cert-url": "https://api-m.sandbox.paypal.com/v1/notifications/certs/fixture",
   "paypal-auth-algo": "SHA256withRSA",
 });
-const paypalEvent = (id) => JSON.stringify({
+const paypalEvent = (id, type = "PAYMENT.CAPTURE.COMPLETED") => JSON.stringify({
   id: `WH-${id}`,
-  event_type: "PAYMENT.CAPTURE.COMPLETED",
+  event_type: type,
   resource: { id: `CAP-${id}`, amount: { value: amount, currency_code: "USD" }, payer: { email_address: payerEmail } },
 });
 const razorpayEvent = (id, paymentId = `pay_unavailable_${id}`) => JSON.stringify({
@@ -126,6 +126,11 @@ test.describe("configured providers", () => {
       expect(response).toEqual({ status, body: { ok: false, error: reason } });
       await expectLogged(testInfo, `WH-${id}`, [{ provider: "paypal", status, reason, event_type: "PAYMENT.CAPTURE.COMPLETED" }]);
     }
+
+    const empty = newId();
+    expect(await deliver(baseURL, "paypal", { headers: paypalHeaders(empty, "valid") }))
+      .toEqual({ status: 401, body: { ok: false, error: "paypal_webhook_body_missing" } });
+    await expectLogged(testInfo, empty, [{ provider: "paypal", status: 401, reason: "paypal_webhook_body_missing" }]);
   });
 
   test("a Razorpay delivery tells a missing signature from a forged one, once per attempt", async ({ baseURL }, testInfo) => {
@@ -215,11 +220,20 @@ test.describe("configured providers", () => {
     const dodoBody = dodoEvent("pay_fixture", "subscription.active");
     expect(await deliver(baseURL, "dodo", { headers: dodoHeaders(dodoId, dodoBody), body: dodoBody })).toEqual({ status: 200, body: { ok: true, ignored: true } });
 
+    const paypalIgnored = newId();
+    expect(await deliver(baseURL, "paypal", { headers: paypalHeaders(paypalIgnored, "valid"), body: paypalEvent(paypalIgnored, "CHECKOUT.ORDER.APPROVED") }))
+      .toEqual({ status: 200, body: { ok: true, ignored: true } });
+
+    const paypalCapture = newId();
+    expect((await deliver(baseURL, "paypal", { headers: paypalHeaders(paypalCapture, "valid"), body: paypalEvent(paypalCapture) })).status).toBe(202);
+
     const marker = newId();
     await deliver(baseURL, "dodo", { headers: { "webhook-id": marker }, body: dodoEvent("pay_fixture") });
     await expectLogged(testInfo, marker, [{ provider: "dodo", status: 401, reason: "dodo_webhook_headers_missing", event_type: "payment.succeeded" }]);
     expect(readLog(testInfo)).not.toContain(razorpayId);
     expect(readLog(testInfo)).not.toContain(dodoId);
+    expect(readLog(testInfo)).not.toContain(paypalIgnored);
+    expect(readLog(testInfo)).not.toContain(paypalCapture);
   });
 });
 

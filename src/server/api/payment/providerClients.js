@@ -875,8 +875,11 @@ export const verifyPayPalWebhookSignature = async ({
   headers = {},
   webhookId = env("PAYPAL_WEBHOOK_ID"),
 }) => {
-  if (!rawBody || !webhookId) {
+  if (!webhookId) {
     return { ok: false, reason: "paypal_webhook_not_configured" };
+  }
+  if (!rawBody) {
+    return { ok: false, reason: "paypal_webhook_body_missing" };
   }
 
   const transmissionId = String(

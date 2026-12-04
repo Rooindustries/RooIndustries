@@ -2076,7 +2076,7 @@ const markRetryableFinalizeFailure = async ({
     ...(preserveLateWatchReview &&
     nextRecord?.reconciliationRecoveryTerminal === true &&
     isTransientVerificationFailure(reason)
-      ? { retryWebhook: true }
+      ? { retryWebhook: true, reason }
       : {}),
     response: {
       ...buildPublicStatusBody(nextRecord),
@@ -2346,6 +2346,7 @@ const finalizePaymentRecordInternal = async ({
     return {
       ok: false,
       httpStatus: 404,
+      reason: "payment_record_not_found",
       response: {
         ok: false,
         error: "Payment record not found.",

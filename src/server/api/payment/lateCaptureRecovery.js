@@ -231,8 +231,9 @@ export const webhookFinalizationResult = (finalized) => {
       !String(finalized.paymentRecord?.bookingId || "").trim() &&
       isTransientVerificationFailure(finalized.paymentRecord?.recoveryReason));
   return retry
-    ? { httpStatus: 503, body: { ...finalized.response, ok: false }, retryWebhook: true }
-    : { httpStatus: finalized.httpStatus, body: finalized.response };
+    ? { httpStatus: 503, reason: finalized.reason || finalized.paymentRecord.recoveryReason,
+      body: { ...finalized.response, ok: false }, retryWebhook: true }
+    : { httpStatus: finalized.httpStatus, reason: finalized.reason, body: finalized.response };
 };
 
 export const hasKnownCapture = (record = {}) => hasKnownCaptureRecord(record);

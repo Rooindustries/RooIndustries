@@ -39,7 +39,7 @@ export const answerPaymentWebhook = async ({ provider, req, res, handle }) => {
   logWebhookRejection({
     provider,
     httpStatus: result.httpStatus,
-    reason: result.reason || result.body?.code || "webhook_processing_failed",
+    reason: result.reason || result.body?.code,
     headers: req.headers,
     body: req.body,
   });
