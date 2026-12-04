@@ -1,0 +1,47 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { providerHoldDir } from './payment-webhooks.mjs';
+
+const holds = providerHoldDir(process.env.NEXT_DIST_DIR);
+const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+const holdUntilReleased = async id => {
+  fs.mkdirSync(holds, { recursive: true });
+  fs.writeFileSync(path.join(holds, `${id}.seen`), '');
+  while (!fs.existsSync(path.join(holds, `${id}.release`))) await sleep(50);
+};
+
+const paypal = (url, init) => {
+  if (url.pathname === '/v1/oauth2/token') return json(200, { access_token: 'fixture-paypal-token', expires_in: 3600 });
+  if (url.pathname !== '/v1/notifications/verify-webhook-signature') return json(404, {});
+  const signature = JSON.parse(String(init.body || '{}')).transmission_sig;
+  const failed = /^http-(\d{3})$/.exec(signature);
+  if (failed) return json(Number(failed[1]), { name: 'FIXTURE_ERROR' });
+  return json(200, { verification_status: signature === 'valid' ? 'SUCCESS' : 'FAILURE' });
+};
+
+const razorpay = async url => {
+  const id = decodeURIComponent(url.pathname.split('/').pop());
+  if (id.startsWith('pay_hold_')) await holdUntilReleased(id);
+  return json(503, { error: { code: 'SERVER_ERROR' } });
+};
+
+const dodo = url => {
+  const id = decodeURIComponent(url.pathname.split('/').pop());
+  if (id.startsWith('pay_mismatch_')) return json(200, { payment_id: 'pay_other', status: 'succeeded', metadata: {} });
+  return json(503, { message: 'Fixture Dodo API unavailable.' });
+};
+
+const providers = {
+  'api-m.sandbox.paypal.com': paypal,
+  'api.razorpay.com': razorpay,
+  'test.dodopayments.com': dodo,
+};
+
+const inner = globalThis.fetch;
+globalThis.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' || input instanceof URL ? String(input) : input.url);
+  const provider = providers[url.hostname];
+  return provider ? provider(url, init) : inner(input, init);
+};

@@ -73,7 +73,7 @@ import { getBookingSettings, isSlotAllowedForPackage } from "../../booking/slotP
 import { issueHoldToken, verifyHoldToken } from "../../booking/holdToken.js";
 import { isBookingBlockingStatus } from "../../booking/bookingStatus.js";
 import providerConfig from "./providerConfig.js";
-import { assertRazorpayAmountIncrement, createPayPalOrder, createRazorpayOrder, getPayPalCurrency, getPayPalRefundCaptureId, getRazorpayCurrency, inspectPayPalCapture, inspectPayPalOrder, inspectRazorpayOrder, inspectRazorpayPayment, parseMoneySubunits, toSubunits, verifyPayPalOrder, verifyPayPalWebhookSignature, verifyRazorpayPayment, verifyRazorpaySignature, verifyRazorpayWebhookSignature } from "./providerClients.js";
+import { assertRazorpayAmountIncrement, createPayPalOrder, createRazorpayOrder, getPayPalCurrency, getPayPalRefundCaptureId, getRazorpayCurrency, inspectPayPalCapture, inspectPayPalOrder, inspectRazorpayOrder, inspectRazorpayPayment, parseMoneySubunits, toSubunits, verifyPayPalOrder, verifyPayPalWebhookSignature, verifyRazorpayPayment, verifyRazorpaySignature, verifyRazorpayWebhookSignature, getRazorpayWebhookSignatureFailure } from "./providerClients.js";
 import {
   createPaymentAccessToken,
   isPaymentAccessTokenRecordMatch,
@@ -6468,6 +6468,7 @@ export const handleRazorpayWebhook = async ({
   if (!verified) {
     return {
       httpStatus: 401,
+      reason: getRazorpayWebhookSignatureFailure({ rawBody: String(req?.rawBody || ""), signature }),
       body: {
         ok: false,
         error: "Invalid Razorpay webhook signature.",
@@ -6490,6 +6491,7 @@ export const handleRazorpayWebhook = async ({
   if (!receiptClaim.acquired) {
     return {
       httpStatus: receiptClaim.processed ? 200 : 503,
+      ...(!receiptClaim.processed ? { reason: "webhook_receipt_processing" } : {}),
       body: {
         ok: receiptClaim.processed,
         duplicate: true,
@@ -6579,6 +6581,7 @@ export const handlePayPalWebhook = async ({
   if (!verified.ok) {
     return {
       httpStatus: verified.retryable ? 503 : 401,
+      reason: verified.reason,
       body: {
         ok: false,
         error: verified.reason || "Invalid PayPal webhook signature.",
@@ -6602,6 +6605,7 @@ export const handlePayPalWebhook = async ({
   if (!receiptClaim.acquired) {
     return {
       httpStatus: receiptClaim.processed ? 200 : 503,
+      ...(!receiptClaim.processed ? { reason: "webhook_receipt_processing" } : {}),
       body: {
         ok: receiptClaim.processed,
         duplicate: true,
@@ -7147,25 +7151,27 @@ export const handleDodoWebhook = async ({ req, client = null, applyBookingRefund
     event = unwrapDodoWebhook({ rawBody: String(req?.rawBody || ""), headers: req?.headers || {} });
   } catch (error) {
     return { httpStatus: error.retryable === false ? 409 : error.status === 503 ? 503 : 401,
+      reason: error.code || "dodo_webhook_verification_failed",
       body: { ok: false, error: error.retryable === false ? "Dodo webhook is not configured." : "Dodo webhook verification failed." } };
   }
   const eventId = String(req?.headers?.["webhook-id"] || "").trim();
-  if (!eventId) return { httpStatus: 401, body: { ok: false, error: "Missing webhook ID." } };
+  if (!eventId) return { httpStatus: 401, reason: "dodo_webhook_id_missing", body: { ok: false, error: "Missing webhook ID." } };
   if (!["payment.succeeded", "payment.failed", "payment.processing", "payment.cancelled", "refund.succeeded", "refund.failed"].includes(event.type) && !String(event.type).startsWith("dispute.")) {
     return { httpStatus: 200, body: { ok: true, ignored: true } };
   }
   const backend = client?.backend || await resolveWebhookBackend({ provider: "dodo", body: event });
   client ||= createPaymentBackendClient(backend);
   const paymentId = String(event.data?.payment_id || "");
-  if (!paymentId) return { httpStatus: 400, body: { ok: false, error: "Missing payment ID." } };
+  if (!paymentId) return { httpStatus: 400, reason: "dodo_payment_id_missing", body: { ok: false, error: "Missing payment ID." } };
   let payment;
   let record;
   try {
     payment = await retrieveDodoPayment(paymentId);
     record = await getPaymentRecordById(client, String(payment.metadata?.paymentRecordId || ""));
   } catch (error) {
-    if (error.retryable === false) return { httpStatus: 409, body: { ok: false, code: "dodo_configuration_unavailable", error: "Dodo Payments is not available in this environment." } };
-    return { httpStatus: 503, body: { ok: false, error: "Payment lookup is temporarily unavailable." } };
+    if (error.retryable === false) return { httpStatus: 409, reason: error.code || "dodo_configuration_unavailable", body: { ok: false, code: "dodo_configuration_unavailable", error: "Dodo Payments is not available in this environment." } };
+    return { httpStatus: 503, reason: payment ? "payment_record_lookup_failed" : `dodo_payment_lookup_failed_${error.status || "exception"}`,
+      body: { ok: false, error: "Payment lookup is temporarily unavailable." } };
   }
   if (payment.payment_id !== paymentId) {
     return { httpStatus: 409, body: { ok: false, code: "dodo_payment_binding_mismatch" } };
@@ -7184,6 +7190,7 @@ export const handleDodoWebhook = async ({ req, client = null, applyBookingRefund
     return { httpStatus: 409, body: { ok: false, code: "webhook_receipt_binding_mismatch" } };
   }
   if (!claim.acquired) return { httpStatus: claim.processed ? 200 : 503,
+    ...(!claim.processed ? { reason: "webhook_receipt_processing" } : {}),
     body: { ok: claim.processed, duplicate: true, processing: !claim.processed } };
   let result;
   try {
@@ -7195,12 +7202,13 @@ export const handleDodoWebhook = async ({ req, client = null, applyBookingRefund
     }
     if (result.httpStatus !== 200) {
       await releaseWebhookReceiptForRetry({ client, receipt: claim.receipt, result });
-      return { ...result, httpStatus: result.httpStatus === 202 ? 503 : result.httpStatus };
+      return { ...result, httpStatus: result.httpStatus === 202 ? 503 : result.httpStatus,
+        reason: result.body?.code || `dodo_payment_${result.body?.providerPaymentState || "unsettled"}` };
     }
     await completeWebhookReceipt({ client, receipt: claim.receipt, result });
     return result;
   } catch {
-    result = { httpStatus: 503, body: { ok: false, error: "Dodo webhook processing will be retried." } };
+    result = { httpStatus: 503, reason: "webhook_processing_exception", body: { ok: false, error: "Dodo webhook processing will be retried." } };
     await releaseWebhookReceiptForRetry({ client, receipt: claim.receipt, result });
     return result;
   }

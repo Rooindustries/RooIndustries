@@ -491,12 +491,14 @@ export const verifyRazorpayPayment = async ({
   }
 };
 
-export const verifyRazorpayWebhookSignature = ({
+export const getRazorpayWebhookSignatureFailure = ({
   rawBody,
   signature,
   secret = env("RAZORPAY_WEBHOOK_SECRET"),
 }) => {
-  if (!rawBody || !signature || !secret) return false;
+  if (!secret) return "razorpay_webhook_not_configured";
+  if (!signature) return "razorpay_webhook_signature_missing";
+  if (!rawBody) return "razorpay_webhook_body_missing";
   const expected = crypto
     .createHmac("sha256", secret)
     .update(rawBody)
@@ -504,8 +506,13 @@ export const verifyRazorpayWebhookSignature = ({
   const providedBuffer = Buffer.from(String(signature));
   const expectedBuffer = Buffer.from(expected);
   return providedBuffer.length === expectedBuffer.length &&
-    crypto.timingSafeEqual(providedBuffer, expectedBuffer);
+    crypto.timingSafeEqual(providedBuffer, expectedBuffer)
+    ? ""
+    : "razorpay_webhook_signature_invalid";
 };
+
+export const verifyRazorpayWebhookSignature = (input) =>
+  !getRazorpayWebhookSignatureFailure(input);
 
 export const getPayPalToken = async () => {
   const runtimePolicy = resolvePaymentRuntimePolicy();

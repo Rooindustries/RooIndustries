@@ -288,10 +288,11 @@ jobs:
             .next-e2e-routes-api/cache/webpack
             .next-e2e-routes-portal/cache/webpack
             .next-e2e-routes-contact/cache/webpack
+            .next-e2e-routes-webhooks/cache/webpack
             .next-e2e-pixel/cache/webpack
       - uses: ./.github/actions/hold-ports
         with:
-          playwright-ports: "3231 3241 3251 3261"
+          playwright-ports: "3231 3241 3251 3261 3271"
       - name: Run API route suite
         id: api-routes
         env:
@@ -315,6 +316,18 @@ jobs:
         env:
           PW_PORT: "3261"
         run: xvfb-run -a npm run test:consent:pixel -- --output=test-results/consent-pixel
+      - name: Run payment webhook log suite with providers configured
+        if: ${{ !cancelled() }}
+        env:
+          PW_PORT: "3271"
+          PW_SERVER_ID: routes-webhooks
+        run: xvfb-run -a npm run test:payment-webhook-log -- --output=test-results/payment-webhook-log
+      - name: Run payment webhook log suite with providers unconfigured
+        if: ${{ !cancelled() }}
+        env:
+          PW_PORT: "3271"
+          PW_SERVER_ID: routes-webhooks
+        run: xvfb-run -a npm run test:payment-webhook-log:unconfigured -- --output=test-results/payment-webhook-log-unconfigured
       - name: Run creator portal against an external fixture server
         if: ${{ !cancelled() }}
         run: npm run test:fixture-ports:browser
@@ -324,6 +337,7 @@ jobs:
             .next-e2e-routes-api/cache/webpack
             .next-e2e-routes-portal/cache/webpack
             .next-e2e-routes-contact/cache/webpack
+            .next-e2e-routes-webhooks/cache/webpack
             .next-e2e-pixel/cache/webpack
       - uses: actions/upload-artifact@v4
         if: failure()

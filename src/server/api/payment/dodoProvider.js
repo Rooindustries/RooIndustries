@@ -345,8 +345,21 @@ export const verifyDodoCapture = async ({ record, payment: suppliedPayment }) =>
   };
 };
 
+const DODO_WEBHOOK_FAILURES = {
+  "Missing required headers": "dodo_webhook_headers_missing",
+  "Invalid Signature Headers": "dodo_webhook_headers_invalid",
+  "Message timestamp too old": "dodo_webhook_timestamp_too_old",
+  "Message timestamp too new": "dodo_webhook_timestamp_too_new",
+  "No matching signature found": "dodo_webhook_signature_invalid",
+};
+
 export const unwrapDodoWebhook = ({ rawBody, headers }) => {
   const secret = read("DODO_PAYMENTS_WEBHOOK_KEY");
   if (!secret) throw failure("dodo_webhook_key_missing", 409);
-  return createDodoClient().webhooks.unwrap(rawBody, { headers, key: secret });
+  const client = createDodoClient();
+  try {
+    return client.webhooks.unwrap(rawBody, { headers, key: secret });
+  } catch (error) {
+    throw Object.assign(error, { code: DODO_WEBHOOK_FAILURES[error.message] || "dodo_webhook_verification_failed" });
+  }
 };
