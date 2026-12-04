@@ -38,6 +38,8 @@ const dodo = url => {
   if (id.startsWith('pay_mismatch_')) return json(200, { payment_id: 'pay_other', status: 'succeeded', metadata: {} });
   if (id.startsWith('pay_gateway_')) return html(502);
   if (id.startsWith('pay_garbled_')) return new Response('{"payment_id":', { status: 200, headers: { 'content-type': 'application/json' } });
+  if (id.startsWith('pay_page_')) return html(200);
+  if (id.startsWith('pay_empty_')) return new Response(null, { status: 204 });
   return json(503, { message: 'Fixture Dodo API unavailable.' });
 };
 

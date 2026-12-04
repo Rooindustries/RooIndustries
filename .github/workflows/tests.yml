@@ -334,6 +334,12 @@ jobs:
           PW_PORT: "3271"
           PW_SERVER_ID: routes-webhooks
         run: xvfb-run -a npm run test:payment-webhook-log:misconfigured -- --output=test-results/payment-webhook-log-misconfigured
+      - name: Run payment webhook log suite with a prefix-only provider key
+        if: ${{ !cancelled() }}
+        env:
+          PW_PORT: "3271"
+          PW_SERVER_ID: routes-webhooks
+        run: xvfb-run -a npm run test:payment-webhook-log:misconfigured-empty -- --output=test-results/payment-webhook-log-misconfigured-empty
       - name: Run creator portal against an external fixture server
         if: ${{ !cancelled() }}
         run: npm run test:fixture-ports:browser
@@ -546,7 +552,7 @@ jobs:
           const assert = require('node:assert/strict');
           const { stats } = require('./test-results/native-booking-hold.json');
           assert.equal(stats.skipped, 0, 'Native booking-hold cases must not skip');
-          assert.equal(stats.expected, 88, 'All native booking cases must pass');
+          assert.equal(stats.expected, 89, 'All native booking cases must pass');
           assert.equal(stats.unexpected, 0);
           assert.equal(stats.flaky, 0);
           NODE

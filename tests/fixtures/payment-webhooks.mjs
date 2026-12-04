@@ -17,11 +17,12 @@ const configuredEnv = {
 };
 
 const malformedDodoKey = 'whsec_fixture-dodo-key-not-base64';
+const malformedDodoKeys = { misconfigured: malformedDodoKey, 'misconfigured-empty': 'whsec_' };
 
 export const paymentWebhookEnv = mode => ({
   ENABLE_PREVIEW_PAYMENTS: '1',
   ...(mode === 'configured' ? configuredEnv : {}),
-  ...(mode === 'misconfigured' ? { ...configuredEnv, DODO_PAYMENTS_WEBHOOK_KEY: malformedDodoKey } : {}),
+  ...(malformedDodoKeys[mode] ? { ...configuredEnv, DODO_PAYMENTS_WEBHOOK_KEY: malformedDodoKeys[mode] } : {}),
 });
 
 export const secretValues = [

@@ -192,6 +192,8 @@ test.describe("configured providers", () => {
       [dodoHeaders, "pay_unavailable_fixture", 503, "dodo_payment_lookup_failed_503", "Payment lookup is temporarily unavailable."],
       [dodoHeaders, "pay_gateway_fixture", 503, "dodo_payment_lookup_failed_502", "Payment lookup is temporarily unavailable."],
       [dodoHeaders, "pay_garbled_fixture", 503, "dodo_payment_lookup_response_invalid", "Payment lookup is temporarily unavailable."],
+      [dodoHeaders, "pay_empty_fixture", 503, "dodo_payment_lookup_response_invalid", "Payment lookup is temporarily unavailable."],
+      [dodoHeaders, "pay_page_fixture", 409, "dodo_payment_lookup_response_invalid"],
       [dodoHeaders, "pay_mismatch_fixture", 409, "dodo_payment_binding_mismatch"],
     ];
     for (const [headers, paymentId, status, reason, error] of cases) {
@@ -225,15 +227,18 @@ test.describe("configured providers", () => {
   });
 
   test("a forged delivery's id and type are logged only when they are shaped like provider identifiers", async ({ baseURL }, testInfo) => {
+    const paypalTransmission = newId();
+    const razorpayHeaderId = newId();
     const forged = [
-      ["paypal", { "paypal-transmission-id": newId() }, { id: payerName, event_type: amount }, 401, "paypal_webhook_headers_missing"],
+      ["paypal", { "paypal-transmission-id": paypalTransmission }, { id: payerName, event_type: amount }, 401, "paypal_webhook_headers_missing", paypalTransmission],
       ["razorpay", {}, { id: 4900, event: payerName }, 401, "razorpay_webhook_signature_missing"],
+      ["razorpay", { "x-razorpay-event-id": razorpayHeaderId }, { id: payerName }, 401, "razorpay_webhook_signature_missing", razorpayHeaderId],
       ["dodo", { "webhook-id": amount }, { type: payerName }, 401, "dodo_webhook_headers_missing"],
     ];
-    for (const [provider, headers, body, status, reason] of forged) {
+    for (const [provider, headers, body, status, reason, eventId] of forged) {
       const { response, lines } = await linesAfter(testInfo, () => deliver(baseURL, provider, { headers, body: JSON.stringify(body) }));
       expect(response.status, provider).toBe(status);
-      expect(lines).toEqual([{ event: "payment_webhook_rejected", provider, status, reason }]);
+      expect(lines).toEqual([{ event: "payment_webhook_rejected", provider, status, reason, ...(eventId ? { event_id: eventId } : {}) }]);
     }
   });
 
@@ -283,7 +288,7 @@ test.describe("configured providers", () => {
 });
 
 test.describe("a malformed provider key", () => {
-  test.skip(mode !== "misconfigured", "Needs the misconfigured provider fixture.");
+  test.skip(!["misconfigured", "misconfigured-empty"].includes(mode), "Needs a misconfigured provider fixture.");
 
   test("a Dodo delivery checked against a malformed webhook key logs a configuration reason", async ({ baseURL }, testInfo) => {
     const id = newId();

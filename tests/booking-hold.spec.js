@@ -503,7 +503,7 @@ test("a paid Dodo checkout whose webhook has to be retried logs why on every att
       const response = await native.paymentSucceeded(held._id);
       return { status: response.status, lines: (await native.webhookRejections()).slice(before) };
     };
-    const retried = reason => ({ status: 503, lines: [{ event: "payment_webhook_rejected", provider: "dodo", status: 503, reason,
+    const retried = (reason, status = 503) => ({ status, lines: [{ event: "payment_webhook_rejected", provider: "dodo", status, reason,
       event_id: `fixture_paid_${recordId}`, event_type: "payment.succeeded" }] });
     expect(await deliver()).toEqual(retried("dodo_payment_processing"));
 
@@ -521,6 +521,17 @@ test("a paid Dodo checkout whose webhook has to be retried logs why on every att
     await native.patchPaymentRecord(held._id, { status: "needs_recovery", refundRequiresBookingSync: false });
     await native.createBooking(held.startTimeUTC);
     expect(await deliver()).toEqual(retried("booking_commit_failed_409"));
+
+    const gatewayError = { status: 502, body: { message: "Synthetic gateway error" } };
+    const gatewayPage = { body: "Synthetic gateway page" };
+    await native.setPaymentStatus("succeeded", { pendingRefund: true, refundLookup: gatewayError });
+    expect(await deliver()).toEqual(retried("dodo_refund_lookup_failed_502"));
+    await native.setPaymentStatus("succeeded", { pendingRefund: true, refundLookup: gatewayPage });
+    expect(await deliver()).toEqual(retried("dodo_refund_lookup_response_invalid"));
+    await native.setPaymentStatus("succeeded", { pendingRefund: true, openDispute: true, refundLookup: gatewayError });
+    expect(await deliver()).toEqual(retried("dodo_refund_lookup_failed_502"));
+    await native.setPaymentStatus("succeeded", { pendingRefund: true, openDispute: true, refundLookup: gatewayPage });
+    expect(await deliver()).toEqual(retried("dodo_refund_lookup_response_invalid", 409));
   } finally {
     await native.setPaymentStatus(null);
   }
