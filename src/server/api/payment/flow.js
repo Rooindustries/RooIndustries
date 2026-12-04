@@ -37,7 +37,9 @@ import { isTerminalDisputeStatus, resolveDisputeReferralAccounting } from "../..
 const { resolveStoreBackend, outsideSetting } = envValue;
 import {
   createDodoCheckout,
+  dodoLookupFailure,
   inspectDodoCheckout,
+  isDodoObject,
   retrieveDodoPayment,
   retrieveDodoRefund,
   settledDodoPaymentState,
@@ -73,7 +75,7 @@ import { getBookingSettings, isSlotAllowedForPackage } from "../../booking/slotP
 import { issueHoldToken, verifyHoldToken } from "../../booking/holdToken.js";
 import { isBookingBlockingStatus } from "../../booking/bookingStatus.js";
 import providerConfig from "./providerConfig.js";
-import { assertRazorpayAmountIncrement, createPayPalOrder, createRazorpayOrder, getPayPalCurrency, getPayPalRefundCaptureId, getRazorpayCurrency, inspectPayPalCapture, inspectPayPalOrder, inspectRazorpayOrder, inspectRazorpayPayment, parseMoneySubunits, toSubunits, verifyPayPalOrder, verifyPayPalWebhookSignature, verifyRazorpayPayment, verifyRazorpaySignature, verifyRazorpayWebhookSignature } from "./providerClients.js";
+import { assertRazorpayAmountIncrement, createPayPalOrder, createRazorpayOrder, getPayPalCurrency, getPayPalRefundCaptureId, getRazorpayCurrency, inspectPayPalCapture, inspectPayPalOrder, inspectRazorpayOrder, inspectRazorpayPayment, parseMoneySubunits, toSubunits, verifyPayPalOrder, verifyPayPalWebhookSignature, verifyRazorpayPayment, verifyRazorpaySignature, verifyRazorpayWebhookSignature, getRazorpayWebhookSignatureFailure } from "./providerClients.js";
 import {
   createPaymentAccessToken,
   isPaymentAccessTokenRecordMatch,
@@ -1186,7 +1188,7 @@ const currentPaymentOperation = async ({
   };
 };
 
-const currentPaymentOperationResult = (record) => {
+const currentPaymentOperationResult = (record, reason = "payment_record_changed") => {
   if (!record?._id) {
     throw Object.assign(new Error("Payment record is unavailable."), {
       status: 404,
@@ -1198,6 +1200,7 @@ const currentPaymentOperationResult = (record) => {
   return {
     ok: terminal,
     httpStatus: terminal ? 200 : 202,
+    ...(terminal ? {} : { reason }),
     paymentRecord: record,
     response: buildPublicStatusBody(record),
   };
@@ -1633,6 +1636,7 @@ const acquireFinalizationLease = async ({ client, record, source }) => {
       });
       return {
         acquired: false,
+        conflictExhausted: true,
         terminal:
           isPaymentTerminalStatus(freshStatus) &&
           freshStatus !== PAYMENT_STATUS_NEEDS_RECOVERY &&
@@ -1706,6 +1710,10 @@ const claimWebhookReceipt = async ({
   }
   return { acquired: false, processed: false, receipt: null };
 };
+
+const webhookReceiptRetryReason = (claim) =>
+  claim.bindingConflict ? "webhook_receipt_binding_mismatch"
+    : claim.receipt ? "webhook_receipt_processing" : "webhook_receipt_claim_conflict";
 
 const completeWebhookReceipt = async ({ client, receipt, result }) => {
   if (!receipt?._id) return;
@@ -1997,6 +2005,7 @@ const markRetryableFinalizeFailure = async ({
   watchUntil = "",
   lastSeenState = "",
   priorStatus = "",
+  lookupFailure = "",
 }) => {
   const operation = await currentPaymentOperation({ client, record });
   const current = operation.record;
@@ -2073,6 +2082,7 @@ const markRetryableFinalizeFailure = async ({
     ok: false,
     httpStatus: 202,
     paymentRecord: nextRecord,
+    reason: lookupFailure || (Number(details?.createBookingStatus || 0) > 0 ? `booking_commit_failed_${details.createBookingStatus}` : reason),
     ...(preserveLateWatchReview &&
     nextRecord?.reconciliationRecoveryTerminal === true &&
     isTransientVerificationFailure(reason)
@@ -2346,6 +2356,7 @@ const finalizePaymentRecordInternal = async ({
     return {
       ok: false,
       httpStatus: 404,
+      reason: "payment_record_not_found",
       response: {
         ok: false,
         error: "Payment record not found.",
@@ -2412,7 +2423,7 @@ const finalizePaymentRecordInternal = async ({
     const reason = "provider_capture_conflicts_with_settled_state";
     if (String(record.status || "").trim().toLowerCase() === PAYMENT_STATUS_ABANDONED) {
       const retained = await scheduleProviderRecoveryCheck({ client, record, failed: true, reason });
-      return { ok: false, httpStatus: 202, paymentRecord: retained, response: buildPublicStatusBody(retained) };
+      return { ok: false, httpStatus: 202, reason, paymentRecord: retained, response: buildPublicStatusBody(retained) };
     }
     return markRetryableFinalizeFailure({ client, record, source: normalizedSource, reason, keepWatch: true });
   }
@@ -2444,9 +2455,9 @@ const finalizePaymentRecordInternal = async ({
         return { ok: false, httpStatus: 409, paymentRecord: result.record, response: { ok: false, code: result.bindingError.reason } };
       }
       if (result.conflictExhausted) {
-        return { ok: false, httpStatus: 202, paymentRecord: result.record, response: buildPublicStatusBody(result.record) };
+        return { ok: false, httpStatus: 202, reason: "payment_record_update_conflict", paymentRecord: result.record, response: buildPublicStatusBody(result.record) };
       }
-      return currentPaymentOperationResult(result.record);
+      return currentPaymentOperationResult(result.record, result.reason);
     }
     record = result.record;
   }
@@ -2461,6 +2472,7 @@ const finalizePaymentRecordInternal = async ({
       return {
         ok: false,
         httpStatus: 202,
+        reason: "payment_owner_review_required",
         paymentRecord: lease.record,
         response: buildPublicStatusBody(lease.record),
       };
@@ -2476,6 +2488,7 @@ const finalizePaymentRecordInternal = async ({
     return {
       ok: false,
       httpStatus: 202,
+      reason: lease.conflictExhausted ? "payment_record_update_conflict" : "payment_finalization_in_progress",
       paymentRecord: lease.record,
       response: {
         ...buildPublicStatusBody(lease.record),
@@ -2499,6 +2512,7 @@ const finalizePaymentRecordInternal = async ({
   if (verification.refunded === true) {
     const refunded = await recordVerifiedFullRefund({ client, record: workingRecord, verification, source: normalizedSource });
     return { ok: true, httpStatus: refunded.refundRequiresBookingSync ? 202 : 200,
+      ...(refunded.refundRequiresBookingSync ? { reason: "refund_requires_booking_sync" } : {}),
       paymentRecord: refunded, response: buildPublicStatusBody(refunded) };
   }
   if (!verification.ok) {
@@ -2517,6 +2531,7 @@ const finalizePaymentRecordInternal = async ({
         details: providerData,
         keepWatch: verification.retryable === true || verification.captured === true,
         priorStatus: lease.previousStatus,
+        lookupFailure: verification.lookupFailure,
       });
     }
 
@@ -2563,9 +2578,9 @@ const finalizePaymentRecordInternal = async ({
         return { ok: false, httpStatus: 409, paymentRecord: claimed.record, response: { ok: false, code: claimed.bindingError.reason } };
       }
       if (claimed.conflictExhausted) {
-        return { ok: false, httpStatus: 202, paymentRecord: claimed.record, response: buildPublicStatusBody(claimed.record) };
+        return { ok: false, httpStatus: 202, reason: "payment_record_update_conflict", paymentRecord: claimed.record, response: buildPublicStatusBody(claimed.record) };
       }
-      return currentPaymentOperationResult(claimed.record);
+      return currentPaymentOperationResult(claimed.record, claimed.reason);
     }
     workingRecord = claimed.record;
   }
@@ -2601,6 +2616,7 @@ const finalizePaymentRecordInternal = async ({
       return {
         ok: linked,
         httpStatus: linked ? 200 : 202,
+        ...(linked ? {} : { reason: "payment_proof_claimed_by_duplicate" }),
         paymentRecord: duplicate,
         response: buildPublicStatusBody(duplicate),
       };
@@ -2665,6 +2681,7 @@ const finalizePaymentRecordInternal = async ({
     return {
       ok: false,
       httpStatus: isPaymentTerminalStatus(current?.status) ? 200 : 202,
+      ...(isPaymentTerminalStatus(current?.status) ? {} : { reason: "payment_record_update_conflict" }),
       paymentRecord: current || workingRecord,
       response: buildPublicStatusBody(current || workingRecord),
     };
@@ -2945,14 +2962,15 @@ const abandonStartedPaymentRecord = async ({
   const currentStatus = String(current.status || "").trim().toLowerCase();
   if (hasKnownCaptureRecord(current)) {
     const retained = await holdCapturedReleaseForReview({ client, record: current, patchRecord: patchPaymentRecord });
-    return { ok: false, httpStatus: 202, paymentRecord: retained, response: buildPublicStatusBody(retained) };
+    return { ok: false, httpStatus: 202, reason: "captured_payment_release_requires_review", paymentRecord: retained, response: buildPublicStatusBody(retained) };
   }
   const curState = String(current.providerPaymentState || "").trim().toLowerCase();
   if (
     hasPreservedOwnerReview(current) ||
     isPendingDodoStateBlockingRelease(curState, verifiedPriorPendingState)
   ) {
-    return { ok: false, httpStatus: 202, paymentRecord: current, response: buildPublicStatusBody(current) };
+    return { ok: false, httpStatus: 202, reason: hasPreservedOwnerReview(current) ? "payment_owner_review_required" : "dodo_payment_still_live",
+      paymentRecord: current, response: buildPublicStatusBody(current) };
   }
   const canStageAbandonment =
     currentStatus === PAYMENT_STATUS_STARTED ||
@@ -2964,6 +2982,7 @@ const abandonStartedPaymentRecord = async ({
     return {
       ok: currentStatus === PAYMENT_STATUS_ABANDONED,
       httpStatus: isPaymentTerminalStatus(currentStatus) ? 200 : 202,
+      ...(isPaymentTerminalStatus(currentStatus) ? {} : { reason: "payment_not_abandonable" }),
       paymentRecord: current,
       response: buildPublicStatusBody(current),
     };
@@ -3014,6 +3033,7 @@ const abandonStartedPaymentRecord = async ({
           String(fresh.status || "").trim().toLowerCase() ===
           PAYMENT_STATUS_ABANDONED,
         httpStatus: 202,
+        reason: "payment_record_update_conflict",
         paymentRecord: fresh,
         response: buildPublicStatusBody(fresh),
       };
@@ -3057,6 +3077,7 @@ const abandonStartedPaymentRecord = async ({
     return {
       ok: false,
       httpStatus: 202,
+      reason: "resource_release_pending",
       paymentRecord: pendingRecord,
       response: buildPublicStatusBody(pendingRecord),
     };
@@ -6468,6 +6489,7 @@ export const handleRazorpayWebhook = async ({
   if (!verified) {
     return {
       httpStatus: 401,
+      reason: getRazorpayWebhookSignatureFailure({ rawBody: String(req?.rawBody || ""), signature }),
       body: {
         ok: false,
         error: "Invalid Razorpay webhook signature.",
@@ -6490,6 +6512,7 @@ export const handleRazorpayWebhook = async ({
   if (!receiptClaim.acquired) {
     return {
       httpStatus: receiptClaim.processed ? 200 : 503,
+      ...(!receiptClaim.processed ? { reason: webhookReceiptRetryReason(receiptClaim) } : {}),
       body: {
         ok: receiptClaim.processed,
         duplicate: true,
@@ -6579,9 +6602,10 @@ export const handlePayPalWebhook = async ({
   if (!verified.ok) {
     return {
       httpStatus: verified.retryable ? 503 : 401,
+      reason: verified.reason,
       body: {
         ok: false,
-        error: verified.reason || "Invalid PayPal webhook signature.",
+        error: verified.error || verified.reason || "Invalid PayPal webhook signature.",
       },
     };
   }
@@ -6602,6 +6626,7 @@ export const handlePayPalWebhook = async ({
   if (!receiptClaim.acquired) {
     return {
       httpStatus: receiptClaim.processed ? 200 : 503,
+      ...(!receiptClaim.processed ? { reason: webhookReceiptRetryReason(receiptClaim) } : {}),
       body: {
         ok: receiptClaim.processed,
         duplicate: true,
@@ -6786,6 +6811,7 @@ export const refreshDodoPayment = async ({
       await persistCaptureBeforeReject();
       return {
         httpStatus: reversalCheck.retryable ? 503 : 409,
+        reason: reversalCheck.lookupFailure,
         body: { ok: false, code: reversalCheck.reason || "dodo_refund_details_incomplete" },
       };
     }
@@ -6994,13 +7020,14 @@ export const refreshDodoPayment = async ({
     let refund = summary;
     if (refund.amount == null || !refund.currency) {
       try { refund = await retrieveDodoRefund(refund.refund_id); }
-      catch {
+      catch (error) {
         await persistCaptureBeforeReject();
-        return { httpStatus: 503, body: { ok: false, code: "dodo_refund_lookup_pending" } };
+        return { httpStatus: 503, reason: dodoLookupFailure("refund", error), body: { ok: false, code: "dodo_refund_lookup_pending" } };
       }
       if (refund.refund_id !== summary.refund_id || refund.payment_id !== payment.payment_id || refund.status !== "succeeded") {
         await persistCaptureBeforeReject();
-        return { httpStatus: 503, body: { ok: false, code: "dodo_refund_details_pending" } };
+        return { httpStatus: 503, ...(isDodoObject(refund, "refund_id") ? {} : { reason: "dodo_refund_lookup_response_invalid" }),
+          body: { ok: false, code: "dodo_refund_details_pending" } };
       }
       if (refund.amount == null || !refund.currency) {
         const reason = "dodo_refund_details_incomplete";
@@ -7073,7 +7100,7 @@ export const refreshDodoPayment = async ({
         captureAmountUpdates = getDodoCaptureAmountUpdates(record,
           { totalAmount: payment.total_amount, taxAmount: payment.tax });
         if (!Object.keys(captureAmountUpdates).length) break;
-        if (attempt === 2) return { httpStatus: 202, body: buildPublicStatusBody(record, { includeRefreshedHold }) };
+        if (attempt === 2) return { httpStatus: 202, reason: "payment_record_update_conflict", body: buildPublicStatusBody(record, { includeRefreshedHold }) };
       }
     }
   }
@@ -7100,10 +7127,12 @@ export const refreshDodoPayment = async ({
       client, record, payment, source, reason: `dodo_payment_${payment.status}`,
       loadCouponReservationHandlers, patchRecord: patchPaymentRecord, getNextPaymentRecoveryAt, buildPublicStatusBody, includeRefreshedHold,
     });
-    return { httpStatus: outcome.httpStatus, body: outcome.response };
+    return { httpStatus: outcome.httpStatus, reason: outcome.reason, body: outcome.response };
   }
   if (record.status === PAYMENT_STATUS_REFUNDED) {
-    return { httpStatus: record.refundRequiresBookingSync ? 503 : 200, body: buildPublicStatusBody(record, { includeRefreshedHold }) };
+    return { httpStatus: record.refundRequiresBookingSync ? 503 : 200,
+      ...(record.refundRequiresBookingSync ? { reason: "refund_requires_booking_sync" } : {}),
+      body: buildPublicStatusBody(record, { includeRefreshedHold }) };
   }
   if (disputed) {
     const webhook = source === "webhook";
@@ -7118,7 +7147,7 @@ export const refreshDodoPayment = async ({
       providerCaptureObserved: settledDodoPaymentState(payment) === "succeeded",
       providerData: { dodoCheckoutSessionId: payment.checkout_session_id,
         dodoPaymentId: payment.payment_id, verifiedDodoPayment: payment } });
-    return { httpStatus: finalized.httpStatus, body: finalized.response };
+    return { httpStatus: finalized.httpStatus, reason: finalized.reason, body: finalized.response };
   }
   if ([PAYMENT_STATUS_BOOKED, PAYMENT_STATUS_EMAIL_PARTIAL, PAYMENT_STATUS_REFUNDED].includes(record.status)) {
     return { httpStatus: 200, body: buildPublicStatusBody(record, { includeRefreshedHold }) };
@@ -7127,7 +7156,7 @@ export const refreshDodoPayment = async ({
     const result = await abandonStartedPaymentRecord({ client, record, reason: "dodo_checkout_expired",
       verifiedPriorPendingState: payment.status,
       extraTerminalSet: { providerPaymentState: "cancelled", providerPaymentId: payment.payment_id } });
-    return { httpStatus: result.httpStatus, body: buildPublicStatusBody(result.paymentRecord || record, { includeRefreshedHold }) };
+    return { httpStatus: result.httpStatus, reason: result.reason, body: buildPublicStatusBody(result.paymentRecord || record, { includeRefreshedHold }) };
   }
   if (source !== "webhook" && ALL_PENDING_AND_PARTIAL_DODO_STATES.has(String(payment.status || "").trim())) {
     await recordProviderPaymentState({
@@ -7138,7 +7167,8 @@ export const refreshDodoPayment = async ({
     });
     record = (await getPaymentRecordById(client, record._id)) || record;
   }
-  return { httpStatus: 202, body: { ...buildPublicStatusBody(record, { includeRefreshedHold }), providerPaymentState: payment.status } };
+  return { httpStatus: 202, reason: `dodo_payment_${payment.status}`,
+    body: { ...buildPublicStatusBody(record, { includeRefreshedHold }), providerPaymentState: payment.status } };
 };
 
 export const handleDodoWebhook = async ({ req, client = null, applyBookingRefund = null }) => {
@@ -7147,28 +7177,32 @@ export const handleDodoWebhook = async ({ req, client = null, applyBookingRefund
     event = unwrapDodoWebhook({ rawBody: String(req?.rawBody || ""), headers: req?.headers || {} });
   } catch (error) {
     return { httpStatus: error.retryable === false ? 409 : error.status === 503 ? 503 : 401,
+      reason: error.code || "dodo_webhook_verification_failed",
       body: { ok: false, error: error.retryable === false ? "Dodo webhook is not configured." : "Dodo webhook verification failed." } };
   }
   const eventId = String(req?.headers?.["webhook-id"] || "").trim();
-  if (!eventId) return { httpStatus: 401, body: { ok: false, error: "Missing webhook ID." } };
+  if (!eventId) return { httpStatus: 401, reason: "dodo_webhook_id_missing", body: { ok: false, error: "Missing webhook ID." } };
   if (!["payment.succeeded", "payment.failed", "payment.processing", "payment.cancelled", "refund.succeeded", "refund.failed"].includes(event.type) && !String(event.type).startsWith("dispute.")) {
     return { httpStatus: 200, body: { ok: true, ignored: true } };
   }
   const backend = client?.backend || await resolveWebhookBackend({ provider: "dodo", body: event });
   client ||= createPaymentBackendClient(backend);
   const paymentId = String(event.data?.payment_id || "");
-  if (!paymentId) return { httpStatus: 400, body: { ok: false, error: "Missing payment ID." } };
+  if (!paymentId) return { httpStatus: 400, reason: "dodo_payment_id_missing", body: { ok: false, error: "Missing payment ID." } };
   let payment;
   let record;
   try {
     payment = await retrieveDodoPayment(paymentId);
     record = await getPaymentRecordById(client, String(payment.metadata?.paymentRecordId || ""));
   } catch (error) {
-    if (error.retryable === false) return { httpStatus: 409, body: { ok: false, code: "dodo_configuration_unavailable", error: "Dodo Payments is not available in this environment." } };
-    return { httpStatus: 503, body: { ok: false, error: "Payment lookup is temporarily unavailable." } };
+    if (error.retryable === false) return { httpStatus: 409, reason: error.code || "dodo_configuration_unavailable", body: { ok: false, code: "dodo_configuration_unavailable", error: "Dodo Payments is not available in this environment." } };
+    return { httpStatus: 503, reason: payment === undefined ? dodoLookupFailure("payment", error)
+      : isDodoObject(payment, "payment_id") ? "payment_record_lookup_failed" : "dodo_payment_lookup_response_invalid",
+      body: { ok: false, error: "Payment lookup is temporarily unavailable." } };
   }
   if (payment.payment_id !== paymentId) {
-    return { httpStatus: 409, body: { ok: false, code: "dodo_payment_binding_mismatch" } };
+    return { httpStatus: 409, ...(isDodoObject(payment, "payment_id") ? {} : { reason: "dodo_payment_lookup_response_invalid" }),
+      body: { ok: false, code: "dodo_payment_binding_mismatch" } };
   }
   if (!record?._id || record.provider !== "dodo") return { httpStatus: 200, body: { ok: true, ignored: true } };
   if (!record.providerOrderId && payment.checkout_session_id) {
@@ -7184,6 +7218,7 @@ export const handleDodoWebhook = async ({ req, client = null, applyBookingRefund
     return { httpStatus: 409, body: { ok: false, code: "webhook_receipt_binding_mismatch" } };
   }
   if (!claim.acquired) return { httpStatus: claim.processed ? 200 : 503,
+    ...(!claim.processed ? { reason: webhookReceiptRetryReason(claim) } : {}),
     body: { ok: claim.processed, duplicate: true, processing: !claim.processed } };
   let result;
   try {
@@ -7200,7 +7235,7 @@ export const handleDodoWebhook = async ({ req, client = null, applyBookingRefund
     await completeWebhookReceipt({ client, receipt: claim.receipt, result });
     return result;
   } catch {
-    result = { httpStatus: 503, body: { ok: false, error: "Dodo webhook processing will be retried." } };
+    result = { httpStatus: 503, reason: "webhook_processing_exception", body: { ok: false, error: "Dodo webhook processing will be retried." } };
     await releaseWebhookReceiptForRetry({ client, receipt: claim.receipt, result });
     return result;
   }

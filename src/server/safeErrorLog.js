@@ -40,11 +40,19 @@ const safeEventValue = (value) => {
   return text && !EMAIL_LIKE.test(text) ? text : undefined;
 };
 
-export const logSafeEvent = (label, fields = {}) => {
+const safeEventLine = (label, fields = {}) => {
   const safe = {};
   for (const [key, value] of Object.entries(fields || {})) {
     const cleaned = SAFE_EVENT_KEY.test(key) ? safeEventValue(value) : undefined;
     if (cleaned !== undefined) safe[key] = cleaned;
   }
-  console.log(JSON.stringify({ event: cleanLabel(label, "event"), ...safe }));
+  return JSON.stringify({ event: cleanLabel(label, "event"), ...safe });
+};
+
+export const logSafeEvent = (label, fields = {}) => {
+  console.log(safeEventLine(label, fields));
+};
+
+export const logSafeWarnEvent = (label, fields = {}) => {
+  console.warn(safeEventLine(label, fields));
 };

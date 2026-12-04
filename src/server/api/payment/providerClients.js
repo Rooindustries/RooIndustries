@@ -491,12 +491,14 @@ export const verifyRazorpayPayment = async ({
   }
 };
 
-export const verifyRazorpayWebhookSignature = ({
+export const getRazorpayWebhookSignatureFailure = ({
   rawBody,
   signature,
   secret = env("RAZORPAY_WEBHOOK_SECRET"),
 }) => {
-  if (!rawBody || !signature || !secret) return false;
+  if (!secret) return "razorpay_webhook_not_configured";
+  if (!signature) return "razorpay_webhook_signature_missing";
+  if (!rawBody) return "razorpay_webhook_body_missing";
   const expected = crypto
     .createHmac("sha256", secret)
     .update(rawBody)
@@ -504,8 +506,13 @@ export const verifyRazorpayWebhookSignature = ({
   const providedBuffer = Buffer.from(String(signature));
   const expectedBuffer = Buffer.from(expected);
   return providedBuffer.length === expectedBuffer.length &&
-    crypto.timingSafeEqual(providedBuffer, expectedBuffer);
+    crypto.timingSafeEqual(providedBuffer, expectedBuffer)
+    ? ""
+    : "razorpay_webhook_signature_invalid";
 };
+
+export const verifyRazorpayWebhookSignature = (input) =>
+  !getRazorpayWebhookSignatureFailure(input);
 
 export const getPayPalToken = async () => {
   const runtimePolicy = resolvePaymentRuntimePolicy();
@@ -868,8 +875,11 @@ export const verifyPayPalWebhookSignature = async ({
   headers = {},
   webhookId = env("PAYPAL_WEBHOOK_ID"),
 }) => {
-  if (!rawBody || !webhookId) {
+  if (!webhookId) {
     return { ok: false, reason: "paypal_webhook_not_configured" };
+  }
+  if (!rawBody) {
+    return { ok: false, error: "paypal_webhook_not_configured", reason: "paypal_webhook_body_missing" };
   }
 
   const transmissionId = String(
@@ -942,7 +952,8 @@ export const verifyPayPalWebhookSignature = async ({
   try {
     data = await response.json();
   } catch {
-    return { ok: false, retryable: true, reason: "paypal_webhook_verify_exception" };
+    return { ok: false, retryable: true, error: "paypal_webhook_verify_exception",
+      reason: response.ok ? "paypal_webhook_verify_response_invalid" : `paypal_webhook_verify_failed_${response.status}` };
   }
   if (!response.ok) {
     return { ok: false, retryable: [401, 403, 429].includes(response.status) || response.status >= 500,
