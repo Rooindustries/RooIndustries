@@ -11,12 +11,14 @@ const windowMs = 60 * 60 * 60 * 1000;
 const keptMs = 182 * 24 * 60 * 60 * 1000;
 const runMs = 300000;
 const windows = Math.ceil(keptMs / windowMs) + 1;
-const parkedAt = () => new Date(Date.now() - 2 * keptMs).toISOString();
+const realNow = Date.now;
+const parkedAt = () => new Date(realNow() - 2 * keptMs).toISOString();
 const payments = [];
 const running = new Map();
 let interleaved = null;
 let deliveries = 0;
 let seeded = 0;
+let pinned = 0;
 const catchUpFailures = [];
 const logError = console.error;
 console.error = (label, metadata, ...rest) => {
@@ -94,16 +96,16 @@ const operations = {
   recoveryDue: id => commerce.patch(id).set({ nextRecoveryAt: new Date(Date.now() - 60000).toISOString() }).commit(),
   reconcile: () => fixture.post('/api/payment/reconcile', {}, 'fixture-only-cron'),
   async readNext(paymentRecordIds) {
-    if (runMs - (Date.now() % runMs) < 20000) await new Promise(resolve => setTimeout(resolve, runMs - (Date.now() % runMs) + 1000));
-    const now = Date.now();
-    const bucket = Math.floor(now / windowMs) - (Math.floor(now / runMs) % windows);
+    const at = Math.floor(realNow() / runMs) * runMs + runMs / 2;
+    const bucket = Math.floor(at / windowMs) - (Math.floor(at / runMs) % windows);
     const read = new Date(bucket * windowMs + 60000).toISOString();
     await park(paymentRecordIds);
     for (const id of paymentRecordIds) {
       const record = await commerce.getDocument(id);
-      const updatedAt = record.updatedAt > parkedAt() ? record.updatedAt : new Date(now).toISOString();
+      const updatedAt = record.updatedAt > parkedAt() ? record.updatedAt : new Date(at).toISOString();
       if (record.createdAt !== read || record.updatedAt !== updatedAt) await commerce.patch(id).set({ createdAt: read, updatedAt }).commit();
     }
+    return at;
   },
   park,
   runReading(ago, oldest = false) {
@@ -124,16 +126,19 @@ const operations = {
     return { first: at, second: at + pass, createdAt: new Date(bucket * windowMs + 60000).toISOString() };
   },
   async reconcileAt(at) {
-    const realNow = Date.now;
     const began = realNow();
+    pinned += 1;
     Date.now = () => at + realNow() - began;
     try {
       return await operations.reconcile();
     } finally {
-      Date.now = realNow;
+      pinned -= 1;
+      if (!pinned) Date.now = realNow;
     }
   },
-  begin(key, method, ...args) { running.set(key, operations[method](...args)); },
+  begin(key, method, ...args) {
+    running.set(key, (async () => operations[method](...args))().then(value => ({ value }), error => ({ error })));
+  },
   interleave(id, marker, steps) {
     interleaved = null;
     fixture.setRequestHook(async (phase, request) => {
@@ -146,9 +151,10 @@ const operations = {
   },
   interleaved: () => interleaved,
   async end(key) {
-    const result = await running.get(key);
+    const { value, error } = await running.get(key);
     running.delete(key);
-    return result;
+    if (error) throw error;
+    return value;
   },
   holdPayPal: path => paypalApi.hold(path),
   heldPayPal: path => paypalApi.held(path),

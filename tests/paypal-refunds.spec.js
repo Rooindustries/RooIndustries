@@ -26,8 +26,8 @@ const stored = ({ _rev, _updatedAt, ...fields }) => fields;
 const day = 24 * 60 * 60 * 1000;
 const iso = time => new Date(time).toISOString();
 const catchUp = async (native, payments, expected) => {
-  await native('readNext', payments.map(payment => payment.paymentRecordId));
-  const response = await native('reconcile');
+  const at = await native('readNext', payments.map(payment => payment.paymentRecordId));
+  const response = await native('reconcileAt', at);
   expect(response).toMatchObject({ status: 200, body: { ok: true, summary: { paypalRefundCatchUp: expected } } });
   return response;
 };
@@ -80,11 +80,11 @@ test('a refund the webhook already applied is read again by reconcile and left e
   const payment = await native('book');
   await native('refundInPayPal', payment.orderId, refund('REFUNDWEBHOOK', '10.00'));
   expect((await native('paypalWebhook', 'PAYMENT.CAPTURE.REFUNDED', delivered(payment, refund('REFUNDWEBHOOK', '10.00')))).status).toBe(200);
-  await native('readNext', [payment.paymentRecordId]);
+  const at = await native('readNext', [payment.paymentRecordId]);
   const applied = await native('state', payment);
   expect(applied.booking).toMatchObject({ refundStatus: 'partial', refundedAmount: 10, processedRefundIds: ['REFUNDWEBHOOK'] });
   const reads = await native('paypalReads', `/v2/checkout/orders/${payment.orderId}`);
-  expect((await native('reconcile')).body.summary.paypalRefundCatchUp).toEqual({ checked: 1, applied: 0, failed: 0 });
+  expect((await native('reconcileAt', at)).body.summary.paypalRefundCatchUp).toEqual({ checked: 1, applied: 0, failed: 0 });
   expect(await native('paypalReads', `/v2/checkout/orders/${payment.orderId}`)).toBe(reads + 1);
   expect(await native('state', payment)).toEqual(applied);
 });
@@ -95,9 +95,9 @@ test('a refund the webhook applies while the catch-up reads PayPal, or after it,
   const path = `/v2/checkout/orders/${webhookFirst.orderId}`;
   const first = refund('REFUNDRACEWEBHOOK', '10.00');
   await native('refundInPayPal', webhookFirst.orderId, first);
-  await native('readNext', [webhookFirst.paymentRecordId]);
+  const at = await native('readNext', [webhookFirst.paymentRecordId]);
   await native('holdPayPal', path);
-  await native('begin', 'catch-up', 'reconcile');
+  await native('begin', 'catch-up', 'reconcileAt', at);
   await native('heldPayPal', path);
   expect((await native('paypalWebhook', 'PAYMENT.CAPTURE.REFUNDED', delivered(webhookFirst, first))).status).toBe(200);
   const applied = await native('state', webhookFirst);
@@ -121,10 +121,10 @@ test('a refund the webhook and the catch-up both read before either writes is wr
   const webhookLoses = await native('book');
   const lost = refund('REFUNDCONFLICTCATCHUP', '10.00');
   await native('refundInPayPal', catchUpLoses.orderId, lost);
-  await native('readNext', [catchUpLoses.paymentRecordId]);
+  let at = await native('readNext', [catchUpLoses.paymentRecordId]);
   await native('interleave', catchUpLoses.paymentRecordId, 'provider_refund_snapshot',
     [['paypalWebhook', 'PAYMENT.CAPTURE.REFUNDED', delivered(catchUpLoses, lost)], ['state', catchUpLoses]]);
-  expect((await native('reconcile')).body.summary.paypalRefundCatchUp).toEqual({ checked: 1, applied: 0, failed: 0 });
+  expect((await native('reconcileAt', at)).body.summary.paypalRefundCatchUp).toEqual({ checked: 1, applied: 0, failed: 0 });
   const [webhook, applied] = await native('interleaved');
   expect(webhook.status).toBe(200);
   expect(applied.payment.refunds).toEqual([expect.objectContaining({ providerRefundId: 'REFUNDCONFLICTCATCHUP',
@@ -132,8 +132,8 @@ test('a refund the webhook and the catch-up both read before either writes is wr
   expect(await native('state', catchUpLoses)).toEqual(applied);
   const won = refund('REFUNDCONFLICTWEBHOOK', '10.00');
   await native('refundInPayPal', webhookLoses.orderId, won);
-  await native('readNext', [webhookLoses.paymentRecordId]);
-  await native('interleave', webhookLoses.paymentRecordId, 'PAYMENT.CAPTURE.REFUNDED', [['reconcile'], ['state', webhookLoses]]);
+  at = await native('readNext', [webhookLoses.paymentRecordId]);
+  await native('interleave', webhookLoses.paymentRecordId, 'PAYMENT.CAPTURE.REFUNDED', [['reconcileAt', at], ['state', webhookLoses]]);
   expect((await native('paypalWebhook', 'PAYMENT.CAPTURE.REFUNDED', delivered(webhookLoses, won))).status).toBe(200);
   const [reconciled, caughtUp] = await native('interleaved');
   expect(reconciled.body.summary.paypalRefundCatchUp).toEqual({ checked: 1, applied: 1, failed: 0 });
@@ -146,9 +146,9 @@ test('one catch-up run makes the same two PayPal requests however many refunds t
   const payment = await native('book');
   await native('forgetBookingDetails', payment.paymentRecordId);
   for (let index = 1; index <= 10; index += 1) await native('refundInPayPal', payment.orderId, refund(`REFUNDMANY${index}`, '1.00'));
-  await native('readNext', [payment.paymentRecordId]);
+  const at = await native('readNext', [payment.paymentRecordId]);
   const count = await native('paypalRequestCount');
-  expect((await native('reconcile')).body.summary.paypalRefundCatchUp).toEqual({ checked: 1, applied: 10, failed: 0 });
+  expect((await native('reconcileAt', at)).body.summary.paypalRefundCatchUp).toEqual({ checked: 1, applied: 10, failed: 0 });
   expect((await native('paypalRequestsSince', count)).sort()).toEqual([`GET /v2/checkout/orders/${payment.orderId}`, 'POST /v1/oauth2/token']);
   expect((await native('state', payment)).booking).toMatchObject({ refundStatus: 'partial', refundedAmount: 10 });
 });
@@ -196,9 +196,9 @@ test('a PayPal outage during the catch-up leaves the payment untouched and the n
   await native('refundInPayPal', payment.orderId, refund('REFUNDOUTAGE', payment.amount));
   await native('setOutage', true);
   try {
-    await native('readNext', [payment.paymentRecordId]);
+    const at = await native('readNext', [payment.paymentRecordId]);
     const untouched = await native('state', payment);
-    const response = await native('reconcile');
+    const response = await native('reconcileAt', at);
     expect(response).toMatchObject({ status: 200, body: { ok: true,
       summary: { paypalRefundCatchUp: { checked: 1, applied: 0, failed: 1 }, reconcileRunCompleted: true } } });
     expect(response.body.summary).toMatchObject({ failed: 0, paymentSessions: { failed: 0 } });
@@ -215,16 +215,16 @@ test('a refund on a booked PayPal payment with no stored capture id is caught up
   const bound = await native('book');
   await native('forgetCapture', payment.paymentRecordId);
   await native('patchPayment', bound.paymentRecordId, { providerPaymentId: 'CAPTUREELSEWHERE' });
-  await native('readNext', [payment.paymentRecordId]);
+  let at = await native('readNext', [payment.paymentRecordId]);
   const booked = await native('state', payment);
   expect(booked.payment.providerPaymentId ?? '').toBe('');
-  expect((await native('reconcile')).body.summary.paypalRefundCatchUp).toEqual({ checked: 1, applied: 0, failed: 0 });
+  expect((await native('reconcileAt', at)).body.summary.paypalRefundCatchUp).toEqual({ checked: 1, applied: 0, failed: 0 });
   expect(await native('state', payment)).toEqual(booked);
   await native('refundInPayPal', payment.orderId, refund('REFUNDNOCAPTURE', payment.amount));
   await native('refundInPayPal', bound.orderId, refund('REFUNDBOUNDELSEWHERE', bound.amount));
-  await native('readNext', [payment.paymentRecordId, bound.paymentRecordId]);
+  at = await native('readNext', [payment.paymentRecordId, bound.paymentRecordId]);
   const elsewhere = await native('state', bound);
-  expect((await native('reconcile')).body.summary.paypalRefundCatchUp).toEqual({ checked: 2, applied: 1, failed: 1 });
+  expect((await native('reconcileAt', at)).body.summary.paypalRefundCatchUp).toEqual({ checked: 2, applied: 1, failed: 1 });
   expect((await native('catchUpFailures')).at(-1)).toBe('paypal_payment_id_mismatch');
   expect(await native('state', bound)).toEqual(elsewhere);
   const refunded = await native('state', payment);
@@ -239,9 +239,9 @@ test('a refund on a booked PayPal payment with no stored capture id is caught up
 test('a capture PayPal reports as refunded with no refund entry to apply is counted and logged as a catch-up failure', async ({ native }) => {
   const payment = await native('book');
   await native('markRefundedInPayPal', payment.orderId);
-  await native('readNext', [payment.paymentRecordId]);
+  const at = await native('readNext', [payment.paymentRecordId]);
   const untouched = await native('state', payment);
-  expect(await native('reconcile')).toMatchObject({ status: 200, body: { ok: true,
+  expect(await native('reconcileAt', at)).toMatchObject({ status: 200, body: { ok: true,
     summary: { paypalRefundCatchUp: { checked: 1, applied: 0, failed: 1 }, reconcileRunCompleted: true } } });
   expect((await native('catchUpFailures')).at(-1)).toBe('paypal_refund_entry_missing');
   expect(await native('state', payment)).toEqual(untouched);
@@ -253,6 +253,7 @@ test('a PayPal dispute marks the booking while open and reverses the creator com
   await native('setDispute', dispute(payment, 'PP-D-LOST', 'WAITING_FOR_SELLER_RESPONSE'));
   expect(await native('paypalWebhook', 'CUSTOMER.DISPUTE.CREATED', { dispute_id: 'PP-D-LOST', status: 'WAITING_FOR_SELLER_RESPONSE' }))
     .toMatchObject({ status: 200, body: { ok: true, status: 'needs_recovery' } });
+  expect(await native('paypalReads', '/v1/customer/disputes/PP-D-LOST')).toBe(1);
   let open = await native('state', payment);
   expect(open.booking).toMatchObject({ status: 'pending', dodoDisputeActive: true, commissionAmount: 0,
     paymentVerificationState: 'disputed', dodoDisputeBookingStatus: 'captured' });
@@ -407,6 +408,22 @@ for (const [stamp, older, newer] of [['the same second', '2026-12-01T10:05:00Z',
   });
 }
 
+test('a PayPal dispute snapshot stamped with the same instant written another way applies after one dispute read', async ({ native }) => {
+  const payment = await native('book');
+  const id = `PP-D-SAME-${payment.captureId}`;
+  const path = `/v1/customer/disputes/${id}`;
+  const deliver = eventType => native('paypalWebhook', eventType, { dispute_id: id });
+  await native('setDispute', { ...dispute(payment, id, 'UNDER_REVIEW'), update_time: '2026-05-01T00:00:00.10Z' });
+  expect((await deliver('CUSTOMER.DISPUTE.CREATED')).status).toBe(200);
+  expect(await native('paypalReads', path)).toBe(1);
+  await native('setDispute', { ...dispute(payment, id, 'UNDER_REVIEW'), update_time: '2026-05-01T01:00:00.100+01:00' });
+  expect((await deliver('CUSTOMER.DISPUTE.UPDATED')).status).toBe(200);
+  expect(await native('paypalReads', path)).toBe(2);
+  const held = await native('state', payment);
+  expect(held.booking).toMatchObject({ status: 'pending', dodoDisputeActive: true, commissionAmount: 0 });
+  expect(held.payment.dodoDisputes).toEqual([expect.objectContaining({ status: 'UNDER_REVIEW', updatedAt: '2026-05-01T01:00:00.100+01:00' })]);
+});
+
 test('two PayPal dispute deliveries that both read the payment before either writes keep the newer snapshot, whichever writes first', async ({ native }) => {
   const olderLoses = await native('book');
   const newerLoses = await native('book');
@@ -508,9 +525,9 @@ test('a lost PayPal dispute and its reversal settle the booking once in either o
       refunds: [expect.objectContaining({ providerRefundId: `REVERSAL${payment.captureId}`, reversed: true, status: 'processed' })] });
     expect(settled).toMatchObject({ lock: { status: 'released' }, coupon: { timesUsed: 3 }, referral: { successfulReferrals: 5 } });
   }
-  await native('readNext', [disputeFirst.paymentRecordId, reversalFirst.paymentRecordId]);
+  const at = await native('readNext', [disputeFirst.paymentRecordId, reversalFirst.paymentRecordId]);
   const before = [await native('state', disputeFirst), await native('state', reversalFirst)];
-  expect((await native('reconcile')).body.summary.paypalRefundCatchUp).toEqual({ checked: 0, applied: 0, failed: 0 });
+  expect((await native('reconcileAt', at)).body.summary.paypalRefundCatchUp).toEqual({ checked: 0, applied: 0, failed: 0 });
   expect([await native('state', disputeFirst), await native('state', reversalFirst)]).toEqual(before);
 });
 

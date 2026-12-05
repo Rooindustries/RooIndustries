@@ -54,6 +54,7 @@ export default async function handler(req, res) {
 
 
   if (scope === "mirror-only" || scope === "parity-only") return res.status(200).json({ok:true,skipped:true,reason:"retired"});
+  const startedAt = Date.now();
   const policy = resolveSupabaseRuntimePolicy();
   const socialAuthEnabled = ["1","true","yes","on"].includes(
     String(process.env.SUPABASE_SOCIAL_AUTH_ENABLED || "").trim().toLowerCase()
@@ -96,7 +97,7 @@ export default async function handler(req, res) {
     duty("bookingPaidEvents",() => reportBookingPaidEvents()),
     duty("contactMessages",(deadline) => retryContactMessages({limit:20,deadline})),
     duty("emailOnlyRecovery",async () => ({supabase:await reconcileBookingEmailDispatches({client:client || createPaymentBackendClient("supabase")})})),
-    duty("paypalRefundCatchUp",() => catchUpPayPalRefunds({client:client || createPaymentBackendClient("supabase")})),
+    duty("paypalRefundCatchUp",() => catchUpPayPalRefunds({client:client || createPaymentBackendClient("supabase"),now:startedAt})),
     duty("commerceMetricsCleaned",async () => {
       const result=await createSupabaseAdminClient().rpc("roo_cleanup_commerce_metrics",{});if(result.error)throw result.error;return Number(result.data || 0);
     }),

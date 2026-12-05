@@ -5828,12 +5828,11 @@ const PAYPAL_CATCH_UP_MS = 182 * 24 * 60 * 60 * 1000;
 const PAYPAL_CATCH_UP_WINDOW_MS = 60 * 60 * 60 * 1000;
 const PAYPAL_CATCH_UP_READS = 5;
 
-export const catchUpPayPalRefunds = async ({ client }) => {
+export const catchUpPayPalRefunds = async ({ client, now }) => {
   if (resolvePaymentProviders()?.paypal?.enabled !== true) return { skipped: true };
   const backend = resolveStoreBackend(client.backend);
   const policy = resolveSupabaseRuntimePolicy();
   const currentGeneration = Math.max(0, Number(policy.commerceFailoverGeneration) || 0);
-  const now = Date.now();
   const run = Math.floor(now / 300000);
   const windows = Math.ceil(PAYPAL_CATCH_UP_MS / PAYPAL_CATCH_UP_WINDOW_MS) + 1;
   const bucket = Math.floor(now / PAYPAL_CATCH_UP_WINDOW_MS) - (run % windows);
@@ -6677,7 +6676,7 @@ const disputeSnapshotOrder = (stored, incoming) => {
   const [was, now] = [stored.updatedAt, incoming.updatedAt].map(payPalTime);
   const order = was && now
     ? Math.sign(now.at - was.at) || (now.fraction > was.fraction) - (now.fraction < was.fraction) : NaN;
-  return order === 0 && Object.entries(incoming).some(([key, value]) => stored[key] !== value) ? NaN : order;
+  return order === 0 && Object.entries(incoming).some(([key, value]) => key !== "updatedAt" && stored[key] !== value) ? NaN : order;
 };
 
 const processPayPalDispute = async ({ client, disputeId }) => {
