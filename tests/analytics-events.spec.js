@@ -243,18 +243,23 @@ test("a checkout count that never loads holds Razorpay back no longer than the w
 });
 
 for (const [choice, chooseCookies] of [["declined", declineCookies], ["accepted", acceptCookies]]) {
-  for (const { name, prepare, run } of checkoutStartCases) {
+  for (const { name, prepare, run, choiceSaved } of checkoutStartCases) {
     test(`checkout_started fires exactly once when ${name}, cookies ${choice}`, async ({
       page, flow, vercel, baseURL, posthog,
     }) => {
       await prepare(page);
       await page.goto("/packages");
-      await chooseCookies(page);
+      if (choice === "accepted" && !choiceSaved) {
+        await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
+        await expect(banner(page)).toBeVisible();
+      } else {
+        await chooseCookies(page);
+      }
       await run(page, flow, baseURL);
       const started = events(vercel, "checkout_started");
       expect(started).toHaveLength(1);
       expect(started[0].payload.data).toMatchObject({ package_slug: "overhaul", provider: "dodo", value: 84.99 });
-      if (choice === "declined") {
+      if (choice === "declined" || !choiceSaved) {
         expect(posthog.requests).toEqual([]);
         return;
       }

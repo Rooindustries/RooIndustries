@@ -1,4 +1,4 @@
-import { CONSENT_KEY, DECLINED_KEY, STORAGES } from "./consentSignals";
+import { CONSENT_KEY, DECLINED_KEY, declinedSince, offPending, offStamp } from "./consentSignals";
 import { CHOICES, keepUnsaved, readConsent } from "./consentChoice";
 import { normalizeLinkReferral } from "./refShape.js";
 import { pageFrozen, pageHidden, requestLockWhileShown, runWhileShown, whenShown } from "./lockWhileShown";
@@ -26,6 +26,8 @@ let releasePresence = null;
 let channel = null;
 let syncWired = false;
 let thawQueued = false;
+let choicesRequested = 0;
+let choicesInFlight = 0;
 const handlers = new Set();
 const contributed = new Map();
 
@@ -312,8 +314,15 @@ const restoreEpochRaw = (prevRaw) => {
   } catch {}
 };
 
+const settleOffChoice = () => {
+  try {
+    if (offStamp() > 0) window.localStorage.setItem(DECLINED_KEY, -offStamp());
+  } catch {}
+};
+
 const commitSharedTransition = (target) => {
   const goal = CHOICES.has(target) ? target : "unset";
+  if (goal === "granted") settleOffChoice();
   const cur = readEpoch();
   if (readLiveSharedConsent() === goal) {
     return { ok: true, changed: false, epoch: cur, goal };
@@ -643,16 +652,12 @@ export const readStoredAttribution = () => {
   if (typeof window === "undefined") return memory;
   const overlay =
     mergeAttributionMonotonic(pendingWrite, unsavedFallback) || pendingWrite || unsavedFallback;
-  if (!cookiesAllowed()) {
-    const session = readSessionRaw();
-    return mergeAttributionMonotonic(session, overlay) || session || overlay || memory;
-  }
   const cookies = readCookiesRaw();
   const session = readSessionRaw();
   const stored = session
     ? mergeAttributionMonotonic(cookies, session) || cookies || session
     : cookies;
-  if (session || unsavedFallback) {
+  if (cookiesAllowed() && (session || unsavedFallback)) {
     runQueueThawPromotion(rememberMerged);
   }
   return mergeAttributionMonotonic(stored, overlay) || stored || overlay || memory;
@@ -689,7 +694,7 @@ export const storeAttributionForConsent = () => {
   if (typeof window === "undefined") return;
   ensureAttributionSync();
   if (!cookiesAllowed()) {
-    if (!ALL_COOKIES.some((name) => readCookie(name))) return;
+    if (!ALL_COOKIES.some((name) => readCookie(name)) || (offPending() && readLiveSharedConsent() === "granted")) return;
     const runUnlockedClear = () => {
       if (cookiesAllowed()) return;
       const cookies = readCookiesRaw();
@@ -744,45 +749,52 @@ export const storeAttributionForConsent = () => {
   }
 };
 
-export const runConsentTransition = (target, announce) => {
+export const choiceInFlight = () => choicesInFlight > 0;
+
+export const readTabChoice = () => {
+  try {
+    return window.sessionStorage.getItem(CONSENT_KEY);
+  } catch {
+    return null;
+  }
+};
+
+const keepInTab = (value) => {
+  try {
+    window.sessionStorage.setItem(CONSENT_KEY, value);
+  } catch {}
+  keepUnsaved(value);
+};
+
+export const runConsentTransition = (target, announce, inTab) => {
   ensureAttributionSync();
-  const keepDecline = () => {
-    const now = String(Date.now());
-    for (const storage of STORAGES) {
-      try {
-        window[storage].setItem(DECLINED_KEY, now);
-      } catch {}
-    }
-  };
+  const request = ++choicesRequested;
+  const latest = () => request === choicesRequested;
+  const live = () => (inTab ? readTabChoice() : readLiveSharedConsent()) === target;
+  const seen = declinedSince();
+  const sharedAtClick = readLiveSharedConsent();
   const localFallback = (merged = null, deferCookieRemoval = false) => {
-    if (target !== "granted") keepDecline();
-    try {
-      if (CHOICES.has(target)) {
-        window.sessionStorage.setItem(CONSENT_KEY, target);
-      } else {
-        window.sessionStorage.removeItem(CONSENT_KEY);
-      }
-    } catch {}
-    keepUnsaved(target);
-    if (target !== "granted") {
-      if (merged) {
-        saveSessionOrFallback(merged);
-      }
-      if (deferCookieRemoval) {
-        removeCookies(["_fbp", "_fbc"]);
-      } else {
-        removeCookies();
-      }
+    if (target === "granted") return announce(readConsent());
+    if (latest()) keepInTab(target);
+    if (merged) {
+      saveSessionOrFallback(merged);
+    }
+    if (deferCookieRemoval) {
+      removeCookies(["_fbp", "_fbc"]);
+    } else {
+      removeCookies();
     }
     if (!deferCookieRemoval) {
       announce(target);
     }
   };
-  const clearLocalOverride = (targetChoice = "") => {
-    try {
-      window.sessionStorage.removeItem(CONSENT_KEY);
-    } catch {}
-    keepUnsaved(targetChoice);
+  const clearLocalOverride = () => {
+    if (latest() || readTabChoice() === target) {
+      try {
+        window.sessionStorage.removeItem(CONSENT_KEY);
+      } catch {}
+    }
+    if (latest()) keepUnsaved(target);
   };
   const promoteGrantedAttribution = (replies = []) => {
     let merged = mergeAttributionMonotonic(readCookiesRaw(), readSessionRaw());
@@ -820,8 +832,7 @@ export const runConsentTransition = (target, announce) => {
         merged,
       };
     }
-    keepDecline();
-    clearLocalOverride(target);
+    clearLocalOverride();
     if (merged) {
       saveSessionOrFallback(merged);
     }
@@ -842,7 +853,7 @@ export const runConsentTransition = (target, announce) => {
         localFallback();
         return;
       }
-      clearLocalOverride("granted");
+      clearLocalOverride();
       if (
         cookiesAllowed() &&
         (stage.changed || readSessionRaw() || pendingWrite || unsavedFallback || memory)
@@ -872,6 +883,10 @@ export const runConsentTransition = (target, announce) => {
     runUnlocked();
     return undefined;
   };
+  choicesInFlight += 1;
+  const settled = () => {
+    choicesInFlight -= 1;
+  };
 
   if (target === "granted") {
     return withLock(
@@ -881,12 +896,17 @@ export const runConsentTransition = (target, announce) => {
           STATE_LOCK,
           () => {
             started = true;
+            const shared = readLiveSharedConsent();
+            if (declinedSince() !== seen || (shared !== "granted" && shared !== sharedAtClick)) {
+              announce(readConsent());
+              return null;
+            }
             const next = commitSharedTransition("granted");
             if (!next.ok) {
               localFallback();
               return next;
             }
-            clearLocalOverride("granted");
+            clearLocalOverride();
             return next;
           },
           fallbackIfNotStarted,
@@ -943,7 +963,7 @@ export const runConsentTransition = (target, announce) => {
       fallbackIfNotStarted,
     ).catch((error) => {
       if (error === pageHidden) return whenShown().then(() => announce(readConsent()));
-    });
+    }).finally(settled);
   }
 
   return runWhileShown(() => withLock(
@@ -953,7 +973,9 @@ export const runConsentTransition = (target, announce) => {
         STATE_LOCK,
         () => {
           started = true;
-          return applyDecline(true);
+          if (live()) return applyDecline(true);
+          announce(readConsent());
+          return null;
         },
         fallbackIfNotStarted,
       );
@@ -963,5 +985,5 @@ export const runConsentTransition = (target, announce) => {
       announce(target);
     },
     fallbackIfNotStarted,
-  )).catch(() => {});
+  )).catch(() => {}).finally(settled);
 };
