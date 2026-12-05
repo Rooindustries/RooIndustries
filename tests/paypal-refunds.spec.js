@@ -116,6 +116,32 @@ test('a refund the webhook applies while the catch-up reads PayPal, or after it,
   expect(await native('state', catchUpFirst)).toEqual(caughtUp);
 });
 
+test('a refund the webhook and the catch-up both read before either writes is written once, whichever writes first', async ({ native }) => {
+  const catchUpLoses = await native('book');
+  const webhookLoses = await native('book');
+  const lost = refund('REFUNDCONFLICTCATCHUP', '10.00');
+  await native('refundInPayPal', catchUpLoses.orderId, lost);
+  await native('readNext', [catchUpLoses.paymentRecordId]);
+  await native('interleave', catchUpLoses.paymentRecordId, 'provider_refund_snapshot',
+    [['paypalWebhook', 'PAYMENT.CAPTURE.REFUNDED', delivered(catchUpLoses, lost)], ['state', catchUpLoses]]);
+  expect((await native('reconcile')).body.summary.paypalRefundCatchUp).toEqual({ checked: 1, applied: 0, failed: 0 });
+  const [webhook, applied] = await native('interleaved');
+  expect(webhook.status).toBe(200);
+  expect(applied.payment.refunds).toEqual([expect.objectContaining({ providerRefundId: 'REFUNDCONFLICTCATCHUP',
+    eventType: 'PAYMENT.CAPTURE.REFUNDED', status: 'processed' })]);
+  expect(await native('state', catchUpLoses)).toEqual(applied);
+  const won = refund('REFUNDCONFLICTWEBHOOK', '10.00');
+  await native('refundInPayPal', webhookLoses.orderId, won);
+  await native('readNext', [webhookLoses.paymentRecordId]);
+  await native('interleave', webhookLoses.paymentRecordId, 'PAYMENT.CAPTURE.REFUNDED', [['reconcile'], ['state', webhookLoses]]);
+  expect((await native('paypalWebhook', 'PAYMENT.CAPTURE.REFUNDED', delivered(webhookLoses, won))).status).toBe(200);
+  const [reconciled, caughtUp] = await native('interleaved');
+  expect(reconciled.body.summary.paypalRefundCatchUp).toEqual({ checked: 1, applied: 1, failed: 0 });
+  expect(caughtUp.payment.refunds).toEqual([expect.objectContaining({ providerRefundId: 'REFUNDCONFLICTWEBHOOK',
+    eventType: 'provider_refund_snapshot', status: 'processed' })]);
+  expect(await native('state', webhookLoses)).toEqual(caughtUp);
+});
+
 test('one catch-up run makes the same two PayPal requests however many refunds the order returns', async ({ native }) => {
   const payment = await native('book');
   await native('forgetBookingDetails', payment.paymentRecordId);
@@ -146,15 +172,21 @@ test('a payment is read while PayPal still allows its refunds, however long afte
   const late = await native('book');
   await native('refundInPayPal', near.orderId, refund('REFUNDNEAREDGE', '5.00'));
   await native('refundInPayPal', late.orderId, refund('REFUNDLATECAPTURE', '5.00'));
+  const margin = await native('book');
+  await native('refundInPayPal', margin.orderId, refund('REFUNDMARGIN', '5.00'));
   const nearAt = await native('runReading', 180 * day + 60000);
   await native('park', []);
   await native('patchPayment', near.paymentRecordId, { createdAt: iso(nearAt - 180 * day - 60000), updatedAt: iso(nearAt - 180 * day + 60000) });
   expect((await native('reconcileAt', nearAt)).body.summary.paypalRefundCatchUp).toEqual({ checked: 1, applied: 1, failed: 0 });
+  const marginAt = await native('runReading', 181 * day + 60000);
+  await native('park', []);
+  await native('patchPayment', margin.paymentRecordId, { createdAt: iso(marginAt - 181 * day - 60000), updatedAt: iso(marginAt - 181 * day) });
+  expect((await native('reconcileAt', marginAt)).body.summary.paypalRefundCatchUp).toEqual({ checked: 1, applied: 1, failed: 0 });
   const lateAt = await native('runReading', 0, true);
   await native('park', []);
   await native('patchPayment', late.paymentRecordId, { createdAt: iso(lateAt - 400 * day), updatedAt: iso(lateAt - 100 * day) });
   expect((await native('reconcileAt', lateAt)).body.summary.paypalRefundCatchUp).toEqual({ checked: 1, applied: 1, failed: 0 });
-  for (const payment of [near, late]) {
+  for (const payment of [near, margin, late]) {
     expect((await native('state', payment)).booking).toMatchObject({ refundStatus: 'partial', refundedAmount: 5 });
   }
 });
@@ -348,6 +380,69 @@ test('an older PayPal dispute snapshot that lands after a newer one changes noth
   expect(reopened.payment).toMatchObject({ status: 'needs_recovery', dodoDisputeActive: true, recoveryReason: 'paypal_payment_disputed' });
 });
 
+for (const [stamp, older, newer] of [['the same second', '2026-12-01T10:05:00Z', '2026-12-01T10:05:00Z'],
+  ['the same millisecond', '2026-12-01T10:05:00.005101Z', '2026-12-01T10:05:00.005901Z']]) {
+  test(`an older PayPal dispute snapshot stamped in ${stamp} as the newer one changes nothing`, async ({ native }) => {
+    const payment = await native('book');
+    const booked = await native('state', payment);
+    const id = `PP-D-TIE-${payment.captureId}`;
+    const path = `/v1/customer/disputes/${id}`;
+    const deliver = eventType => native('paypalWebhook', eventType, { dispute_id: id });
+    await native('setDispute', dispute(payment, id, 'OPEN', '', 1));
+    expect((await deliver('CUSTOMER.DISPUTE.CREATED')).status).toBe(200);
+    await native('setDispute', { ...dispute(payment, id, 'UNDER_REVIEW'), update_time: older });
+    await native('holdPayPal', path);
+    await native('begin', 'tie', 'paypalWebhook', 'CUSTOMER.DISPUTE.UPDATED', { dispute_id: id });
+    await native('heldPayPal', path);
+    await native('setDispute', { ...dispute(payment, id, 'RESOLVED', 'RESOLVED_SELLER_FAVOUR'), update_time: newer });
+    const reads = await native('paypalReads', path);
+    expect((await deliver('CUSTOMER.DISPUTE.RESOLVED')).status).toBe(200);
+    expect(await native('paypalReads', path)).toBe(reads + 1);
+    const won = await native('state', payment);
+    expect(won.booking).toMatchObject({ status: 'captured', dodoDisputeActive: false, commissionAmount: booked.booking.commissionAmount });
+    await native('releasePayPal', path);
+    expect((await native('end', 'tie')).status).toBe(200);
+    expect(await native('state', payment)).toEqual(won);
+    expect(await native('paypalReads', path)).toBe(reads + (older === newer ? 2 : 1));
+  });
+}
+
+test('two PayPal dispute deliveries that both read the payment before either writes keep the newer snapshot, whichever writes first', async ({ native }) => {
+  const olderLoses = await native('book');
+  const newerLoses = await native('book');
+  const booked = await native('state', olderLoses);
+  const open = async payment => {
+    await native('setDispute', dispute(payment, `PP-D-${payment.captureId}`, 'OPEN', '', 1));
+    expect((await native('paypalWebhook', 'CUSTOMER.DISPUTE.CREATED', { dispute_id: `PP-D-${payment.captureId}` })).status).toBe(200);
+  };
+  const deliver = (payment, eventType) => ['paypalWebhook', eventType, { dispute_id: `PP-D-${payment.captureId}` }];
+  const won = { status: 'captured', dodoDisputeActive: false, commissionAmount: booked.booking.commissionAmount };
+  await open(olderLoses);
+  await native('setDispute', dispute(olderLoses, `PP-D-${olderLoses.captureId}`, 'UNDER_REVIEW', '', 2));
+  await native('interleave', olderLoses.paymentRecordId, 'UNDER_REVIEW', [
+    ['setDispute', dispute(olderLoses, `PP-D-${olderLoses.captureId}`, 'RESOLVED', 'RESOLVED_SELLER_FAVOUR', 3)],
+    deliver(olderLoses, 'CUSTOMER.DISPUTE.RESOLVED'), ['state', olderLoses]]);
+  expect((await native(...deliver(olderLoses, 'CUSTOMER.DISPUTE.UPDATED'))).status).toBe(200);
+  const [, resolved, settled] = await native('interleaved');
+  expect(resolved.status).toBe(200);
+  expect(settled.booking).toMatchObject(won);
+  expect(await native('state', olderLoses)).toEqual(settled);
+  await open(newerLoses);
+  const path = `/v1/customer/disputes/PP-D-${newerLoses.captureId}`;
+  await native('setDispute', dispute(newerLoses, `PP-D-${newerLoses.captureId}`, 'UNDER_REVIEW', '', 2));
+  await native('holdPayPal', path);
+  await native('begin', 'older', ...deliver(newerLoses, 'CUSTOMER.DISPUTE.UPDATED'));
+  await native('heldPayPal', path);
+  await native('setDispute', dispute(newerLoses, `PP-D-${newerLoses.captureId}`, 'RESOLVED', 'RESOLVED_SELLER_FAVOUR', 3));
+  await native('interleave', newerLoses.paymentRecordId, 'RESOLVED_SELLER_FAVOUR', [['releasePayPal', path], ['end', 'older']]);
+  expect((await native(...deliver(newerLoses, 'CUSTOMER.DISPUTE.RESOLVED'))).status).toBe(200);
+  const [, older] = await native('interleaved');
+  expect(older.status).toBe(200);
+  const latest = await native('state', newerLoses);
+  expect(latest.booking).toMatchObject(won);
+  expect(latest.payment.dodoDisputes).toEqual([expect.objectContaining({ status: 'RESOLVED', outcome: 'RESOLVED_SELLER_FAVOUR' })]);
+});
+
 test('a PayPal dispute on a booked payment with no stored capture id marks the booking through the capture its order reports', async ({ native }) => {
   const payment = await native('book');
   await native('forgetCapture', payment.paymentRecordId);
@@ -439,8 +534,16 @@ test('a PayPal dispute that matches no Roo payment is read and acknowledged with
   await native('answerCapture', 'TOKENCAPTURE', null);
   expect(await native('paypalWebhook', 'CUSTOMER.DISPUTE.CREATED', { dispute_id: 'PP-D-TOKEN' }, 'WH-DISPUTE-TOKEN'))
     .toMatchObject({ status: 200, body: { ok: true, ignored: true } });
+  await native('answerCapture', 'BLOCKEDCAPTURE', { status: 403, body: {} });
+  await native('setDispute', { ...dispute(payment, 'PP-D-BLOCKED', 'OPEN'), disputed_transactions: [{ seller_transaction_id: 'BLOCKEDCAPTURE' }] });
+  expect(await native('paypalWebhook', 'CUSTOMER.DISPUTE.CREATED', { dispute_id: 'PP-D-BLOCKED' }, 'WH-DISPUTE-BLOCKED'))
+    .toMatchObject({ status: 503, body: { ok: false, code: 'paypal_capture_lookup_failed_403' } });
+  await native('answerCapture', 'BLOCKEDCAPTURE', null);
+  expect(await native('paypalWebhook', 'CUSTOMER.DISPUTE.CREATED', { dispute_id: 'PP-D-BLOCKED' }, 'WH-DISPUTE-BLOCKED'))
+    .toMatchObject({ status: 200, body: { ok: true, ignored: true } });
   expect(await native('disputedPayments', 'PP-D-BUYER')).toEqual([]);
   expect(await native('disputedPayments', 'PP-D-TOKEN')).toEqual([]);
+  expect(await native('disputedPayments', 'PP-D-BLOCKED')).toEqual([]);
   expect(await native('state', payment)).toEqual(before);
 });
 

@@ -14,6 +14,7 @@ const windows = Math.ceil(keptMs / windowMs) + 1;
 const parkedAt = () => new Date(Date.now() - 2 * keptMs).toISOString();
 const payments = [];
 const running = new Map();
+let interleaved = null;
 let deliveries = 0;
 let seeded = 0;
 const catchUpFailures = [];
@@ -86,8 +87,9 @@ const operations = {
       content.getDocument(ids.referralId)]);
     return { booking, payment, lock, coupon, referral };
   },
-  disputedPayments: async disputeId => (await commerce.fetch('*[_type == "paymentRecord" && provider == $provider]', { provider: 'paypal' }))
-    .filter(record => (record.dodoDisputes || []).some(dispute => dispute.disputeId === disputeId)).map(record => record._id),
+  disputedPayments: async disputeId => (await fixture.database.sql`select legacy_sanity_id from migration.source_documents
+    where document_type = 'paymentRecord' and not tombstoned and payload->>'provider' = 'paypal'
+      and payload->'dodoDisputes' @> ${fixture.database.sql.json([{ disputeId }])}`).map(row => row.legacy_sanity_id),
   paypalReads: path => fixture.evidence.providerRequests.filter(request => request.method === 'GET' && request.path === path).length,
   recoveryDue: id => commerce.patch(id).set({ nextRecoveryAt: new Date(Date.now() - 60000).toISOString() }).commit(),
   reconcile: () => fixture.post('/api/payment/reconcile', {}, 'fixture-only-cron'),
@@ -132,6 +134,17 @@ const operations = {
     }
   },
   begin(key, method, ...args) { running.set(key, operations[method](...args)); },
+  interleave(id, marker, steps) {
+    interleaved = null;
+    fixture.setRequestHook(async (phase, request) => {
+      if (phase !== 'before' || !(request.body?.p_mutations || []).some(mutation =>
+        mutation.document?._id === id && JSON.stringify(mutation.document).includes(marker))) return;
+      fixture.setRequestHook(null);
+      interleaved = [];
+      for (const [method, ...args] of steps) interleaved.push(await operations[method](...args));
+    });
+  },
+  interleaved: () => interleaved,
   async end(key) {
     const result = await running.get(key);
     running.delete(key);

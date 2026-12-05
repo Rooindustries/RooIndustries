@@ -6665,32 +6665,51 @@ export const handleRazorpayWebhook = async ({
   return result;
 };
 
+const payPalTime = (value) => {
+  const [, seconds, fraction = "", zone] = String(value || "").toUpperCase()
+    .match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/) || [];
+  const at = seconds ? Date.parse(`${seconds}${zone}`) : NaN;
+  return Number.isFinite(at) ? { at, fraction: fraction.replace(/0+$/, "") } : null;
+};
+
+const disputeSnapshotOrder = (stored, incoming) => {
+  if (!stored) return 1;
+  const [was, now] = [stored.updatedAt, incoming.updatedAt].map(payPalTime);
+  const order = was && now
+    ? Math.sign(now.at - was.at) || (now.fraction > was.fraction) - (now.fraction < was.fraction) : NaN;
+  return order === 0 && Object.entries(incoming).some(([key, value]) => stored[key] !== value) ? NaN : order;
+};
+
 const processPayPalDispute = async ({ client, disputeId }) => {
-  const lookup = await inspectPayPalDispute({ disputeId });
-  if (lookup.state !== "found") {
-    return { httpStatus: 503, retryWebhook: true,
-      body: { ok: false, code: lookup.reason, error: "PayPal dispute details are temporarily unavailable." } };
-  }
+  const unavailable = (code) => ({ httpStatus: 503, retryWebhook: true,
+    body: { ok: false, code, error: "PayPal dispute details are temporarily unavailable." } });
+  let lookup = await inspectPayPalDispute({ disputeId });
+  if (lookup.state !== "found") return unavailable(lookup.reason);
   let result = { httpStatus: 200, body: { ok: true, ignored: true } };
   for (const captureId of lookup.captureIds) {
     let record = await loadPaymentRecordForFinalize({ client, provider: "paypal", providerPaymentId: captureId });
     if (!record?._id) {
       const capture = await inspectPayPalCapture({ paymentId: captureId });
       if (capture.state === "missing") continue;
-      if (capture.state !== "found") {
-        return { httpStatus: 503, retryWebhook: true,
-          body: { ok: false, code: capture.reason, error: "PayPal dispute details are temporarily unavailable." } };
-      }
+      if (capture.state !== "found") return unavailable(capture.reason);
       record = capture.providerOrderId
         ? await loadPaymentRecordForFinalize({ client, provider: "paypal", providerOrderId: capture.providerOrderId }) : null;
       if (!record?._id || (record.providerPaymentId && record.providerPaymentId !== captureId)) continue;
     }
-    const dispute = { _key: getRefundArrayKey("paypal", disputeId), provider: "paypal", disputeId,
+    const snapshot = () => ({ _key: getRefundArrayKey("paypal", disputeId), provider: "paypal", disputeId,
       paymentId: captureId, status: lookup.status, outcome: lookup.outcome,
-      amount: lookup.amount, currency: lookup.currency, createdAt: lookup.createdAt, updatedAt: lookup.updatedAt };
+      amount: lookup.amount, currency: lookup.currency, createdAt: lookup.createdAt, updatedAt: lookup.updatedAt });
+    let dispute = snapshot();
     for (let attempt = 0; record; attempt += 1) {
       const stored = (record.dodoDisputes || []).find((entry) => entry.disputeId === disputeId);
-      if (Date.parse(stored?.updatedAt) > Date.parse(dispute.updatedAt)) break;
+      let order = disputeSnapshotOrder(stored, dispute);
+      if (Number.isNaN(order)) {
+        lookup = await inspectPayPalDispute({ disputeId });
+        if (lookup.state !== "found") return unavailable(lookup.reason);
+        dispute = snapshot();
+        order = disputeSnapshotOrder(stored, dispute);
+      }
+      if (order < 0) break;
       const disputes = [...(record.dodoDisputes || []).filter((entry) => entry.disputeId !== disputeId), dispute];
       try {
         record = await applyPaymentDisputes({ client, record, disputes,
