@@ -3,7 +3,7 @@ import DodoPayments from "dodopayments";
 import { Webhook } from "standardwebhooks";
 import envValue from "../../supabase/envValue.cjs";
 import providerConfig from "./providerConfig.js";
-import { isTerminalDisputeStatus } from "../../referrals/disputeAccounting.js";
+import { isDisputeLost, isUnresolvedDispute } from "../../referrals/disputeAccounting.js";
 
 export const DODO_CURRENCY = "USD";
 const RECOGNIZED_DODO_PAYMENT_STATUSES = new Set([
@@ -11,7 +11,6 @@ const RECOGNIZED_DODO_PAYMENT_STATUSES = new Set([
   "requires_customer_action", "requires_merchant_action", "requires_confirmation",
   "requires_capture", "partially_captured", "partially_captured_and_capturable",
 ]);
-const UNRESOLVED_DISPUTE_STATUSES = new Set(["dispute_opened", "dispute_challenged"]);
 const ALLOWED_DISPUTE_STAGES = new Set(["pre_dispute", "dispute", "pre_arbitration"]);
 const ALLOWED_DISPUTE_STATUSES = new Set([
   "dispute_opened", "dispute_challenged", "dispute_won", "dispute_cancelled",
@@ -177,8 +176,8 @@ export const validateDodoReversalDetails = async ({ payment, hydrateRefund = ret
       return { ok: false, reason: "dodo_refund_details_incomplete" };
     }
     seenDisputes.add(id);
-    if (UNRESOLVED_DISPUTE_STATUSES.has(status)) hasUnresolvedDispute = true;
-    else if (isTerminalDisputeStatus(status)) hasTerminalDispute = true;
+    if (isUnresolvedDispute({ status })) hasUnresolvedDispute = true;
+    else if (isDisputeLost({ status })) hasTerminalDispute = true;
   }
   const seenRefunds = new Set();
   const settledRefunds = [];
@@ -233,11 +232,11 @@ export const settledDodoPaymentState = (payment) => {
   const status = String(payment?.status || "").trim().toLowerCase();
   if (status !== "succeeded") return status;
   const disputes = Array.isArray(payment?.disputes) ? payment.disputes : [];
-  if (disputes.some((dispute) => UNRESOLVED_DISPUTE_STATUSES.has(String(dispute?.dispute_status || "").trim()))) {
+  if (disputes.some((dispute) => isUnresolvedDispute({ status: String(dispute?.dispute_status || "").trim() }))) {
     return "succeeded";
   }
   if (payment?.refund_status === "full") return "refunded";
-  if (disputes.some((dispute) => isTerminalDisputeStatus(dispute?.dispute_status))) {
+  if (disputes.some((dispute) => isDisputeLost({ status: dispute?.dispute_status }))) {
     return "disputed";
   }
   return "succeeded";

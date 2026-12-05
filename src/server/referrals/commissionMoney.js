@@ -75,6 +75,8 @@ const bookingCommissionFraction = booking => {
 };
 
 export function originalBookingCommission(booking = {}) {
+  const stored = booking.dodoOriginalCommissionAmount ?? booking.originalCommissionAmount;
+  if (stored != null) return stored;
   const original = bookingCommissionFraction(booking);
   return original ? decimalNumber(original) : 0;
 }

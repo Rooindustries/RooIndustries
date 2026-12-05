@@ -4,6 +4,7 @@ import { resolvePaymentCurrency } from "./bookingRefunds.js";
 import { parseMoneySubunits, currencyDecimals, toSubunits } from "../payment/providerClients.js";
 import { logSafeError } from "../../safeErrorLog.js";
 import { calculateCreatorCommission } from "../../referrals/commissionMoney.js";
+import { isDisputeLost, isUnresolvedDispute } from "../../referrals/disputeAccounting.js";
 import { buildPaymentUpgradeLockId } from "../payment/paymentRecord.js";
 import { isKnownAdRefTag } from "../../../lib/refShape.js";
 
@@ -154,7 +155,7 @@ export const getRetainedUpgradeCredit = async ({ booking, client, creditSources 
   if (!["paypal", "razorpay", "dodo", "free"].includes(provider)) throw creditError();
   if (record.dodoDisputeActive === true || booking.dodoDisputeActive === true ||
       (record.dodoDisputes != null && (!Array.isArray(record.dodoDisputes) ||
-        record.dodoDisputes.some(dispute => !["dispute_won", "dispute_cancelled"].includes(dispute?.status))))) throw creditError();
+        record.dodoDisputes.some(dispute => isUnresolvedDispute(dispute) || isDisputeLost(dispute))))) throw creditError();
   if (record.pricingSnapshot?.netAmount == null ||
       (provider !== "free" && record.verificationState !== "server_verified")) throw creditError();
   if (!["booked", "email_partial", "refunded"].includes(record.status)) throw creditError();
