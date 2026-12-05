@@ -657,6 +657,7 @@ const inspectPayPalDetails = (details = {}) => {
       providerPaymentId: String(capture.id || "").trim(),
       payerEmail: String(details?.payer?.email_address || "").trim(),
       payerId: String(details?.payer?.payer_id || "").trim(),
+      capture: payPalCaptureFacts(capture, details.id),
       details,
     };
   }
@@ -848,6 +849,12 @@ export const getPayPalRefundCaptureId = (resource = {}) => {
   return relatedId;
 };
 
+const payPalCaptureFacts = (capture, orderId) => ({ state: "found", providerPaymentId: String(capture.id).trim(),
+  providerOrderId: String(orderId || "").trim(),
+  status: String(capture.status || "").trim().toUpperCase(),
+  amountInSubunits: parseMoneySubunits(capture.amount?.value, capture.amount?.currency_code),
+  currency: String(capture.amount?.currency_code || "").trim().toUpperCase() });
+
 export const inspectPayPalCapture = async ({ paymentId }) => {
   if (!paymentId) return { state: "unavailable", reason: "paypal_payment_id_missing" };
   const tokenResult = await getPayPalToken();
@@ -857,16 +864,16 @@ export const inspectPayPalCapture = async ({ paymentId }) => {
       signal: AbortSignal.timeout(8000),
       headers: { Authorization: `Bearer ${tokenResult.token}` },
     });
-    if (!response.ok) return { state: "unavailable", reason: `paypal_capture_lookup_failed_${response.status}` };
+    if (!response.ok) {
+      const failure = [401, 403].includes(response.status) ? await response.json().catch(() => ({})) : {};
+      const noMatch = response.status === 404 || failure.name === "NOT_AUTHORIZED" || failure.details?.[0]?.issue === "PERMISSION_DENIED";
+      return { state: noMatch ? "missing" : "unavailable", reason: `paypal_capture_lookup_failed_${response.status}` };
+    }
     const capture = await response.json();
     if (String(capture.id || "").trim() !== String(paymentId).trim()) {
       return { state: "unavailable", reason: "paypal_payment_id_mismatch" };
     }
-    return { state: "found", providerPaymentId: String(capture.id).trim(),
-      providerOrderId: String(capture.supplementary_data?.related_ids?.order_id || "").trim(),
-      status: String(capture.status || "").trim().toUpperCase(),
-      amountInSubunits: parseMoneySubunits(capture.amount?.value, capture.amount?.currency_code),
-      currency: String(capture.amount?.currency_code || "").trim().toUpperCase() };
+    return payPalCaptureFacts(capture, capture.supplementary_data?.related_ids?.order_id);
   } catch { return { state: "unavailable", reason: "paypal_capture_lookup_exception" }; }
 };
 
@@ -890,7 +897,7 @@ export const inspectPayPalDispute = async ({ disputeId }) => {
         .map((transaction) => String(transaction?.seller_transaction_id || "").trim()).filter(Boolean),
       amount: String(dispute.dispute_amount?.value ?? ""),
       currency: String(dispute.dispute_amount?.currency_code || "").trim().toUpperCase(),
-      createdAt: String(dispute.create_time || "") };
+      createdAt: String(dispute.create_time || ""), updatedAt: String(dispute.update_time || "") };
   } catch { return { state: "unavailable", reason: "paypal_dispute_lookup_exception" }; }
 };
 

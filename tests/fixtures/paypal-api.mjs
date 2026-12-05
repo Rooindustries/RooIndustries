@@ -22,9 +22,30 @@ export const signPayPal = (transmissionId, event) => ({
 export const createPayPalApi = () => {
   const orders = new Map();
   const disputes = new Map();
+  const captureAnswers = new Map();
+  const holds = new Map();
   let outage = false;
+  const missing = { status: 404, body: { name: 'RESOURCE_NOT_FOUND', details: [{ issue: 'INVALID_RESOURCE_ID' }] } };
   const captureOf = order => order.purchase_units[0].payments?.captures?.[0];
+  const holdOf = path => {
+    if (!holds.has(path)) {
+      let seen;
+      let release;
+      holds.set(path, { seen: new Promise(resolve => { seen = resolve; }), markSeen: () => seen(),
+        released: new Promise(resolve => { release = resolve; }), release: () => release() });
+    }
+    return holds.get(path);
+  };
   const handle = request => {
+    const answer = answerFor(request);
+    const hold = answer && holds.get(request.path);
+    if (!hold || hold.taken) return answer;
+    hold.taken = true;
+    const snapshot = structuredClone(answer);
+    hold.markSeen();
+    return hold.released.then(() => snapshot);
+  };
+  const answerFor = request => {
     if (request.path === '/v1/oauth2/token') return { body: { access_token: 'fixture-paypal-token', expires_in: 3600 } };
     if (request.path === '/v1/notifications/verify-webhook-signature') {
       const { webhook_id: webhookId, transmission_id: transmissionId, transmission_sig: sent, webhook_event: event } = request.body;
@@ -41,11 +62,10 @@ export const createPayPalApi = () => {
     const [, kind, id] = request.path.match(/^\/v[12]\/(checkout\/orders|payments\/captures|customer\/disputes)\/([A-Za-z0-9-]+)$/) || [];
     if (request.method !== 'GET' || !kind) return null;
     if (outage) return { status: 503, body: { name: 'SERVICE_UNAVAILABLE' } };
-    if (kind === 'customer/disputes') {
-      return disputes.has(id) ? { body: disputes.get(id) } : { status: 404, body: { name: 'RESOURCE_NOT_FOUND' } };
-    }
+    if (kind === 'customer/disputes') return disputes.has(id) ? { body: disputes.get(id) } : missing;
+    if (kind === 'payments/captures' && captureAnswers.has(id)) return captureAnswers.get(id);
     const order = kind === 'checkout/orders' ? orders.get(id) : [...orders.values()].find(entry => captureOf(entry)?.id === id);
-    if (!order) return { status: 404, body: { name: 'RESOURCE_NOT_FOUND' } };
+    if (!order) return missing;
     return { body: kind === 'checkout/orders' ? order
       : { ...captureOf(order), supplementary_data: { related_ids: { order_id: order.id } } } };
   };
@@ -68,5 +88,9 @@ export const createPayPalApi = () => {
     order: orderId => orders.get(orderId),
     setDispute(dispute) { disputes.set(dispute.dispute_id, dispute); },
     setOutage(value) { outage = value; },
+    answerCapture(id, answer) { answer ? captureAnswers.set(id, answer) : captureAnswers.delete(id); },
+    hold: path => { holdOf(path); },
+    held: path => holdOf(path).seen,
+    release(path) { holdOf(path).release(); holds.delete(path); },
   };
 };

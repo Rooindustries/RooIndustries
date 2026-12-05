@@ -165,7 +165,7 @@ export const applyBookingRefund = async ({ client, paymentRecord, refund = {} })
       return { bookingId: booking._id, idempotent: true };
     }
     const originalCommission = calculateCreatorCommission(booking, {
-      originalAmount: booking.dodoOriginalCommissionAmount ?? originalBookingCommission(booking),
+      originalAmount: originalBookingCommission(booking),
     }).originalAmount;
     const totalAmount = Number(paymentRecord.providerPublicData?.totalAmount || 0) / toSubunits(1, currency) || Number(booking.dodoTotalAmount || booking.netAmount || 1);
     let patch = client.patch(booking._id);
@@ -200,7 +200,7 @@ export const applyBookingRefund = async ({ client, paymentRecord, refund = {} })
     }
     const totalAmount = Number(paymentRecord.pricingSnapshot?.netAmount ?? booking.netAmount ?? booking.grossAmount);
     const originalCommissionAmount = calculateCreatorCommission(paymentRecord.pricingSnapshot || booking, {
-      originalAmount: booking.originalCommissionAmount ?? paymentRecord.pricingSnapshot?.commissionAmount ?? originalBookingCommission(booking),
+      originalAmount: originalBookingCommission(booking),
     }).originalAmount;
     const commission = calculateCreatorCommission(booking, {
       originalAmount: originalCommissionAmount, paidAmount: totalAmount,
