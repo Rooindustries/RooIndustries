@@ -4,6 +4,7 @@ import { logSafeWarn } from "../../safeErrorLog.js";
 import { getPaymentRecordById } from "./paymentRecord.js";
 import { buildSalesReceipt } from "./salesReceipt.ts";
 import { resolveLiveRefreshedHold } from "./startPrePricingRetry.js";
+import { isDisputeLost, isUnresolvedDispute } from "../../referrals/disputeAccounting.js";
 
 const { resolveStoreBackend } = envValue;
 const settled = status =>
@@ -15,7 +16,7 @@ const hasDispute = value =>
   value.dodoDisputeActive === true ||
   (value.dodoDisputes != null &&
     (!Array.isArray(value.dodoDisputes) || value.dodoDisputes.some(dispute =>
-      !["dispute_won", "dispute_cancelled"].includes(dispute?.status))));
+      isUnresolvedDispute(dispute) || isDisputeLost(dispute))));
 const warnMismatch = () =>
   logSafeWarn("Booking summary link mismatch", { code: "booking_summary_link_mismatch" });
 
