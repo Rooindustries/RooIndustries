@@ -174,32 +174,39 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
       setItem: (key, value) => {
         checkWrite(key, String(value));
         browser.writes += 1;
-        if (browser.writes === browser.failingWrite) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        if (browser.writes === browser.failingWrite) {
+          browser.failed = { key, value: String(value) };
+          throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        }
+        const oldValue = browser.local.getItem(key);
         browser.local.setItem(key, value);
         page.view?.setItem(key, value);
         if (key === "roo-consent") browser.saved.push({ page: page.label, value: String(value) });
-        tellOtherPages(key, String(value));
+        tellOtherPages(key, oldValue, String(value), false);
       },
       removeItem: (key) => {
         checkWrite(key);
+        const oldValue = browser.local.getItem(key);
         browser.local.removeItem(key);
         page.view?.removeItem(key);
-        tellOtherPages(key, null);
+        tellOtherPages(key, oldValue, null, false);
       },
     };
-    const tellOtherPages = (key, newValue, sameTab = false) => {
-      if (!storageEvents || key !== "roo-consent") return;
+    const tellOtherPages = (key, oldValue, newValue, sameTab) => {
+      if (!storageEvents || !["roo-consent", "roo-consent-declined"].includes(key) || oldValue === newValue) return;
       for (const other of browser.pages) if ((other.tab === page.tab) === sameTab && other !== page && !other.gone) browser.storageEvents.push({ page: other, key, newValue, sameTab });
     };
     const tabStorage = {
       getItem: (key) => tab.session.getItem(key),
       setItem: (key, value) => {
+        const oldValue = tab.session.getItem(key);
         tab.session.setItem(key, value);
-        tellOtherPages(key, String(value), true);
+        tellOtherPages(key, oldValue, String(value), true);
       },
       removeItem: (key) => {
+        const oldValue = tab.session.getItem(key);
         tab.session.removeItem(key);
-        tellOtherPages(key, null, true);
+        tellOtherPages(key, oldValue, null, true);
       },
     };
     Object.assign(win, {
@@ -337,10 +344,9 @@ const randomPick = (seed) => {
 
 const runOrder = async (scenario, openPage, failingWrite, all, choose) => {
   const browser = createBrowser(openPage, scenario);
+  browser.failingWrite = failingWrite;
   const steps = await scenario.start(browser);
   await settle();
-  browser.writes = 0;
-  browser.failingWrite = failingWrite;
   const chains = steps.map((chain) => [...chain]);
   const trace = [];
   for (let depth = 0; ; depth++) {
@@ -365,7 +371,7 @@ const runOrder = async (scenario, openPage, failingWrite, all, choose) => {
     browser.problems.push(...browser.heldWhileAway());
   }
   const problems = [...new Set([...browser.problems, ...browser.listenersLeft(), ...scenario.check(browser)])];
-  return problems.length ? trace.join(" > ") + "\n  => " + problems.join("; ") : "";
+  return { failure: problems.length ? trace.join(" > ") + "\n  => " + problems.join("; ") : "", failed: Boolean(browser.failed) };
 };
 
 const explore = async (scenario, failingWrite, walks) => {
@@ -373,13 +379,15 @@ const explore = async (scenario, failingWrite, walks) => {
   const prefix = failingWrite ? "write " + failingWrite + " fails: " : "";
   const choices = [];
   let orders = 0;
+  let failedOrders = 0;
   const failures = [];
   for (;;) {
-    const failure = await runOrder(scenario, openPage, failingWrite, false, (count, depth) => {
+    const { failure, failed } = await runOrder(scenario, openPage, failingWrite, false, (count, depth) => {
       if (depth >= choices.length) choices.push({ index: 0, count });
       return choices[depth].index;
     });
     orders += 1;
+    if (failed) failedOrders += 1;
     if (failure && failures.length < 3) failures.push(prefix + failure);
     while (choices.length && choices[choices.length - 1].index + 1 >= choices[choices.length - 1].count) choices.pop();
     if (!choices.length) break;
@@ -387,9 +395,10 @@ const explore = async (scenario, failingWrite, walks) => {
   }
   const pick = randomPick(SEED);
   for (let walk = 1; walk <= walks; walk++) {
-    const failure = await runOrder(scenario, openPage, failingWrite, true, pick);
+    const { failure } = await runOrder(scenario, openPage, failingWrite, true, pick);
     if (failure && failures.length < 3) failures.push("seed " + SEED + ", random order " + walk + ": " + prefix + failure);
   }
+  if (failingWrite && !failedOrders) failures.unshift("write " + failingWrite + " failed in none of " + orders + " orders");
   return { orders, failures };
 };
 
@@ -543,7 +552,7 @@ const scenarios = [
   },
   {
     name: "a Decline another tab saved is never overridden by a replay, whichever storage write fails",
-    failingWrites: 12,
+    failingWrites: 5,
     async start(browser) {
       const release = browser.hold(COOKIE_LOCK);
       const away = browser.open(tab("A"));
@@ -638,7 +647,7 @@ const scenarios = [
   },
   {
     name: "a Cookie settings reset clicked while a Decline waits survives leaving after that Decline lands, whichever storage write fails",
-    failingWrites: 6,
+    failingWrites: 2,
     async start(browser) {
       const release = browser.hold(STATE_LOCK);
       const visitorTab = tab("A");
@@ -655,7 +664,8 @@ const scenarios = [
       ];
     },
     check: (browser) => [
-      ...(browser.failingWrite || consent(browser) === null ? [] : ["consent ended " + consent(browser) + " instead of the later Cookie settings"]),
+      ...(browser.failingWrite && !browser.failed ? ["write " + browser.failingWrite + " never failed"] : []),
+      ...(consent(browser) === null ? [] : ["consent ended " + consent(browser) + " instead of the later Cookie settings"]),
       ...(browser.pages.at(-1).api.readConsent() === "unset" ? [] : ["the next page did not ask again"]),
     ],
   },

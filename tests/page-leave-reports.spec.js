@@ -344,7 +344,7 @@ test("a Decline cut off by leaving does not hold up another tab's Accept and sti
       if (body.includes("roo_consent_state_lock")) await consentCodeHeld;
       await route.fulfill({ response, body }).catch(() => {});
     });
-    await page.goto("/contact");
+    await page.goto("/contact", { waitUntil: "commit" });
     await expect(page.locator("main h1").first()).toBeVisible();
     await holder.evaluate(() => window.releaseHeldLock());
     await cookieChoice(otherTab).getByRole("button", { name: "Accept", exact: true }).click();

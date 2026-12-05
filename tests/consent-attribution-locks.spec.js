@@ -1417,6 +1417,21 @@ test("an Accept cut off by leaving at once is dropped and the next page asks aga
   expect(await storedChoice(page)).toBeNull();
 });
 
+const fillSharedStore = (page) => page.evaluate(() => {
+  let low = 0;
+  let high = 10 * 1024 * 1024;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    try {
+      localStorage.setItem("roo_local_pad", "x".repeat(mid));
+      low = mid;
+    } catch {
+      high = mid - 1;
+    }
+  }
+  localStorage.setItem("roo_local_pad", "x".repeat(low));
+});
+
 const fillTabStore = async (page) => {
   const full = await page.evaluate(() => {
     let size = 1 << 20;
@@ -1549,6 +1564,7 @@ for (const [offChoice, saved, turnOff] of [
           window.sharedChoices = [];
           window.addEventListener("storage", (event) => {
             if (event.key === "roo-consent") window.sharedChoices.push(event.newValue);
+            if (event.key === "watcher-sentinel") window.sentinel = event.newValue;
           });
         });
         const other = await context.newPage();
@@ -1572,6 +1588,8 @@ for (const [offChoice, saved, turnOff] of [
         await expect.poll(() => consentWorkLeft(other)).toBe(0);
         await settleIdle(page);
         await settleIdle(other);
+        await other.evaluate(() => localStorage.setItem("watcher-sentinel", "after"));
+        await expect.poll(() => watcher.evaluate(() => window.sentinel)).toBe("after");
         expect(await watcher.evaluate(() => window.sharedChoices)).not.toContain("granted");
         expect(await storedChoice(page)).toBe(saved);
         if (saved) {
@@ -1584,6 +1602,122 @@ for (const [offChoice, saved, turnOff] of [
       });
     }
   }
+}
+
+test("an Accept whose state lock request fails after another tab's Decline never saves granted", async ({
+  page,
+  context,
+}) => {
+  const watcher = await context.newPage();
+  await watcher.goto("/robots.txt");
+  await watcher.evaluate(() => {
+    window.sharedChoices = [];
+    window.addEventListener("storage", (event) => {
+      if (event.key === "roo-consent") window.sharedChoices.push(event.newValue);
+      if (event.key === "watcher-sentinel") window.sentinel = event.newValue;
+    });
+  });
+  await page.addInitScript(() => {
+    const request = navigator.locks.request.bind(navigator.locks);
+    navigator.locks.request = (name, ...rest) => (window.refuseStateLock && name === "roo_consent_state_lock"
+      ? Promise.reject(new DOMException("The lock request was refused.", "InvalidStateError"))
+      : request(name, ...rest));
+  });
+  const other = await context.newPage();
+  await page.goto("/packages");
+  await other.goto("/packages");
+  await expect(banner(page)).toBeVisible();
+  await expect(banner(other)).toBeVisible();
+  await settleIdle(page);
+  await settleIdle(other);
+  const holder = await context.newPage();
+  await holder.goto("/referrals/login");
+  await settleIdle(holder);
+  await holder.evaluate(() => new Promise((held) => {
+    navigator.locks.request("roo_sales_attribution_cookie", () => new Promise((release) => {
+      window.releaseCookieLock = release;
+      held();
+    }));
+  }));
+  const waitingForCookieLock = () => holder.evaluate(async () =>
+    (await navigator.locks.query()).pending.filter(({ name }) => name === "roo_sales_attribution_cookie").length);
+
+  await page.evaluate(() => {
+    window.refuseStateLock = true;
+  });
+  await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
+  await expect.poll(waitingForCookieLock).toBe(1);
+  await banner(other).getByRole("button", { name: "Decline", exact: true }).click();
+  await expect.poll(waitingForCookieLock).toBe(2);
+  await holder.evaluate(() => window.releaseCookieLock());
+
+  await expect.poll(() => consentWorkLeft(other)).toBe(0);
+  await settleIdle(page);
+  await settleIdle(other);
+  await other.evaluate(() => localStorage.setItem("watcher-sentinel", "after"));
+  await expect.poll(() => watcher.evaluate(() => window.sentinel)).toBe("after");
+  expect(await watcher.evaluate(() => window.sharedChoices)).not.toContain("granted");
+  expect(await storedChoice(page)).toBe("denied");
+  await expect(banner(page)).toBeHidden();
+});
+
+for (const savesAtItsTurn of [true, false]) {
+  test(`a Decline that saved nowhere applies right after another tab's older Accept saved once storage freed${savesAtItsTurn ? "" : ", clearing the cookies even when it can save nowhere then"}`, async ({
+    page,
+    context,
+  }) => {
+    const other = await context.newPage();
+    await page.goto("/packages");
+    await other.goto("/packages?utm_source=older_accept&utm_campaign=delta");
+    await expect(banner(page)).toBeVisible();
+    await expect(banner(other)).toBeVisible();
+    await settleIdle(page);
+    await settleIdle(other);
+    const stateLock = await holdStateLock(context);
+    await banner(other).getByRole("button", { name: "Accept", exact: true }).click();
+    await stateLock.queued();
+    const between = await context.newPage();
+    await between.goto("/referrals/login");
+    await settleIdle(between);
+    await between.evaluate(() => {
+      window.cookieLockTurn = new Promise((turn) => navigator.locks.request("roo_sales_attribution_cookie", () => new Promise((release) => {
+        window.releaseCookieLock = release;
+        turn();
+      })));
+    });
+    await fillSharedStore(page);
+    await fillTabStore(page);
+
+    await banner(page).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect.poll(() => page.evaluate(async () =>
+      (await navigator.locks.query()).pending.filter(({ name }) => name === "roo_sales_attribution_cookie").length)).toBe(2);
+    expect(await page.evaluate(() => ["roo-consent", "roo-consent-declined"].map((key) => localStorage.getItem(key))
+      .concat(sessionStorage.getItem("roo-consent")))).toEqual([null, null, null]);
+    await page.evaluate(() => localStorage.removeItem("roo_local_pad"));
+    await expect.poll(() => other.evaluate(() => localStorage.getItem("roo_local_pad"))).toBeNull();
+    await stateLock.release();
+    await between.evaluate(() => window.cookieLockTurn);
+    await expect.poll(() => storedChoice(page)).toBe("granted");
+    expect((await readAttrCookies(context)).roo_attr_last?.lastTouch?.source).toBe("older_accept");
+    if (!savesAtItsTurn) {
+      await page.evaluate(() => {
+        const setItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function refuseShared(key, value) {
+          if (this === window.localStorage) throw new DOMException("Local storage full", "QuotaExceededError");
+          return setItem.call(this, key, value);
+        };
+      });
+    }
+    await between.evaluate(() => window.releaseCookieLock());
+
+    await expect.poll(() => consentWorkLeft(page)).toBe(0);
+    await settleIdle(page);
+    await settleIdle(other);
+    expect(await readAttrCookies(context)).toEqual({});
+    await expect(banner(page)).toHaveCount(0);
+    await expect.poll(() => storedChoice(other)).toBe(savesAtItsTurn ? "denied" : "granted");
+    if (savesAtItsTurn) await expect(banner(other)).toBeHidden();
+  });
 }
 
 const logAttrCookieWrites = async (page) => {
@@ -1701,20 +1835,7 @@ for (const [offChoice, saved] of [["Cookie settings", null], ["a Decline", "deni
     await expect(banner(page)).toBeHidden();
     await expect.poll(async () => (await readAttrCookies(context)).roo_attr_last?.lastTouch?.source).toBe("grant_before_quota");
     const stateLock = await holdStateLock(context);
-    await page.evaluate(() => {
-      let low = 0;
-      let high = 10 * 1024 * 1024;
-      while (low < high) {
-        const mid = Math.ceil((low + high) / 2);
-        try {
-          localStorage.setItem("roo_local_pad", "x".repeat(mid));
-          low = mid;
-        } catch {
-          high = mid - 1;
-        }
-      }
-      localStorage.setItem("roo_local_pad", "x".repeat(low));
-    });
+    await fillSharedStore(page);
     await openCookieSettings(page);
     if (saved) {
       await leaveForContact(page);

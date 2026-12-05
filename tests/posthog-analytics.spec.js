@@ -865,6 +865,39 @@ test.describe("cookie choice", () => {
     await expect(cookieBanner(page)).toBeVisible();
   });
 
+  test("an Accept that can't settle a pending Cookie settings click keeps the banner, the reset and tracking off", async ({
+    page, posthog: seen,
+  }) => {
+    await page.goto("/packages");
+    await acceptCookies(page);
+    await page.evaluate(() => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function refuseChoice(key, value) {
+        if (this === window.localStorage && (key === "roo-consent" || key === "roo-consent-epoch")) {
+          throw new DOMException("Local storage full", "QuotaExceededError");
+        }
+        return setItem.call(this, key, value);
+      };
+    });
+    await openCookieSettings(page);
+    await expect(cookieBanner(page)).toBeVisible();
+    const choice = () => page.evaluate(() => [
+      localStorage.getItem("roo-consent"), sessionStorage.getItem("roo-consent"), localStorage.getItem("roo-consent-declined") % 1 > 0,
+    ]);
+    expect(await choice()).toEqual(["granted", "unset", true]);
+    await fillLocal(page);
+    await settleIdle(page);
+    const sent = seen.events.length;
+
+    await cookieBanner(page).getByRole("button", { name: "Accept", exact: true }).click();
+    await settleIdle(page);
+    await expect(cookieBanner(page)).toBeVisible();
+    expect(await choice()).toEqual(["granted", "unset", true]);
+    await seeDetails(page);
+    await settleIdle(page);
+    expect(seen.events.length).toBe(sent);
+  });
+
   for (const [offChoice, turnOff] of [
     ["a Decline", (page) => cookieBanner(page).getByRole("button", { name: "Decline", exact: true }).click()],
     ["Cookie settings", (page) => openCookieSettings(page)],

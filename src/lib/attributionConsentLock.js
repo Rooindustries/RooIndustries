@@ -317,12 +317,12 @@ const restoreEpochRaw = (prevRaw) => {
 const settleOffChoice = () => {
   try {
     if (offStamp() > 0) window.localStorage.setItem(DECLINED_KEY, -offStamp());
+    return true;
   } catch {}
 };
 
 const commitSharedTransition = (target) => {
   const goal = CHOICES.has(target) ? target : "unset";
-  if (goal === "granted") settleOffChoice();
   const cur = readEpoch();
   if (readLiveSharedConsent() === goal) {
     return { ok: true, changed: false, epoch: cur, goal };
@@ -770,11 +770,9 @@ export const runConsentTransition = (target, announce, inTab) => {
   ensureAttributionSync();
   const request = ++choicesRequested;
   const latest = () => request === choicesRequested;
-  const live = () => (inTab ? readTabChoice() : readLiveSharedConsent()) === target;
   const seen = declinedSince();
   const sharedAtClick = readLiveSharedConsent();
   const localFallback = (merged = null, deferCookieRemoval = false) => {
-    if (target === "granted") return announce(readConsent());
     if (latest()) keepInTab(target);
     if (merged) {
       saveSessionOrFallback(merged);
@@ -846,14 +844,21 @@ export const runConsentTransition = (target, announce, inTab) => {
       merged,
     };
   };
+  const commitGrant = () => {
+    const shared = readLiveSharedConsent();
+    const stage =
+      declinedSince() === seen &&
+      (shared === "granted" || shared === sharedAtClick) &&
+      settleOffChoice() &&
+      commitSharedTransition("granted");
+    if (!stage?.ok) return announce(readConsent());
+    clearLocalOverride();
+    return stage;
+  };
   const runUnlocked = () => {
     if (target === "granted") {
-      const stage = commitSharedTransition("granted");
-      if (!stage.ok) {
-        localFallback();
-        return;
-      }
-      clearLocalOverride();
+      const stage = commitGrant();
+      if (!stage) return;
       if (
         cookiesAllowed() &&
         (stage.changed || readSessionRaw() || pendingWrite || unsavedFallback || memory)
@@ -896,22 +901,11 @@ export const runConsentTransition = (target, announce, inTab) => {
           STATE_LOCK,
           () => {
             started = true;
-            const shared = readLiveSharedConsent();
-            if (declinedSince() !== seen || (shared !== "granted" && shared !== sharedAtClick)) {
-              announce(readConsent());
-              return null;
-            }
-            const next = commitSharedTransition("granted");
-            if (!next.ok) {
-              localFallback();
-              return next;
-            }
-            clearLocalOverride();
-            return next;
+            return commitGrant();
           },
           fallbackIfNotStarted,
         );
-        if (!stage || !stage.ok) return;
+        if (!stage) return;
         if (!stage.changed) {
           if (readSessionRaw() || pendingWrite || unsavedFallback || memory) {
             await withLock(STATE_LOCK, () => {
@@ -973,7 +967,7 @@ export const runConsentTransition = (target, announce, inTab) => {
         STATE_LOCK,
         () => {
           started = true;
-          if (live()) return applyDecline(true);
+          if (!inTab || readTabChoice() === target) return applyDecline(true);
           announce(readConsent());
           return null;
         },
