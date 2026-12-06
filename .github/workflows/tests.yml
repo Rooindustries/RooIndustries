@@ -225,6 +225,7 @@ jobs:
           else
             xvfb-run -a npx playwright test --pass-with-no-tests --reporter=dot,json "$PW_FILES"
           fi
+          stop_test_server
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: test-timings/${{ matrix.suite.name }}.json
       - uses: ./.github/actions/save-caches

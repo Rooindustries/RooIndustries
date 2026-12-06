@@ -161,6 +161,7 @@ jobs:
           start_test_server
           bash scripts/check-test-servers.sh "$PW_SERVERS"
           xvfb-run -a npx playwright test --retries=0 --repeat-each=2 --reporter=dot,json "$files"
+          stop_test_server
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: playwright-proof/${{ env.PW_LEG }}.json
       - uses: actions/upload-artifact@v4
