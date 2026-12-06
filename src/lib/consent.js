@@ -1,6 +1,6 @@
-import { CONSENT_EVENT, CONSENT_KEY, CONSENT_RESET_EVENT } from "./consentSignals";
+import { CONSENT_EVENT, CONSENT_KEY, CONSENT_RESET_EVENT, DECLINED_KEY, recordOffChoice } from "./consentSignals";
 import { CHOICES, keepUnsaved, readConsent } from "./consentChoice";
-import { ensureAttributionSync, runConsentTransition } from "./attributionConsentLock";
+import { choiceInFlight, ensureAttributionSync, readTabChoice, runConsentTransition } from "./attributionConsentLock";
 
 export { readConsent };
 
@@ -20,10 +20,24 @@ const announce = (value) => {
   );
 };
 
+const tabOffChoice = () => {
+  const kept = readTabChoice();
+  return kept === "denied" || kept === "unset" ? kept : "";
+};
+
+const applyTabChoice = () => {
+  const kept = tabOffChoice();
+  if (kept) runConsentTransition(kept, announce, true);
+};
+
 const followOtherTab = (event) => {
-  if (event.key !== CONSENT_KEY && event.key !== null) return;
-  keepUnsaved("");
-  forgetChoice("sessionStorage");
+  if (event.key !== CONSENT_KEY && event.key !== null && event.key !== DECLINED_KEY) return;
+  if (event.storageArea === window.sessionStorage) {
+    applyTabChoice();
+  } else if (!choiceInFlight() && !tabOffChoice()) {
+    keepUnsaved("");
+    forgetChoice("sessionStorage");
+  }
   announce(readConsent());
 };
 
@@ -32,16 +46,23 @@ const followOtherTabs = () => {
   followingOtherTabs = true;
   window.addEventListener("storage", followOtherTab);
   ensureAttributionSync();
+  applyTabChoice();
+};
+
+const recordDecline = () => {
+  const inTab = recordOffChoice("denied");
+  keepUnsaved("denied");
+  return inTab;
 };
 
 export const writeConsent = (value) => {
   if (!CHOICES.has(value) || typeof window === "undefined") return;
-  return runConsentTransition(value, announce);
+  return runConsentTransition(value, announce, value === "denied" && recordDecline());
 };
 
-export const resetConsent = () => {
+export const resetConsent = (inTab) => {
   if (typeof window === "undefined") return;
-  return runConsentTransition("unset", announce);
+  return runConsentTransition("unset", announce, inTab);
 };
 
 export const onConsentChange = (callback) => {

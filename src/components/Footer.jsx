@@ -3,8 +3,12 @@ import { Link } from "react-router-dom";
 import { FaDiscord } from "react-icons/fa";
 import PaymentMethods from "./PaymentMethods";
 import { scrollWindowTo } from "../lib/scrollWindowTo";
+import { recordOffChoice } from "../lib/consentSignals";
 
-const openCookieSettings = () => import("../lib/consent").then(({ resetConsent }) => resetConsent());
+const openCookieSettings = () => {
+  const inTab = recordOffChoice("unset");
+  return import("../lib/consent").then((consent) => consent.resetConsent(inTab));
+};
 
 export default function Footer() {
   const scrollToTop = () => {

@@ -595,19 +595,54 @@ if (!pixelId) {
       expect(tracked("PageView").map(({ path }) => path)).toEqual(["/packages", "/reviews", "/packages"]);
     });
 
-    for (const { name, prepare, run } of checkoutStartCases) {
+    for (const { name, prepare, run, choiceSaved } of checkoutStartCases) {
       test(`InitiateCheckout is sent exactly once when ${name}`, async ({ page, flow, baseURL }) => {
         await prepare(page);
         await page.goto("/packages");
         await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
-        await expect.poll(() => tracked("PageView").length).toBe(1);
+        await expect.poll(() => tracked("PageView").length).toBe(choiceSaved ? 1 : 0);
         await run(page, flow, baseURL);
-        expect(tracked("InitiateCheckout")).toHaveLength(1);
+        expect(tracked("InitiateCheckout")).toHaveLength(choiceSaved ? 1 : 0);
       });
     }
 
     const fromFirstTab = () => meta.calls.filter(({ tab }) => tab === "first");
     const reviewsLink = (page) => page.locator('main a[href="/reviews"], footer a[href="/reviews"]').first();
+
+    for (const offTab of ["this tab", "another tab"]) {
+      test(`a PageView waiting for the pixel script is not sent after Cookie settings in ${offTab}`, async ({ page, context }) => {
+        let releaseScript;
+        const script = new Promise((resolve) => { releaseScript = resolve; });
+        let scriptHeld = false;
+        await page.route("https://connect.facebook.net/**", async (route) => {
+          scriptHeld = true;
+          await script;
+          return route.fallback();
+        });
+        await page.goto("/packages");
+        await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
+        await expect.poll(() => scriptHeld).toBe(true);
+        await settle(page);
+        const off = offTab === "this tab" ? page : await context.newPage();
+        if (off !== page) await off.goto("/reviews");
+        const holder = await context.newPage();
+        await holder.goto("/referrals/login");
+        await holder.evaluate(() => new Promise((held) => {
+          navigator.locks.request("roo_consent_state_lock", () => new Promise((release) => {
+            window.__releaseStateLock = release;
+            held();
+          }));
+        }));
+        await openCookieSettings(off);
+        await expect.poll(() => off.evaluate(async () =>
+          (await navigator.locks.query()).pending.some(({ name }) => name === "roo_consent_state_lock"))).toBe(true);
+        releaseScript();
+        await expect.poll(() => fromFirstTab().some(({ args }) => args[0] === "init")).toBe(true);
+        await settle(page);
+        expect(fromFirstTab().filter(({ args }) => args[0] === "track")).toEqual([]);
+        await holder.evaluate(() => window.__releaseStateLock());
+      });
+    }
 
     test("a Decline in another tab stops the pixel and removes both ad cookies here", async ({ page, context }) => {
       await page.goto("/packages?utm_source=meta&utm_campaign=spring");
@@ -621,7 +656,7 @@ if (!pixelId) {
       await declineCookies(other);
       await expect.poll(() => adCookies(context)).toEqual({});
       const revokes = () => fromFirstTab().filter(({ args }) => args.join() === "consent,revoke").length;
-      await expect.poll(revokes).toBe(2);
+      await expect.poll(revokes).toBe(4);
       const before = fromFirstTab().length;
       await overhaulDetails(page).click();
       await closeDetails(page);
@@ -638,6 +673,28 @@ if (!pixelId) {
     const metaCookies = async (context) => (await context.cookies())
       .filter(({ name }) => name === "_fbp" || name === "_fbc").map(({ name, domain }) => `${name} ${domain}`).sort();
     const metaSet = ["_fbc .rooindustries.com", "_fbp .rooindustries.com"];
+
+    test("Cookie settings in another tab revokes the pixel here before the reset is saved", async ({ page, context }) => {
+      await page.goto("/packages");
+      await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
+      await expect.poll(() => tracked("PageView").length).toBe(1);
+      const other = await context.newPage();
+      await other.goto("/reviews");
+      const holder = await context.newPage();
+      await holder.goto("/referrals/login");
+      await holder.evaluate(() => new Promise((held) => {
+        navigator.locks.request("roo_consent_state_lock", () => new Promise((release) => {
+          window.__releaseStateLock = release;
+          held();
+        }));
+      }));
+      await openCookieSettings(other);
+      await expect.poll(() => other.evaluate(async () =>
+        (await navigator.locks.query()).pending.some(({ name }) => name === "roo_consent_state_lock"))).toBe(true);
+      await expect.poll(() => fromFirstTab().filter(({ args }) => args.join() === "consent,revoke").length).toBe(1);
+      expect(await page.evaluate(() => localStorage.getItem("roo-consent"))).toBe("granted");
+      await holder.evaluate(() => window.__releaseStateLock());
+    });
 
     productionTest("Decline, Cookie settings and a Decline in another tab remove Meta's own cookies", async ({
       page, context,

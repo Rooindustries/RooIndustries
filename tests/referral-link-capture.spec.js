@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const {
-  test, expect, checkoutTotal, expectConfirmedTotal, cookieBanner, acceptCookies, declineCookies, settleIdle,
+  test, expect, checkoutTotal, expectConfirmedTotal, cookieBanner, acceptCookies, declineCookies, settleIdle, openCookieSettings,
 } = require("./fixtures/booking-flow.cjs");
 const { inspectChunks, holdChunks } = require("./fixtures/held-routes.cjs");
 
@@ -1530,19 +1530,25 @@ test("Back/Forward over booking keeps cleared referral empty, saved coupon keeps
       startTimeUTC: checkout.startTimeUTC, packageTitle: checkout.packageTitle, phase: "holding",
     }));
   }, { slotDate: flow.state.slots[0].date, expiry: futureExpiry, sJourney: storedJourney, sFirst: storedFirst, sLast: storedLast });
-  await page.goto("/payment?utm_source=payment-arrival&utm_campaign=1202101234");
-  await expect(page.getByRole("button", { name: "Pay your way", exact: true })).toBeEnabled();
   await page.context().addCookies([
     { name: "roo_attr", value: encodeCookie({ version: 2, journeyId: cookieJourney, firstTouch: cookieFirst }), url: baseURL },
     { name: "roo_attr_last", value: encodeCookie({ journeyId: cookieJourney, lastTouch: cookieLast }), url: baseURL },
   ]);
-  expect(await page.evaluate(() => sessionStorage.getItem("sales_attribution"))).toBeNull();
+  const attributionCookies = async () =>
+    (await page.context().cookies()).filter(({ name }) => name === "roo_attr" || name === "roo_attr_last").map(({ name }) => name);
+  await page.goto("/payment?utm_source=payment-arrival&utm_campaign=1202101234");
+  await expect(page.getByRole("button", { name: "Pay your way", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Pay your way", exact: true }).click();
   await expect(page).toHaveURL(/\/__test\/checkout-handoff$/);
   const declinedAttr = startBodies.at(-1)?.bookingPayload?.salesAttribution;
-  expect(declinedAttr?.journeyId).toBe(storedJourney);
-  expect(declinedAttr?.firstTouch?.source).toBe("stored-first");
+  expect(declinedAttr?.journeyId).toBe(cookieJourney);
+  expect(declinedAttr?.firstTouch?.source).toBe("cookie-first");
   expect(declinedAttr?.lastTouch?.source).toBe("payment-arrival");
+  expect(await attributionCookies()).toEqual([]);
+  await page.goBack();
+  await page.waitForURL(/\/payment\?/);
+  await settleIdle(page);
+  expect(await attributionCookies()).toEqual([]);
 });
 
 test("second creator link keeps first session referral, unknown package slug restores last draft, and fallback matches shared sanitizer", async ({
@@ -2359,5 +2365,91 @@ for (const failureTarget of ["sdk", "chunk"]) {
     } else {
       expect(paypalChunkRequests).toBe(2);
     }
+  });
+}
+
+for (const fullTabStore of [false, true]) {
+  test(`a checkout started while Cookie settings waits for the consent lock keeps the journey the cookies hold${fullTabStore ? ", with a full tab store" : ""}`, async ({
+    page, flow, baseURL,
+  }) => {
+    const now = Date.now();
+    const journeyId = "99999999-9999-4999-8999-999999999999";
+    const first = { capturedAt: new Date(now - 60_000).toISOString(), landingPath: "/", source: "cookie-first" };
+    const last = { capturedAt: new Date(now - 10_000).toISOString(), landingPath: "/", source: "cookie-last" };
+    const expiry = new Date(now + 20 * 60 * 1000).toISOString();
+    const startBodies = [];
+    await page.route("**/api/payment/start", (route) => {
+      startBodies.push(route.request().postDataJSON());
+      return route.fulfill({
+        json: {
+          ok: true, status: "started", paymentAccessToken: "tok-reset-wait", checkoutCreated: true,
+          providerPayload: { checkoutUrl: `${baseURL}/__test/checkout-handoff`, orderId: "ord-reset-wait" },
+        },
+      });
+    });
+    await page.goto("/robots.txt");
+    await page.context().addCookies([
+      { name: "roo_attr", value: encodeCookie({ version: 2, journeyId, firstTouch: first }), url: baseURL },
+      { name: "roo_attr_last", value: encodeCookie({ journeyId, lastTouch: last }), url: baseURL },
+    ]);
+    await page.evaluate(({ slotDate, expiry }) => {
+      sessionStorage.clear();
+      localStorage.setItem("roo-consent", "granted");
+      const checkout = {
+        packageTitle: "Performance Vertex Overhaul", packagePrice: "$84.99",
+        email: "visitor@example.invalid", discord: "fixture_visitor", specs: "pc", mainGame: "CS2",
+        localTimeZone: "Asia/Kolkata", startTimeUTC: `${slotDate}T04:30:00.000Z`,
+        displayDate: slotDate, displayTime: "10:00 AM",
+        slotHoldId: "hold-reset-wait", slotHoldToken: "tok-reset-wait", slotHoldExpiresAt: expiry,
+      };
+      sessionStorage.setItem("checkout_booking_state", JSON.stringify(checkout));
+      sessionStorage.setItem("my_slot_hold", JSON.stringify({
+        holdId: checkout.slotHoldId, holdToken: checkout.slotHoldToken, expiresAt: expiry,
+        startTimeUTC: checkout.startTimeUTC, packageTitle: checkout.packageTitle, phase: "holding",
+      }));
+    }, { slotDate: flow.state.slots[0].date, expiry });
+    await page.goto("/packages");
+    await settleIdle(page);
+    if (fullTabStore) {
+      expect(await page.evaluate(() => {
+        let size = 1 << 20;
+        for (let i = 0; size >= 1; i += 1) {
+          try {
+            sessionStorage.setItem("fill" + i, "x".repeat(size));
+          } catch {
+            size = Math.floor(size / 2);
+          }
+        }
+        try {
+          sessionStorage.setItem("roo-consent", "unset");
+          return false;
+        } catch {
+          return true;
+        }
+      })).toBe(true);
+    }
+
+    const holder = await page.context().newPage();
+    await holder.goto("/robots.txt");
+    await holder.evaluate(() => new Promise((held) => {
+      navigator.locks.request("roo_consent_state_lock", () => new Promise((release) => {
+        window.releaseStateLock = release;
+        held();
+      }));
+    }));
+    await openCookieSettings(page);
+    await expect.poll(() => holder.evaluate(async () =>
+      (await navigator.locks.query()).pending.some(({ name }) => name === "roo_consent_state_lock"))).toBe(true);
+
+    await page.goto("/payment");
+    await expect(page.getByRole("button", { name: "Pay your way", exact: true })).toBeEnabled();
+    await page.getByRole("button", { name: "Pay your way", exact: true }).click();
+    await expect.poll(() => startBodies.length).toBe(1);
+    await holder.evaluate(() => window.releaseStateLock());
+
+    const attr = startBodies.at(-1)?.bookingPayload?.salesAttribution;
+    expect(attr?.journeyId).toBe(journeyId);
+    expect(attr?.firstTouch?.source).toBe("cookie-first");
+    expect(attr?.lastTouch?.source).toBe("cookie-last");
   });
 }

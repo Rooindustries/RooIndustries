@@ -386,7 +386,7 @@ const checkoutStartCases = [
   })],
   ["browser storage is blocked", blockLocalStorage, reusedAnswerFirst],
   ["the Web Locks API is missing", withoutWebLocks, reusedAnswerFirst],
-].map(([name, prepare, run]) => ({ name, prepare: prepare || (() => null), run }));
+].map(([name, prepare, run]) => ({ name, prepare: prepare || (() => null), run, choiceSaved: prepare !== blockLocalStorage }));
 
 const productionOnlyScripts = ["https://scripts.seorce.com/api?**", "https://widget.intercom.io/widget/**"];
 const installProductionOnlyScripts = async (context) => {
