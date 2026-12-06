@@ -115,7 +115,7 @@ export const decodeFrozenPrior = (v, skipPend = false) => {
   if (!isObj(v)) return null;
   if ("version" in v) return sanitizeJourney(v);
   if ("firstTouch" in v || "lastTouch" in v) return sanitizeTouchPair(v);
-  const pend = skipPend ? null : touchFromSnap(tryJson(v.p)), f = v.g ? readCk(v.c, "roo_attr") : null, l = isObj(f) ? readCk(v.c, "roo_attr_last") : null;
+  const pend = skipPend ? null : touchFromSnap(tryJson(v.p)), f = readCk(v.c, "roo_attr"), l = isObj(f) ? readCk(v.c, "roo_attr_last") : null;
   let base = mergeJourneyMonotonic(sanitizeJourney(tryJson(v.s)), sanitizeJourney(v.o));
   if (isObj(f)) base = mergeJourneyMonotonic(sanitizeJourney(l && l.journeyId === f.journeyId && isObj(l.lastTouch) ? { ...f, lastTouch: l.lastTouch } : f), base);
   return !pend?.tagged || pend.revisit ? base : base ? mergeJourneyMonotonic(base, wrapJourney(base.journeyId, pend.touch)) : { firstTouch: { ...pend.touch }, lastTouch: { ...pend.touch } };
