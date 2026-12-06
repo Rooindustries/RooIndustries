@@ -106,6 +106,7 @@ jobs:
       - run: npm run test:lint-rules
       - run: npm run test:playwright-groups
       - run: npm run test:scripts-start
+      - run: npm run test:background-output
       - run: npm run test:tested-tree
       - run: npm run test:free-ports
       - run: npm run test:fixture-ports
@@ -205,17 +206,8 @@ jobs:
       - name: Run browser and agent-readiness tests
         run: |
           cd "${SUITE_DIR:-$GITHUB_WORKSPACE}"
-          node scripts/test-tooling-sweep-server.mjs &
-          server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" || true' EXIT
-          for _ in {1..180}; do
-            if curl --fail --silent "$BASE_URL" > /dev/null; then
-              break
-            fi
-            kill -0 "$server_pid"
-            sleep 1
-          done
-          curl --fail --silent "$BASE_URL" > /dev/null
+          source scripts/lib/test-server.sh
+          start_test_server
           if [ "$PW_SUITE" = "rest-1" ] || [ "$PW_SUITE" = "navigation" ]; then
             bash scripts/build-fingerprint.sh "$RUNNER_TEMP/build-fingerprint/$PW_SUITE.txt"
           fi
@@ -233,6 +225,7 @@ jobs:
           else
             xvfb-run -a npx playwright test --pass-with-no-tests --reporter=dot,json "$PW_FILES"
           fi
+          stop_test_server
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: test-timings/${{ matrix.suite.name }}.json
       - uses: ./.github/actions/save-caches
