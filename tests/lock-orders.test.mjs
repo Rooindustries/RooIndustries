@@ -28,41 +28,54 @@ const loadPage = () => {
   return new Function("window", "navigator", "document", "localStorage", "sessionStorage", "setTimeout", "clearTimeout", "Date", body + "return { ...__consentSignals, ...__consent, ...__attributionConsentLock, ...__checkoutStartCount };");
 };
 
+let footprint = null;
+const use = (resource, write = true) => footprint?.[write ? "writes" : "reads"].add(resource);
+
 class MemoryStorage {
-  constructor(entries = new Map()) {
+  constructor(entries = new Map(), name = "") {
     this.entries = entries;
+    this.name = name;
   }
   getItem(key) {
+    if (this.name) use(this.name + ":" + key, false);
     return this.entries.has(key) ? this.entries.get(key) : null;
   }
   setItem(key, value) {
+    if (this.name) use(this.name + ":" + key);
     this.entries.set(key, String(value));
   }
   removeItem(key) {
+    if (this.name) use(this.name + ":" + key);
     this.entries.delete(key);
   }
 }
 
 const createBrowser = (openPage, { storageEvents = false } = {}) => {
-  const browser = { now: Date.parse("2026-12-01T00:00:00Z"), pages: [], held: new Map(), queues: new Map(), inflight: [], queries: [], messages: [], storageEvents: [], channels: new Set(), cookies: new Map(), local: new MemoryStorage(), problems: [], nextRequest: 1, writes: 0, failingWrite: 0, saved: [] };
+  const browser = { now: Date.parse("2026-12-01T00:00:00Z"), pages: [], held: new Map(), queues: new Map(), inflight: [], queries: [], messages: [], storageEvents: [], channels: new Set(), cookies: new Map(), local: new MemoryStorage(new Map(), "local"), problems: [], nextRequest: 1, writes: 0, failingWrite: 0, failed: undefined, saved: [] };
   const queueFor = (name) => {
     if (!browser.queues.has(name)) browser.queues.set(name, []);
     return browser.queues.get(name);
   };
   const grantNext = (name) => {
+    use("lock:" + name);
     if (browser.held.get(name)) return;
     const next = queueFor(name).shift();
     if (!next) return;
     browser.held.set(name, next);
+    use("hidden:" + next.page.id, false);
     browser.inflight.push(next);
   };
   const release = (request) => {
+    use("lock:" + request.name);
     if (browser.held.get(request.name) !== request) return;
     browser.held.delete(request.name);
+    if (request.page) use("hidden:" + request.page.id, false);
     grantNext(request.name);
   };
   const abort = (request) => {
     if (request.state !== "pending") return;
+    use("lock:" + request.name);
+    use("page:" + request.page.id);
     request.state = "aborted";
     const queue = queueFor(request.name);
     if (queue.includes(request)) queue.splice(queue.indexOf(request), 1);
@@ -73,6 +86,7 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
     request.reject(request.signal.reason);
   };
   const enqueue = (request) => {
+    use("lock:" + request.name);
     request.onAbort = () => abort(request);
     if (request.signal && !request.signal.aborted) request.signal.addEventListener("abort", request.onAbort, { once: true });
     queueFor(request.name).push(request);
@@ -85,6 +99,8 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
     return () => release(request);
   };
   browser.deliver = (request) => {
+    use("lock:" + request.name);
+    use("page:" + request.page.id);
     browser.inflight.splice(browser.inflight.indexOf(request), 1);
     request.signal?.removeEventListener("abort", request.onAbort);
     if (request.state !== "pending") return;
@@ -103,15 +119,23 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
         },
       );
   };
-  browser.snapshot = () => ({
-    held: [...browser.held.values()].map((request) => ({ name: request.name, clientId: String(request.page?.id ?? "other") })),
-    pending: [...browser.queues.values()].flat().map((request) => ({ name: request.name, clientId: String(request.page.id) })),
-  });
+  browser.snapshot = () => {
+    use("lock:*", false);
+    return {
+      held: [...browser.held.values()].map((request) => ({ name: request.name, clientId: String(request.page?.id ?? "other") })),
+      pending: [...browser.queues.values()].flat().map((request) => ({ name: request.name, clientId: String(request.page.id) })),
+    };
+  };
   browser.open = (tab, { checked = true } = {}) => {
+    use("pages");
     const page = { id: browser.pages.length + 1, label: tab.name + browser.pages.filter((other) => other.tab === tab).length, tab, hidden: false, view: null, announced: [], checked, waitingForCheck: [], timers: [], signals: new Set() };
     const win = new EventTarget();
+    let ids = 0;
+    use("page:" + page.id);
+    tab.session.name ||= "session:" + tab.name;
     page.window = win;
     page.check = () => {
+      use("page:" + page.id);
       page.checked = true;
       for (const run of page.waitingForCheck.splice(0)) run();
     };
@@ -125,13 +149,23 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
             afterCheck(() => enqueue({ id: browser.nextRequest++, name, page, signal: options.signal, callback, resolve, reject, state: "pending" }));
           });
         },
-        query: () => new Promise((resolve) => afterCheck(() => browser.queries.push({ page, resolve }))),
+        query: () =>
+          new Promise((resolve) =>
+            afterCheck(() => {
+              use("page:" + page.id);
+              browser.queries.push({ page, resolve });
+            }),
+          ),
       },
     };
     const document = {};
     Object.defineProperty(document, "cookie", {
-      get: () => [...browser.cookies].map(([name, value]) => name + "=" + value).join("; "),
+      get: () => {
+        use("cookies", false);
+        return [...browser.cookies].map(([name, value]) => name + "=" + value).join("; ");
+      },
       set: (text) => {
+        use("cookies");
         if (page.hidden) browser.problems.push(page.label + " wrote a cookie while it was away");
         const [pair, ...attributes] = text.split(";").map((part) => part.trim());
         const name = pair.slice(0, pair.indexOf("="));
@@ -148,17 +182,22 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
         this.name = name;
         this.page = page;
         this.target = new EventTarget();
+        use("channels");
         browser.channels.add(this);
       }
       addEventListener(type, listener) {
         this.target.addEventListener(type, listener);
       }
       postMessage(data) {
+        use("channels", false);
+        use("messages");
         for (const channel of browser.channels) {
           if (channel !== this && channel.name === this.name) browser.messages.push({ channel, data: structuredClone(data) });
         }
       }
       close() {
+        use("channels");
+        use("messages");
         browser.channels.delete(this);
         browser.messages = browser.messages.filter((message) => message.channel !== this);
       }
@@ -167,12 +206,14 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
       if (page.hidden && !page.leaving) browser.problems.push(page.label + " changed " + key + " while it was away");
       if (page.view && ((key === "roo-consent" && value === "granted") || key === COUNTED_LOCK)) browser.problems.push(page.label + " wrote " + key + " " + value + " from a view that missed other tabs' writes");
       const turnsTrackingOff = key === "roo-consent" && value !== "granted";
+      use("lock:" + STATE_LOCK, false);
       if (["roo-consent", "roo-consent-epoch"].includes(key) && !turnsTrackingOff && browser.held.get(STATE_LOCK)?.page !== page) browser.problems.push(page.label + " changed " + key + " without the state lock");
     };
     const sharedStorage = {
       getItem: (key) => (page.view || browser.local).getItem(key),
       setItem: (key, value) => {
         checkWrite(key, String(value));
+        if (browser.writes < browser.failingWrite) use("writes");
         browser.writes += 1;
         if (browser.writes === browser.failingWrite) {
           browser.failed = { key, value: String(value) };
@@ -181,7 +222,10 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
         const oldValue = browser.local.getItem(key);
         browser.local.setItem(key, value);
         page.view?.setItem(key, value);
-        if (key === "roo-consent") browser.saved.push({ page: page.label, value: String(value) });
+        if (key === "roo-consent") {
+          use("saved");
+          browser.saved.push({ page: page.label, value: String(value) });
+        }
         tellOtherPages(key, oldValue, String(value), false);
       },
       removeItem: (key) => {
@@ -194,16 +238,31 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
     };
     const tellOtherPages = (key, oldValue, newValue, sameTab) => {
       if (!storageEvents || !["roo-consent", "roo-consent-declined"].includes(key) || oldValue === newValue) return;
-      for (const other of browser.pages) if ((other.tab === page.tab) === sameTab && other !== page && !other.gone) browser.storageEvents.push({ page: other, key, newValue, sameTab });
+      use("pages", false);
+      for (const other of browser.pages) {
+        use("gone:" + other.id, false);
+        if ((other.tab === page.tab) === sameTab && other !== page && !other.gone) {
+          use("events:" + other.id);
+          browser.storageEvents.push({ page: other, key, newValue, sameTab });
+        }
+      }
     };
+    const hooked = (method) => tab.session[method] !== MemoryStorage.prototype[method] && use("scenario", false);
     const tabStorage = {
-      getItem: (key) => tab.session.getItem(key),
+      getItem: (key) => {
+        hooked("getItem");
+        return tab.session.getItem(key);
+      },
       setItem: (key, value) => {
+        hooked("getItem");
+        hooked("setItem");
         const oldValue = tab.session.getItem(key);
         tab.session.setItem(key, value);
         tellOtherPages(key, oldValue, String(value), true);
       },
       removeItem: (key) => {
+        hooked("getItem");
+        hooked("removeItem");
         const oldValue = tab.session.getItem(key);
         tab.session.removeItem(key);
         tellOtherPages(key, oldValue, null, true);
@@ -213,7 +272,7 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
       localStorage: sharedStorage,
       sessionStorage: tabStorage,
       location: { protocol: "https:", hostname: "rooindustries.com" },
-      crypto: globalThis.crypto,
+      crypto: { randomUUID: () => page.label + "-" + ++ids },
       BroadcastChannel: Channel,
     });
     const setTimer = (run) => {
@@ -226,9 +285,11 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
     };
     class PageDate extends Date {
       constructor(...args) {
+        if (!args.length) use("*");
         super(...(args.length ? args : [browser.now]));
       }
       static now() {
+        use("*");
         return browser.now;
       }
     }
@@ -236,6 +297,8 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
     page.api.onConsentChange((value) => page.announced.push(value));
     page.api.onConsentReset(() => page.announced.push("unset"));
     page.hide = () => {
+      use("page:" + page.id);
+      use("hidden:" + page.id);
       page.hidden = true;
       page.leaving = true;
       const event = new Event("pagehide");
@@ -243,12 +306,16 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
       win.dispatchEvent(event);
     };
     page.show = () => {
+      use("page:" + page.id);
+      use("hidden:" + page.id);
       page.hidden = false;
       const event = new Event("pageshow");
       Object.defineProperty(event, "persisted", { value: true });
       win.dispatchEvent(event);
     };
     page.leave = () => {
+      for (const resource of ["page:", "hidden:", "gone:", "events:"]) use(resource + page.id);
+      for (const name of new Set([...browser.queues.keys(), ...browser.held.keys()])) use("lock:" + name);
       page.hidden = true;
       page.gone = true;
       const event = new Event("pagehide");
@@ -262,10 +329,31 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
       for (const channel of [...browser.channels]) if (channel.page === page) channel.close();
       page.timers.length = 0;
     };
+    const api = new Proxy(page.api, {
+      get: (target, key) =>
+        typeof target[key] === "function"
+          ? (...args) => {
+              use("page:" + page.id);
+              return target[key](...args);
+            }
+          : target[key],
+    });
+    const handle = new Proxy(page, {
+      get: (target, key) => {
+        if (key === "api") return api;
+        if (!["hide", "show", "leave", "label", "id", "tab"].includes(key)) use("*");
+        return target[key];
+      },
+      set: (target, key, value) => {
+        use("*");
+        target[key] = value;
+        return true;
+      },
+    });
     browser.pages.push(page);
-    return page;
+    return handle;
   };
-  browser.actions = (all) => {
+  browser.actions = () => {
     const actions = [];
     for (const page of browser.pages) {
       if (!page.hidden && !page.checked && page.waitingForCheck.length) actions.push(["storage check answers " + page.label, () => page.check()]);
@@ -273,6 +361,8 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
     for (const request of browser.inflight) actions.push([request.name + " granted to " + request.page.label, () => browser.deliver(request)]);
     for (const storageEvent of browser.storageEvents.filter((entry) => !entry.page.hidden)) {
       actions.push(["storage event reaches " + storageEvent.page.label, () => {
+        use("events:" + storageEvent.page.id);
+        use("page:" + storageEvent.page.id);
         browser.storageEvents.splice(browser.storageEvents.indexOf(storageEvent), 1);
         const storageArea = storageEvent.sameTab ? storageEvent.page.window.sessionStorage : storageEvent.page.window.localStorage;
         storageEvent.page.window.dispatchEvent(Object.assign(new Event("storage"), { key: storageEvent.key, newValue: storageEvent.newValue, storageArea }));
@@ -280,26 +370,31 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
     }
     for (const page of browser.pages) {
       if (page.view && !page.hidden) actions.push(["other tabs' writes reach " + page.label, () => {
+        use("page:" + page.id);
         page.view = null;
       }]);
     }
-    if (all || !actions.length) {
-      for (const query of browser.queries.filter((entry) => !entry.page.hidden)) {
-        actions.push(["locks query answers " + query.page.label, () => {
-          browser.queries.splice(browser.queries.indexOf(query), 1);
-          query.resolve(browser.snapshot());
-        }]);
-      }
+    for (const query of browser.queries.filter((entry) => !entry.page.hidden)) {
+      actions.push(["locks query answers " + query.page.label, () => {
+        use("page:" + query.page.id);
+        browser.queries.splice(browser.queries.indexOf(query), 1);
+        query.resolve(browser.snapshot());
+      }, 1]);
     }
-    if ((all || !actions.length) && browser.messages.length) {
+    if (browser.messages.length) {
       actions.push(["messages delivered", () => {
-        for (const { channel, data } of browser.messages.splice(0)) channel.target.dispatchEvent(new MessageEvent("message", { data }));
-      }]);
+        use("messages");
+        for (const { channel, data } of browser.messages.splice(0)) {
+          use("page:" + channel.page.id);
+          channel.target.dispatchEvent(new MessageEvent("message", { data }));
+        }
+      }, 2]);
     }
-    if (all || !actions.length) {
-      for (const page of browser.pages) {
-        if (!page.hidden && page.timers.length) actions.push(["timer in " + page.label, () => page.timers.shift().run()]);
-      }
+    for (const page of browser.pages) {
+      if (!page.hidden && page.timers.length) actions.push(["timer in " + page.label, () => {
+        use("page:" + page.id);
+        page.timers.shift().run();
+      }, 3]);
     }
     return actions;
   };
@@ -317,89 +412,136 @@ const createBrowser = (openPage, { storageEvents = false } = {}) => {
     );
   browser.heldWhileAway = () =>
     [...browser.held.values()].filter((request) => request.page?.hidden).map((request) => request.name + " held by " + request.page.label + " while it was away");
+  const harness = new Set(Object.keys(browser));
+  browser.handle = new Proxy(browser, {
+    get: (target, key) => {
+      if (key === "saved" && footprint) {
+        use("saved", false);
+        return [...target.saved];
+      }
+      if (key !== "open") use(harness.has(key) ? "*" : "scenario", harness.has(key));
+      return target[key];
+    },
+    set: (target, key, value) => {
+      use(harness.has(key) ? "*" : "scenario");
+      target[key] = value;
+      return true;
+    },
+  });
   return browser;
 };
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 const runAll = async (browser) => {
-  for (let actions = browser.actions(true); actions.length; actions = browser.actions(true)) {
+  for (let actions = browser.actions(); actions.length; actions = browser.actions()) {
     actions[0][1]();
     await settle();
   }
 };
 
-const SEED = 1164;
-const WALKS = 100000;
-
-const randomPick = (seed) => {
-  let state = seed;
-  return (count) => {
-    state ^= state << 13;
-    state ^= state >>> 17;
-    state ^= state << 5;
-    return (state >>> 0) % count;
-  };
-};
-
-const runOrder = async (scenario, openPage, failingWrite, all, choose) => {
+const runOrder = async (scenario, openPage, failingWrite, choose) => {
   const browser = createBrowser(openPage, scenario);
   browser.failingWrite = failingWrite;
-  const steps = await scenario.start(browser);
+  const steps = await scenario.start(browser.handle);
   await settle();
+  browser.problems.push(...browser.heldWhileAway());
   const chains = steps.map((chain) => [...chain]);
   const trace = [];
   for (let depth = 0; ; depth++) {
-    const enabled = [...browser.actions(all)];
-    for (const chain of chains) if (chain.length) enabled.push(chain[0]);
-    if (!enabled.length) break;
-    const [label, run] = enabled[choose(enabled.length, depth)];
-    const chain = chains.find((entry) => entry[0]?.[0] === label && entry[0][1] === run);
-    if (chain) chain.shift();
+    const actions = browser.actions();
+    const tier = Math.min(...actions.map(([, , rank = 0]) => rank));
+    const counts = new Map();
+    const enabled = actions.map(([label, run, rank = 0]) => {
+      counts.set(label, (counts.get(label) || 0) + 1);
+      return { key: label + " #" + counts.get(label), label, run, rank, cost: rank > tier ? 1 : 0 };
+    });
+    chains.forEach((chain, index) => {
+      if (!chain.length) return;
+      const [label, run] = chain[0];
+      enabled.push({ key: "step " + index, label, cost: 0, run: () => {
+        use("scenario");
+        chain.shift();
+        run();
+      } });
+    });
+    if (!enabled.length) {
+      const problems = [...new Set([...browser.problems, ...browser.listenersLeft(), ...scenario.check(browser)])];
+      return { trace, problems, failed: Boolean(browser.failed) };
+    }
+    const action = choose(enabled, depth);
+    if (!action) return null;
     browser.now += 1;
-    trace.push(label);
+    trace.push(action.label);
+    footprint = { reads: new Set(action.rank ? ["page:*", "lock:*", "events:*", "messages"] : []), writes: new Set() };
     try {
-      run();
+      action.run();
     } catch (error) {
-      browser.problems.push(label + " threw " + error);
+      browser.problems.push(action.label + " threw " + error);
     }
     await settle();
     for (const page of browser.pages) {
-      if (page.leaving) page.view = new MemoryStorage(new Map(browser.local.entries));
+      if (page.leaving) {
+        footprint.reads.add("local:*");
+        footprint.writes.add("page:" + page.id);
+        page.view = new MemoryStorage(new Map(browser.local.entries));
+      }
       page.leaving = false;
     }
     browser.problems.push(...browser.heldWhileAway());
+    action.footprint = footprint;
+    footprint = null;
   }
-  const problems = [...new Set([...browser.problems, ...browser.listenersLeft(), ...scenario.check(browser)])];
-  return { failure: problems.length ? trace.join(" > ") + "\n  => " + problems.join("; ") : "", failed: Boolean(browser.failed) };
 };
 
-const explore = async (scenario, failingWrite, walks) => {
+const touches = (step, resource) =>
+  resource === "*" || step.writes.has("*") || step.reads.has(resource) || step.writes.has(resource) || step.reads.has(resource.slice(0, resource.indexOf(":")) + ":*");
+
+const independent = (first, second) => ![...first.writes].some((resource) => touches(second, resource)) && ![...second.writes].some((resource) => touches(first, resource));
+
+const EARLY_CHOICES = 1;
+
+const explore = async (scenario, failingWrite) => {
   const openPage = loadPage();
   const prefix = failingWrite ? "write " + failingWrite + " fails: " : "";
-  const choices = [];
+  const path = [];
   let orders = 0;
   let failedOrders = 0;
+  let complete = true;
   const failures = [];
   for (;;) {
-    const { failure, failed } = await runOrder(scenario, openPage, failingWrite, false, (count, depth) => {
-      if (depth >= choices.length) choices.push({ index: 0, count });
-      return choices[depth].index;
+    const result = await runOrder(scenario, openPage, failingWrite, (enabled, depth) => {
+      if (depth < path.length) {
+        const node = path[depth];
+        node.action = enabled.find((action) => action.key === node.key);
+        assert.ok(node.action, node.key + " was not offered again when its order was replayed");
+        return node.action;
+      }
+      const parent = path.at(-1);
+      const asleep = new Map(parent ? [...parent.asleep, ...parent.done].filter(([, step]) => independent(step, parent.action.footprint)) : []);
+      const left = parent ? parent.left - parent.action.cost : EARLY_CHOICES;
+      const awake = enabled.filter((entry) => !asleep.has(entry.key));
+      const allowed = awake.filter((entry) => entry.cost <= left);
+      if (allowed.length < awake.length) complete = false;
+      if (allowed.length) path.push({ key: allowed[0].key, action: allowed[0], keys: allowed.map((entry) => entry.key), asleep, done: new Map(), left });
+      return allowed[0];
     });
-    orders += 1;
-    if (failed) failedOrders += 1;
-    if (failure && failures.length < 3) failures.push(prefix + failure);
-    while (choices.length && choices[choices.length - 1].index + 1 >= choices[choices.length - 1].count) choices.pop();
-    if (!choices.length) break;
-    choices[choices.length - 1].index += 1;
-  }
-  const pick = randomPick(SEED);
-  for (let walk = 1; walk <= walks; walk++) {
-    const { failure } = await runOrder(scenario, openPage, failingWrite, true, pick);
-    if (failure && failures.length < 3) failures.push("seed " + SEED + ", random order " + walk + ": " + prefix + failure);
+    if (result) {
+      orders += 1;
+      if (result.failed) failedOrders += 1;
+      if (result.problems.length && failures.length < 3) failures.push(prefix + result.trace.join(" > ") + "\n  => " + result.problems.join("; "));
+    }
+    while (path.length) {
+      const node = path.at(-1);
+      node.done.set(node.key, node.action.footprint);
+      node.key = node.keys.find((key) => !node.done.has(key));
+      if (node.key) break;
+      path.pop();
+    }
+    if (!path.length) break;
   }
   if (failingWrite && !failedOrders) failures.unshift("write " + failingWrite + " failed in none of " + orders + " orders");
-  return { orders, failures };
+  return { orders, complete, failures };
 };
 
 class FullStorage extends MemoryStorage {
@@ -918,15 +1060,15 @@ const scenarios = [
 const results = [];
 for (const scenario of scenarios) {
   let orders = 0;
+  let complete = true;
   const failures = [];
-  const runs = (scenario.failingWrites || 0) + 1;
-  const walks = Math.ceil(WALKS / runs);
-  for (let failingWrite = 0; failingWrite < runs; failingWrite++) {
-    const result = await explore(scenario, failingWrite, walks);
+  for (let failingWrite = 0; failingWrite <= (scenario.failingWrites || 0); failingWrite++) {
+    const result = await explore(scenario, failingWrite);
     orders += result.orders;
+    complete &&= result.complete;
     failures.push(...result.failures.slice(0, 3 - failures.length));
   }
-  process.stdout.write("# " + orders + " orders and " + runs * walks + " random orders: " + scenario.name + "\n");
+  process.stdout.write("# " + orders + " orders, complete" + (complete ? "" : " up to " + EARLY_CHOICES + " early choices") + ": " + scenario.name + "\n");
   results.push({ scenario, orders, failures });
 }
 
