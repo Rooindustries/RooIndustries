@@ -1,5 +1,5 @@
 name: Build the pinned Storage fixture
-description: Puts the pinned official Storage release at STORAGE_SOURCE from the Actions cache or the dev box copy, building it when neither verifies, and saves fresh builds from main.
+description: Puts the pinned official Storage release at STORAGE_SOURCE from the Actions cache or the dev box copy, building it when neither verifies, and saves it to the Actions cache from main when the cache lacks it.
 runs:
   using: composite
   steps:
@@ -7,11 +7,12 @@ runs:
       shell: bash
       run: echo "major=$(node -p 'process.versions.node.split(".")[0]')" >> "$GITHUB_OUTPUT"
     - id: cache
-      if: ${{ !startsWith(runner.name, 'devbox-') }}
+      if: ${{ !startsWith(runner.name, 'devbox-') || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       uses: actions/cache/restore@v4
       with:
         path: ${{ env.STORAGE_SOURCE }}
         key: storage-v1.79.33-2379ad5493f06bcf3bb5f044b844e292b98df4a0-node${{ steps.node.outputs.major }}-${{ runner.os }}-${{ runner.arch }}
+        lookup-only: ${{ startsWith(runner.name, 'devbox-') }}
     - id: build
       shell: bash
       env:
@@ -21,22 +22,30 @@ runs:
         verified() {
           [ "$(git -C "$1" rev-parse HEAD 2>/dev/null)" = "$STORAGE_COMMIT" ] &&
             [ -f "$1/dist/start/server.js" ] &&
-            [ -f "$1/migrations/tenant/0073-revoke-grants-to-unused-operations.sql" ]
+            [ -f "$1/migrations/tenant/0073-revoke-grants-to-unused-operations.sql" ] &&
+            node -e '
+              const fs = require("fs"), path = require("path");
+              const root = fs.realpathSync(process.argv[1]) + path.sep;
+              const inside = (file) => fs.realpathSync(root + file).startsWith(root);
+              const deps = Object.keys(require(root + "package.json").dependencies || {});
+              process.exit(["node_modules", ...deps.map((dep) => "node_modules/" + dep + "/package.json")].every(inside) ? 0 : 1);
+            ' "$1"
         }
         if verified "$STORAGE_SOURCE"; then exit 0; fi
         rm -rf -- "${STORAGE_SOURCE:?}"
         devbox_build="$HOME/.cache/roo-native/storage-$STORAGE_RELEASE"
         if [[ "$RUNNER_NAME" == devbox-* ]] && verified "$devbox_build"; then
-          cp -a --reflink=auto "$devbox_build" "$STORAGE_SOURCE"
-        else
+          cp -a --reflink=auto "$devbox_build" "$STORAGE_SOURCE" || true
+        fi
+        if ! verified "$STORAGE_SOURCE"; then
+          rm -rf -- "${STORAGE_SOURCE:?}"
           git clone --depth 1 --branch "$STORAGE_RELEASE" https://github.com/supabase/storage.git "$STORAGE_SOURCE"
           test "$(git -C "$STORAGE_SOURCE" rev-parse HEAD)" = "$STORAGE_COMMIT"
           npx --yes npm@11.12.1 ci --prefix "$STORAGE_SOURCE"
           npx --yes npm@11.12.1 run build --prefix "$STORAGE_SOURCE"
-          echo "built=true" >> "$GITHUB_OUTPUT"
         fi
         verified "$STORAGE_SOURCE"
-    - if: steps.build.outputs.built == 'true' && steps.cache.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: ${{ env.STORAGE_SOURCE }}
