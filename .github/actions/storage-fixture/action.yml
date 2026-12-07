@@ -1,0 +1,77 @@
+name: Build the pinned Storage fixture
+description: Puts the pinned official Storage release at STORAGE_SOURCE from the Actions cache or the dev box copy, building it when neither verifies, and saves it to the Actions cache from main when the cache lacks it.
+runs:
+  using: composite
+  steps:
+    - id: node
+      shell: bash
+      run: echo "major=$(node -p 'process.versions.node.split(".")[0]')" >> "$GITHUB_OUTPUT"
+    - id: cache
+      if: ${{ !startsWith(runner.name, 'devbox-') || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      uses: actions/cache/restore@v4
+      with:
+        path: .roo-storage-fixture
+        key: storage-v1.79.33-2379ad5493f06bcf3bb5f044b844e292b98df4a0-node${{ steps.node.outputs.major }}-${{ runner.os }}-${{ runner.arch }}
+        lookup-only: ${{ startsWith(runner.name, 'devbox-') }}
+    - id: build
+      shell: bash
+      env:
+        STORAGE_RELEASE: v1.79.33
+        STORAGE_COMMIT: 2379ad5493f06bcf3bb5f044b844e292b98df4a0
+        SEED_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' }}
+      run: |
+        verified() {
+          [ "$(git -C "$1" rev-parse HEAD 2>/dev/null)" = "$STORAGE_COMMIT" ] &&
+            [ -f "$1/dist/start/server.js" ] &&
+            [ -f "$1/migrations/tenant/0073-revoke-grants-to-unused-operations.sql" ] &&
+            [ -f "$1/node_modules/fs-xattr/build/Release/xattr.node" ] &&
+            node -e '
+              const fs = require("fs"), path = require("path");
+              const root = fs.realpathSync(process.argv[1]) + path.sep;
+              const inside = (file) => fs.realpathSync(file).startsWith(root);
+              const lock = require(root + "package-lock.json");
+              process.exit(inside(root + "node_modules/.package-lock.json") && Object.entries(lock.packages).every(([key, meta]) => {
+                if (!key.startsWith("node_modules/") || meta.optional) return true;
+                const dir = root + key + "/";
+                if (!inside(dir + "package.json")) return false;
+                const pkg = require(dir + "package.json");
+                if (pkg.main) return inside(require.resolve(dir + pkg.main));
+                if (pkg.exports) {
+                  const entry = typeof pkg.exports === "string" ? pkg.exports : pkg.exports["."];
+                  return typeof entry !== "string" || inside(dir + entry);
+                }
+                return pkg.bin || fs.existsSync(dir + "index.d.ts") || /^(\.\/)?[^/]+$/.test(pkg.types ?? pkg.typings ?? "/") || inside(dir + "index.js");
+              }) ? 0 : 1);
+            ' "$1"
+        }
+        cache_dir="$GITHUB_WORKSPACE/.roo-storage-fixture"
+        devbox_build="$HOME/.cache/roo-native/storage-$STORAGE_RELEASE"
+        if ! verified "$STORAGE_SOURCE"; then
+          rm -rf -- "${STORAGE_SOURCE:?}"
+          if [[ "$RUNNER_NAME" == devbox-* ]] && verified "$devbox_build"; then
+            mkdir -p "$STORAGE_SOURCE" && cp -a --reflink=auto "$devbox_build/." "$STORAGE_SOURCE" || rm -rf -- "${STORAGE_SOURCE:?}"
+          elif verified "$cache_dir"; then
+            mkdir -p "$STORAGE_SOURCE" && cp -a --reflink=auto "$cache_dir/." "$STORAGE_SOURCE" || rm -rf -- "${STORAGE_SOURCE:?}"
+          fi
+          if ! verified "$STORAGE_SOURCE"; then
+            rm -rf -- "${STORAGE_SOURCE:?}"
+            git clone --depth 1 --branch "$STORAGE_RELEASE" https://github.com/supabase/storage.git "$STORAGE_SOURCE"
+            test "$(git -C "$STORAGE_SOURCE" rev-parse HEAD)" = "$STORAGE_COMMIT"
+            npx --yes npm@11.12.1 ci --prefix "$STORAGE_SOURCE"
+            npx --yes npm@11.12.1 run build --prefix "$STORAGE_SOURCE"
+          fi
+          verified "$STORAGE_SOURCE"
+        fi
+        rm -rf -- "$cache_dir"
+        if [ "$SEED_CACHE" = true ]; then
+          mkdir "$cache_dir"
+          cp -a --reflink=auto "$STORAGE_SOURCE/." "$cache_dir"
+          verified "$cache_dir"
+        fi
+    - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: .roo-storage-fixture
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+    - shell: bash
+      run: rm -rf -- "$GITHUB_WORKSPACE/.roo-storage-fixture"
