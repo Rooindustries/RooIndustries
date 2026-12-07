@@ -48,6 +48,12 @@ for (const path of MARKDOWN_PATHS) {
         assert.match(body, /^# /);
         assert.ok(body.length >= 500);
         assert.doesNotMatch(body, /<script|<!doctype|<html/i);
+        if (path === "/") {
+          assert.match(body, /one-time fee per session/i);
+          assert.match(body, /Vertex Essentials/);
+          assert.match(body, /Performance Vertex Max/);
+          assert.match(body, /3-day money-back guarantee/i);
+        }
       }
     }
     for (const accept of ["text/html", "text/markdown"]) {
@@ -144,6 +150,9 @@ test("published public routes, discovery files, and their local links resolve", 
   const instructions = await llms.text();
   assert.match(instructions, /^# Roo Industries\n\n> /);
   assert.match(instructions, /## When to use this/);
+  assert.match(instructions, /one-time fee per session/i);
+  assert.match(instructions, /3-day money-back guarantee/i);
+  assert.match(instructions, /Performance Vertex Max/);
   const sitemap = await get("/sitemap.xml", "application/xml");
   assert.equal(sitemap.status, 200);
   const xml = await sitemap.text();

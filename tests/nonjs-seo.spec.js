@@ -239,6 +239,15 @@ test.describe("Non-JS crawlability", () => {
     }
   });
 
+  test("/ includes the Jamathon ownership meta tag in head without JavaScript", async ({ page }) => {
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(page.locator('head meta[name="jam-challenge"]')).toHaveCount(1);
+    await expect(page.locator('head meta[name="jam-challenge"]')).toHaveAttribute("content", "jam-31e24cf060");
+
+    await page.goto("/packages", { waitUntil: "domcontentloaded" });
+    await expect(page.locator('meta[name="jam-challenge"]')).toHaveCount(0);
+  });
+
   for (const route of routes) {
     test(`renders meaningful HTML for ${route}`, async ({ page }) => {
       await page.goto(route, { waitUntil: "domcontentloaded" });

@@ -105,6 +105,50 @@ test.describe("Route smoke", () => {
     expect(new URL(page.url()).pathname).toBe("/");
     await expect(page.getByRole("heading", { name: /Fixture Hero Heading One/ })).toBeVisible();
   });
+  test("/pricing permanently redirects to /packages, strips sensitive params first, and handles slash variants in one hop", async ({ page, request, baseURL }) => {
+    for (const source of [
+      "/pricing?email=fixture%40example.invalid&token=fixture-token&ref=fixture-creator",
+      "/pricing/?EMAIL=fixture%40example.invalid&token=fixture-token&ref=fixture-creator",
+    ]) {
+      const cleaned = await request.get(source, { maxRedirects: 0 });
+      expect(cleaned.status(), source).toBe(307);
+      expect(cleaned.headers()["vercel-cdn-cache-control"], source).toBe("no-store");
+      const cleanedLocation = new URL(cleaned.headers()["location"], baseURL);
+      expect(cleanedLocation.searchParams.has("email"), source).toBe(false);
+      expect(cleanedLocation.searchParams.has("EMAIL"), source).toBe(false);
+      expect(cleanedLocation.searchParams.has("token"), source).toBe(false);
+      expect(cleanedLocation.searchParams.get("ref"), source).toBe("fixture-creator");
+
+      const forwarded = await request.get(`${cleanedLocation.pathname}${cleanedLocation.search}`, { maxRedirects: 0 });
+      expect(forwarded.status(), source).toBe(308);
+      const target = new URL(forwarded.headers()["location"], baseURL);
+      expect(target.pathname, source).toBe("/packages");
+      expect(target.search, source).toBe("?ref=fixture-creator");
+    }
+
+    for (const [source, expectedSearch] of [
+      ["/pricing?ref=fixture-creator&utm_source=chatgpt.com", "?ref=fixture-creator&utm_source=chatgpt.com"],
+      ["/Pricing?utm_source=chatgpt.com", "?utm_source=chatgpt.com"],
+      ["/pricing/?ref=fixture-creator&utm_source=chatgpt.com", "?ref=fixture-creator&utm_source=chatgpt.com"],
+      ["/Pricing/?utm_source=chatgpt.com", "?utm_source=chatgpt.com"],
+    ]) {
+      const redirect = await request.get(source, { maxRedirects: 0 });
+      expect(redirect.status(), source).toBe(308);
+      const location = new URL(redirect.headers()["location"], baseURL);
+      expect(location.pathname, source).toBe("/packages");
+      expect(location.search, source).toBe(expectedSearch);
+    }
+
+    const redirect = await request.get("/pricing/?ref=fixture-creator&utm_source=chatgpt.com", { maxRedirects: 0 });
+    const destination = new URL(redirect.headers()["location"], baseURL);
+    const response = await page.goto(`${destination.pathname}${destination.search}`);
+    expect(response?.status()).toBe(200);
+    const landed = new URL(page.url());
+    expect(landed.pathname).toBe("/packages");
+    expect(landed.searchParams.get("ref")).toBe("fixture-creator");
+    expect(landed.searchParams.get("utm_source")).toBe("chatgpt.com");
+    await expect(page.getByRole("heading", { name: "PC Game Optimization Packages", exact: true })).toBeVisible();
+  });
   test("unknown route renders not found", async ({ page }) => {
     const response = await page.goto("/definitely-not-a-real-route");
     expect(response?.status()).toBe(404);
