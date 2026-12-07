@@ -26,16 +26,21 @@ runs:
             node -e '
               const fs = require("fs"), path = require("path");
               const root = fs.realpathSync(process.argv[1]) + path.sep;
-              const inside = (file) => fs.realpathSync(root + file).startsWith(root);
-              const deps = Object.keys(require(root + "package.json").dependencies || {});
-              process.exit(["node_modules", ...deps.map((dep) => "node_modules/" + dep + "/package.json")].every(inside) ? 0 : 1);
+              const inside = (file) => fs.realpathSync(file).startsWith(root);
+              const lock = require(root + "package-lock.json");
+              process.exit(inside(root + "node_modules/.package-lock.json") && Object.entries(lock.packages).every(([key, meta]) => {
+                if (!key.startsWith("node_modules/") || meta.optional) return true;
+                if (!inside(root + key + "/package.json")) return false;
+                const { main } = require(root + key + "/package.json");
+                return !main || inside(require.resolve(root + key + "/" + main));
+              }) ? 0 : 1);
             ' "$1"
         }
         if verified "$STORAGE_SOURCE"; then exit 0; fi
         rm -rf -- "${STORAGE_SOURCE:?}"
         devbox_build="$HOME/.cache/roo-native/storage-$STORAGE_RELEASE"
         if [[ "$RUNNER_NAME" == devbox-* ]] && verified "$devbox_build"; then
-          cp -a --reflink=auto "$devbox_build" "$STORAGE_SOURCE" || true
+          cp -a --reflink=auto "$devbox_build" "$STORAGE_SOURCE" || rm -rf -- "${STORAGE_SOURCE:?}"
         fi
         if ! verified "$STORAGE_SOURCE"; then
           rm -rf -- "${STORAGE_SOURCE:?}"
