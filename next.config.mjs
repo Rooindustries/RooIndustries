@@ -170,6 +170,7 @@ const nextConfig = {
         permanent: true,
       },
       { source: '/index.html', destination: '/', permanent: true },
+      { source: '/pricing', destination: '/packages', permanent: true },
     ];
   },
   async rewrites() {

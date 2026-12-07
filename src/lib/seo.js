@@ -272,7 +272,11 @@ const buildOrganizationJsonLd = () => ({
   description: DEFAULT_DESCRIPTION,
   url: siteUrl,
   logo: `${siteUrl}${DEFAULT_OG_IMAGE}`,
-  sameAs: ["https://discord.com/invite/qs5HKNyazD"],
+  sameAs: [
+    "https://discord.com/invite/qs5HKNyazD",
+    "https://www.trustpilot.com/review/rooindustries.com",
+    "https://github.com/Rooindustries",
+  ],
   areaServed: "Worldwide",
   contactPoint: {
     "@type": "ContactPoint",

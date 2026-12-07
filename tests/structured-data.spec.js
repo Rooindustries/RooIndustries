@@ -111,6 +111,12 @@ test("homepage markup advertises its displayed packages and no FAQ", async ({ pa
   const all = nodes(scripts);
   await attach(testInfo, "homepage", scripts);
   expect(all.filter(node => ["FAQPage", "Review"].includes(node["@type"]))).toEqual([]);
+  const organization = all.find(node => node["@type"] === "Organization");
+  expect(organization.sameAs).toEqual([
+    "https://discord.com/invite/qs5HKNyazD",
+    "https://www.trustpilot.com/review/rooindustries.com",
+    "https://github.com/Rooindustries",
+  ]);
   const webpage = all.find(node => node["@type"] === "WebPage");
   expect(webpage.headline).toBe(normalize(await page.locator("h1").first().innerText()));
 });

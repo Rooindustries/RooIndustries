@@ -105,6 +105,22 @@ test.describe("Route smoke", () => {
     expect(new URL(page.url()).pathname).toBe("/");
     await expect(page.getByRole("heading", { name: /Fixture Hero Heading One/ })).toBeVisible();
   });
+  test("/pricing permanently redirects to /packages while preserving campaign params", async ({ page, request }) => {
+    for (const [source, expectedLocation] of [
+      ["/pricing?ref=fixture-creator&utm_source=chatgpt.com", "/packages?ref=fixture-creator&utm_source=chatgpt.com"],
+      ["/Pricing?utm_source=chatgpt.com", "/packages?utm_source=chatgpt.com"],
+    ]) {
+      const redirect = await request.get(source, { maxRedirects: 0 });
+      expect(redirect.status()).toBe(308);
+      expect(redirect.headers()["location"]).toBe(expectedLocation);
+    }
+
+    const response = await page.goto("/pricing?ref=fixture-creator&utm_source=chatgpt.com");
+    expect(response?.status()).toBe(200);
+    expect(new URL(page.url()).pathname).toBe("/packages");
+    expect(new URL(page.url()).searchParams.get("utm_source")).toBe("chatgpt.com");
+    await expect(page.getByRole("heading", { name: "PC Game Optimization Packages", exact: true })).toBeVisible();
+  });
   test("unknown route renders not found", async ({ page }) => {
     const response = await page.goto("/definitely-not-a-real-route");
     expect(response?.status()).toBe(404);
