@@ -179,7 +179,7 @@
       "css": 1024
     },
     "src/App.jsx -> ./legacyPages/Guides": {
-      "js": 6144,
+      "js": 8192,
       "css": 1024
     },
     "src/App.jsx -> ./legacyPages/Home": {

@@ -26,15 +26,15 @@ const RAZER_CORTEX_GUIDE = {
     "A lot of people ask if a free booster is good enough or if a manual tune is actually worth paying for. Both touch Windows, but they operate at very different depths, so it comes down to what is holding your frames back.",
   whenCortexFitsTitle: "When Razer Cortex is enough",
   whenCortexFits: [
-    "You want something free right now and don't want to book a remote session.",
-    "You're on 8 GB or 16 GB of RAM and browser tabs, Discord, and launchers eat up memory while you play.",
-    "You want quick preset tweaks in supported games instead of dealing with BIOS menus or manual Windows configuration.",
+    "You want a quick free tweak right now without scheduling a remote session or spending anything on tuning yet.",
+    "You're on 8 GB or 16 GB of RAM, and closing background apps like Discord, browsers, and launchers frees up memory while you play.",
+    "You'd rather click quick in-game presets in supported titles and clean up Windows clutter than dig through BIOS menus or manual system settings.",
   ],
-  whenRemoteFitsTitle: "When a manual remote tune makes sense",
+  whenRemoteFitsTitle: "When remote tuning makes sense",
   whenRemoteFits: [
-    "Your hardware is already strong, but games like Valorant, Overwatch 2, or CS2 still feel heavy, hitch in fights, or drop on 1% lows.",
-    "You want manual BIOS tuning for your exact parts instead of generic presets, plus stability-tested CPU, GPU, and RAM timing tuning on Overhaul or Max.",
-    "You want repeatable before-and-after benchmarks (3DMark, BenchMate) and memory timing readouts like ZenTimings on AMD Ryzen, backed by a 3-day money-back guarantee if you see no repeatable synthetic gains.",
+    "Your parts are already strong, yet Valorant, Overwatch 2, or CS2 still hitch in fights or dip on 1% lows.",
+    "You want manual BIOS tuning for your exact parts instead of presets, plus stability-tested CPU, GPU, and RAM tuning on Overhaul or Max.",
+    "You want before-and-after benchmarks (3DMark, BenchMate) and ZenTimings on Ryzen, plus a 3-day refund if there are no repeatable synthetic gains.",
   ],
   packagesHeading: "What each Roo Industries package covers",
   packagesIntro:
