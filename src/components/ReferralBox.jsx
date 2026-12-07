@@ -57,7 +57,7 @@ export default function ReferralBox({ initialData = null }) {
 
   return (
     <div className="ri-referral-card mt-12 mb-8 bg-surface-card border border-line-accent rounded-2xl p-6 shadow-[var(--shadow-referral-glow)] backdrop-blur-md max-w-4xl mx-auto md:flex md:items-center md:justify-between md:gap-8">
-      <div className="text-left mb-5 md:mb-0 md:flex-1">
+      <div className="text-center mb-5 md:mb-0 md:flex-1 md:text-left">
         <h3 className="ri-referral-heading text-2xl font-bold mb-2 text-transparent bg-clip-text bg-gradient-to-r from-accent to-accent-strong drop-shadow-sm">
           {content.heading}
         </h3>

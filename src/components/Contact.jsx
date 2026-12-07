@@ -158,7 +158,7 @@ export default function Contact({ initialData = null }) {
       </div>
       {copyStatus === "failed" ? (
         <p
-          className="-mt-5 mb-8 w-full max-w-xl text-sm text-danger-text"
+          className="-mt-5 mb-8 w-full max-w-xl text-center text-sm text-danger-text"
           role="status"
           aria-live="polite"
         >
@@ -250,7 +250,7 @@ export default function Contact({ initialData = null }) {
       )}
 
       <div className="h-3" />
-      <div className="w-full max-w-xl text-sm text-ink-secondary leading-relaxed">
+      <div className="w-full max-w-xl text-center text-sm text-ink-secondary leading-relaxed">
         {CONTACT_GUIDANCE.map((paragraph) => (
           <p key={paragraph} className="mt-4">{paragraph}</p>
         ))}
