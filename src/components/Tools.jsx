@@ -312,7 +312,7 @@ export default function Tools({ initialData = null }) {
                     )}
                   </div>
 
-                  <div className="flex-1">
+                  <div className="flex-1 text-center">
                     <h2 className="text-lg sm:text-xl font-semibold text-info-text">
                       {title}
                     </h2>

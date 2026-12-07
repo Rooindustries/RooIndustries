@@ -48,12 +48,12 @@ export default function PackageDetailsModal({
         <PriceDisplay pkg={pkg} size="modal" />
       </motion.div>
 
-      <motion.ul className="mt-4 space-y-2 text-sm text-white text-left">
+      <motion.ul className="mt-4 space-y-2 text-sm text-white text-center">
         {featureItems.map((item, i) => (
           <motion.li
             key={`${item.label}-${i}`}
             variants={itemVariants}
-            className={`flex items-start gap-2 ${
+            className={`flex items-start justify-center gap-2 ${
               item.included === false ? "opacity-40" : ""
             }`}
             aria-label={`${item.label}: ${
@@ -63,7 +63,7 @@ export default function PackageDetailsModal({
             <span className="text-accent mt-1" aria-hidden="true">
               {item.included ? "\u2713" : "\u25CB"}
             </span>
-            <span className="flex-1">
+            <span className="min-w-0">
               {renderFeature ? renderFeature(item.label) : item.label}
             </span>
           </motion.li>

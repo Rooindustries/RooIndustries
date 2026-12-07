@@ -21,8 +21,8 @@ export default function AboutPage() {
     <>
       <article className="page-top mx-auto max-w-6xl px-5 pb-24 text-ink sm:px-6">
         <div className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-16">
-          <div className="max-w-2xl">
-            <h1 className="section-title">About Roo Industries</h1>
+          <div className="mx-auto w-full max-w-2xl lg:mx-0">
+            <h1 className="section-title text-center lg:text-left">About Roo Industries</h1>
             <p className="mt-6 text-lg leading-relaxed text-ink sm:text-xl">{ABOUT_INTRO}</p>
             <div className="mt-10 space-y-6 border-t border-line-soft pt-8">
               {ABOUT_DETAILS.map((paragraph) => (
@@ -33,7 +33,7 @@ export default function AboutPage() {
             </div>
           </div>
 
-          <nav aria-label="About Roo Industries" className="max-w-2xl lg:max-w-none">
+          <nav aria-label="About Roo Industries" className="mx-auto w-full max-w-2xl lg:max-w-none">
             <ul className="divide-y divide-line-soft overflow-hidden rounded-2xl border border-line-soft bg-surface-card">
               {ABOUT_LINKS.map(({ to, label }) => (
                 <li key={to}>

@@ -62,7 +62,7 @@ export default function PolicyDocument({ data }) {
   return (
     <article className="page-top mx-auto max-w-6xl px-5 pb-24 text-ink sm:px-6">
       <div className="mx-auto max-w-[68ch]">
-        <header>
+        <header className="text-center">
           {data.title && <h1 className="section-title">{data.title}</h1>}
           {data.lastUpdated && (
             <p className="mt-3 text-sm text-ink-muted">Last updated: {data.lastUpdated}</p>

@@ -476,7 +476,7 @@ html.js .ri-hero-heading-line {
 
 html,
 body {
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 @media (max-width: 767px) {
