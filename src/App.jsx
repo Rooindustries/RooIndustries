@@ -781,7 +781,7 @@ export function AppContent({
 
       <div
         id="app-shell"
-        className="relative min-h-screen flex flex-col overflow-hidden bg-scroll md:bg-fixed"
+        className="relative min-h-screen flex flex-col overflow-x-clip bg-scroll md:bg-fixed"
       >
         <div
           className={`route-transition-veil fixed inset-0 z-[90] pointer-events-none transition-opacity duration-300 ${

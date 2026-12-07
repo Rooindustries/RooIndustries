@@ -316,14 +316,14 @@ export default function Packages({
                     <div className="ri-package-divider mt-6 border-t border-line-soft" />
 
                     <div className="mt-5">
-                      <ul className="ri-package-bullets w-full space-y-2.5 text-left text-base text-ink-secondary leading-relaxed">
+                      <ul className="ri-package-bullets w-full space-y-2.5 text-center text-base text-ink-secondary leading-relaxed">
                         {hasBullets ? (
                           orderedBullets.map((b, index) => {
                             const on = b.checked;
                             return (
                               <li
                                 key={`${on ? "on" : "off"}-${index}`}
-                                className={`items-start gap-2 transition ${
+                                className={`items-start justify-center gap-2 transition ${
                                   on
                                     ? "flex text-ink-secondary"
                                     : "ri-package-bullet-excluded hidden text-ink-muted sm:flex"
@@ -338,7 +338,7 @@ export default function Packages({
                                 >
                                   {on ? "\u2713" : "\u25CB"}
                                 </span>
-                                <span className="flex-1">{b.label}</span>
+                                <span className="min-w-0">{b.label}</span>
                               </li>
                             );
                           })
