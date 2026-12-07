@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cache_inputs=(package.json package-lock.json .npmrc next.config.mjs .github/actions/postgres/action.yml)
+cache_inputs=(package.json package-lock.json .npmrc next.config.mjs .github/actions/postgres/action.yml
+  .github/actions/storage-fixture/action.yml)
 
 say() {
   printf '%s\n' "$1"
