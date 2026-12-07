@@ -39,7 +39,17 @@ function buildPageMarkdown(pathname, privacy = null, hero = HOME_COPY.hero) {
         `## ${howItWorks.title}`,
         ...howItWorks.steps.map((step, i) => `${i + 1}. **${step.title}**: ${step.text}`),
         "## Packages, results, and support",
-        "Read the current package pages for pricing and scope, and the service terms for refund and warranty conditions. Results depend on the PC and game.",
+        [
+          "Sessions are billed as a one-time fee per session with no monthly subscription:",
+          "Vertex Essentials (Windows, hidden BIOS, and game settings; 90-day warranty),",
+          "Performance Vertex Overhaul (adds CPU, GPU, and RAM tuning, fan curves, and driver latency tuning; 90-day warranty),",
+          "and Performance Vertex Max (extensive hardware and home network tuning; lifetime warranty and Windows reoptimization every 6 months).",
+          "Completed optimizations carry a 3-day money-back guarantee if they produce no repeatable synthetic performance gains.",
+          "Common setups include ranked shooters (such as Overwatch 2 and Valorant), battle royales, racing sims, MMOs,",
+          "stream setups, DDR5 and RAM tuning, and desktops or laptops.",
+          "Read the current package pages for pricing and scope, and the service terms for refund and warranty conditions.",
+          "Results depend on the PC and game.",
+        ].join(" "),
         links([["Packages", "/packages"], ["Benchmarks", "/benchmarks"], ["Reviews", "/reviews"], ["FAQ", "/faq"], ["About", "/about"], ["Contact", "/contact"], ["Privacy", "/privacy"], ["Terms", "/terms"]]),
       ].join("\n\n") + "\n";
     case "/about":
