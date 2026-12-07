@@ -33,4 +33,5 @@ Sessions are billed as a one-time fee per session rather than a monthly subscrip
 - [Single-PC Streaming with OBS](https://www.rooindustries.com/guides/single-pc-streaming-obs-frametimes): Fix frame stutter, 1% low drops, and RAM overhead when streaming with OBS and gaming on one PC.
 - [Valorant and Overwatch 2 Windows and BIOS Settings](https://www.rooindustries.com/guides/valorant-overwatch-2-windows-bios-settings): Vanguard-safe BIOS, Windows, Reflex, and RAM tuning steps for higher 1% lows and lower input lag.
 - [DDR5 RAM Timing Tuning vs Buying a $400 Kit](https://www.rooindustries.com/guides/ddr5-ram-timing-tuning-vs-upgrade): Why stock XMP and EXPO leave latency on the table and when manual DDR5 timing tuning beats buying a new kit.
+- [Hone vs Remote PC Optimization](https://www.rooindustries.com/guides/hone-vs-remote-pc-optimization): How Hone's free tier and recurring Premium subscription compare against one-time manual Windows, BIOS, and RAM timing tuning.
 - [BIOS guide](https://www.rooindustries.com/BIOSGuide): BIOS reference material.

@@ -52,6 +52,13 @@ const GUIDE_CARDS = [
       "Why stock XMP and EXPO leave memory latency on the table, when buying new RAM actually makes sense, and when manual DDR5 timing tuning beats a $400 upgrade.",
   },
   {
+    href: "/guides/hone-vs-remote-pc-optimization",
+    category: "Comparison",
+    title: "Hone vs Remote PC Optimization: Subscription vs One-Time",
+    summary:
+      "How Hone's free tier and Premium subscription compare against one-time manual Windows, BIOS, and RAM timing tuning for gaming PCs.",
+  },
+  {
     href: "/BIOSGuide",
     category: "Reference",
     title: "BIOS Mastery Guide",
@@ -372,6 +379,79 @@ function buildDdr5ComparisonRows(packagesList = []) {
   ];
 }
 
+const HONE_GUIDE = {
+  pathname: "/guides/hone-vs-remote-pc-optimization",
+  headline: "Hone vs Remote PC Optimization: Subscription vs One-Time",
+  lead: "Hone is a Windows optimization app whose free tier already includes capped Windows, power-plan, and network tweaks, while a recurring Hone Premium subscription removes the tweak cap and adds paid features, per-game presets, and a self-serve BIOS editor on compatible PCs. The difference is self-serve software versus technician-led tuning: Roo Industries charges a one-time fee per session with no subscription, where a technician tunes and validates Windows, hidden BIOS settings, and game configs on every tier, plus manual CPU, GPU, and DDR4/DDR5 RAM timing tuning on Performance Vertex Overhaul and Max.",
+  intro:
+    "Paying for a PC optimizer usually comes down to two models: a recurring software subscription that toggles Windows presets, or a one-time remote session built around your actual hardware.",
+  leftFitTitle: "When Hone makes sense",
+  leftFitItems: [
+    "You want a self-serve Windows app with one-click presets and built-in rollback without scheduling a live remote session.",
+    "You only want basic OS, power-plan, and background-service tweaks from Hone's free tier to clean up a cluttered Windows PC.",
+    "You like toggling per-game Windows presets yourself and don't need manual BIOS or memory timing tuning for your parts.",
+  ],
+  rightFitTitle: "When remote tuning makes sense",
+  rightFitItems: [
+    "You'd rather pay a one-time fee per session than carry another recurring subscription for automated Windows tweak toggles.",
+    "You want hidden BIOS tuning on every package, plus manual CPU, GPU, and DDR4/DDR5 RAM timing tuning on Overhaul or Max.",
+    "You want before-and-after benchmarks (3DMark, BenchMate) and a 3-day refund if there are no repeatable synthetic gains.",
+  ],
+  ...ROO_PACKAGES_OVERVIEW,
+  faqHeading: "Common questions",
+  faqs: [
+    {
+      question: "Is Hone worth paying for compared to a one-time remote tune?",
+      answer:
+        "If you only want quick Windows cleanup, Hone's free tier already covers a limited set of OS tweaks without paying anything. Once you're considering paying for Hone Premium on a recurring cycle, compare what you actually get: Hone is a self-serve app with presets and a self-serve BIOS editor on compatible PCs, while a one-time Roo Industries session has a technician tune and validate Windows, hidden BIOS settings, and game configs (plus manual CPU, GPU, and DDR4/DDR5 RAM timings on Overhaul and Max) with no subscription.",
+    },
+    {
+      question: "Does Hone replace manual BIOS and DDR5 RAM timing tuning?",
+      answer:
+        "No. Hone centers on self-serve Windows, power plan, network, driver, and per-game presets, plus a self-serve advanced BIOS editor on compatible PCs where you still choose and validate settings yourself. Technician-led BIOS tuning, manual DDR4/DDR5 primary and sub-timing tuning, and stability-checked CPU and GPU tuning are dialed in live around your exact motherboard, CPU memory controller, and RAM kit.",
+    },
+    {
+      question: "What happens after a Windows update if I pay once instead of subscribing?",
+      answer: `Motherboard BIOS settings and tuned RAM timings stay saved in firmware across normal Windows updates. Vertex Essentials and Performance Vertex Overhaul include a 90-day warranty, and Performance Vertex Max includes a lifetime warranty plus ${WINDOWS_REOPTIMIZATION_LABEL} with no recurring subscription.`,
+    },
+  ],
+};
+
+function buildHoneComparisonRows(packagesList = []) {
+  return [
+    {
+      criteria: "Pricing",
+      hone: "Free tier with capped active optimizations; Hone Premium is a recurring subscription (monthly, 3-month, or annual)",
+      roo: formatLivePricingSummary(packagesList),
+    },
+    {
+      criteria: "Scope",
+      hone: "Automated Windows, power plan, network, GPU driver preset, and per-game software toggles",
+      roo: "Windows, hidden BIOS, and game tuning on every tier, plus CPU, GPU, and RAM tuning on Overhaul and Max",
+    },
+    {
+      criteria: "BIOS & RAM",
+      hone: "Self-serve presets plus an advanced BIOS editor on compatible PCs; no technician-led DDR4/DDR5 RAM timing or stability-tested OC",
+      roo: "Technician-led hidden BIOS tuning on every package; manual DDR4/DDR5 primary timings and sub-timings on Overhaul and Max",
+    },
+    {
+      criteria: "Control",
+      hone: "Self-serve app with built-in restore points and toggle rollback inside Windows",
+      roo: "Live remote session tailored to your exact CPU, GPU, RAM, motherboard, and games",
+    },
+    {
+      criteria: "Results proof",
+      hone: "Built-in Hone Benchmark with FPS, frametime metrics, and run history",
+      roo: "Before-and-after benchmarks (3DMark, BenchMate) plus memory timing readouts like ZenTimings on AMD Ryzen",
+    },
+    {
+      criteria: "Warranty and refunds",
+      hone: "Free tier costs nothing; Premium billing follows Hone's subscription terms",
+      roo: `3-day money-back guarantee if no repeatable synthetic gain; 90-day warranty on Essentials and Overhaul; lifetime warranty and ${WINDOWS_REOPTIMIZATION_LABEL} on Max`,
+    },
+  ];
+}
+
 module.exports = {
   ROO_PACKAGES_OVERVIEW,
   GUIDE_CARDS,
@@ -379,9 +459,11 @@ module.exports = {
   OBS_STREAMING_GUIDE,
   VALORANT_OW2_GUIDE,
   DDR5_RAM_GUIDE,
+  HONE_GUIDE,
   formatLivePricingSummary,
   buildComparisonRows,
   buildObsComparisonRows,
   buildValorantOw2ComparisonRows,
   buildDdr5ComparisonRows,
+  buildHoneComparisonRows,
 };
