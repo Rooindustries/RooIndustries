@@ -30,4 +30,5 @@ Sessions are billed as a one-time fee per session rather than a monthly subscrip
 - [Tools](https://www.rooindustries.com/tools): Downloads and utilities for performance checks and session preparation.
 - [Guides](https://www.rooindustries.com/guides): Straight comparisons and setup guides on free game boosters, BIOS tuning, and remote optimization.
 - [Razer Cortex vs Remote PC Optimization](https://www.rooindustries.com/guides/razer-cortex-vs-remote-pc-optimization): Side-by-side comparison of Razer Cortex and manual remote PC tuning for FPS, 1% lows, BIOS and RAM settings, and pricing.
+- [Single-PC Streaming with OBS](https://www.rooindustries.com/guides/single-pc-streaming-obs-frametimes): Fix frame stutter, 1% low drops, and RAM overhead when streaming with OBS and gaming on one PC.
 - [BIOS guide](https://www.rooindustries.com/BIOSGuide): BIOS reference material.

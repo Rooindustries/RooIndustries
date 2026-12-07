@@ -15,6 +15,7 @@ const expectedTypes = {
   "/faq": ["FAQPage"],
   "/packages": ["Service", "OfferCatalog"],
   "/guides/razer-cortex-vs-remote-pc-optimization": ["Article"],
+  "/guides/single-pc-streaming-obs-frametimes": ["Article"],
   "/BIOSGuide": ["Article"],
 };
 
