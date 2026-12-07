@@ -69,6 +69,18 @@ const routeMeta = {
       "Grab Roo Industries tools for benchmarks, prep checks, FPS testing, and PC performance notes before your remote tuning session starts around real games.",
     noindex: false,
   },
+  "/guides": {
+    title: "PC Optimization Guides & Comparisons | Roo Industries",
+    description:
+      "Plain-English PC optimization guides and side-by-side comparisons from Roo Industries covering FPS, input lag, BIOS tuning, and free game booster tools.",
+    noindex: false,
+  },
+  "/guides/razer-cortex-vs-remote-pc-optimization": {
+    title: "Razer Cortex vs Remote PC Optimization | Roo Industries",
+    description:
+      "Compare Razer Cortex against one-on-one remote PC optimization for FPS, 1% lows, BIOS and RAM tuning, pricing, and when a free booster is already enough.",
+    noindex: false,
+  },
   "/packages": {
     title: "PC Optimization Packages & Pricing | Roo Industries",
     description:
@@ -416,6 +428,22 @@ const buildFaqJsonLd = (items = []) => ({
     })),
 });
 
+const buildArticleJsonLd = ({ pathname, headline, description }) => ({
+  "@context": "https://schema.org",
+  "@type": "Article",
+  headline,
+  description,
+  mainEntityOfPage: resolveCanonical(pathname),
+  publisher: {
+    "@type": "Organization",
+    name: SITE_NAME,
+    logo: {
+      "@type": "ImageObject",
+      url: `${siteUrl}${DEFAULT_OG_IMAGE}`,
+    },
+  },
+});
+
 module.exports = {
   SITE_NAME,
   SITE_URL: siteUrl,
@@ -428,4 +456,5 @@ module.exports = {
   buildHomePageJsonLd,
   buildOfferCatalogJsonLd,
   buildFaqJsonLd,
+  buildArticleJsonLd,
 };

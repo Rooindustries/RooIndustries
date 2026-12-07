@@ -233,18 +233,25 @@ const fetchBenchmarks = (options) => fetchContentList("benchmarks", "Benchmarks"
 
 const fetchReviewsGallery = (options) => fetchContentList("reviews-gallery", "Reviews", options);
 
-async function fetchPackagesPageData({ requireContent = false } = {}) {
-  const mark = refusalMark("/packages");
-  const refuse = (error) => refuseContentFallback("/packages", "Packages content unavailable; keeping the previous page", error);
+async function fetchPackagesPageData({
+  requireContent = false,
+  requiredResources = ["packages-list", "packages-settings"],
+  page = "/packages",
+} = {}) {
+  const mark = refusalMark(page);
+  const refuse = (error) => refuseContentFallback(page, "Packages content unavailable; keeping the previous page", error);
   if (requireContent) {
     let parts;
     try {
-      parts = await loadAtOneRevision(["packages-list", "packages-settings"], ["packages-list", "packages-settings"]);
+      parts = await loadAtOneRevision(requiredResources, requiredResources);
     } catch (error) {
       await refuse(error);
     }
-    contentConfirmed("/packages", mark);
-    return { packagesList: parts["packages-list"], packagesSettings: parts["packages-settings"] };
+    contentConfirmed(page, mark);
+    return {
+      packagesList: parts["packages-list"] ?? null,
+      packagesSettings: parts["packages-settings"] ?? null,
+    };
   }
   let fetchContent;
   try {
@@ -260,8 +267,8 @@ async function fetchPackagesPageData({ requireContent = false } = {}) {
     }
   };
   const [packagesList, packagesSettings] = await Promise.all([
-    read("packages-list"),
-    read("packages-settings"),
+    requiredResources.includes("packages-list") ? read("packages-list") : Promise.resolve(null),
+    requiredResources.includes("packages-settings") ? read("packages-settings") : Promise.resolve(null),
   ]);
   return { packagesList, packagesSettings };
 }

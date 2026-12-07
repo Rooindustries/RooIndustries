@@ -44,6 +44,14 @@
       "js": 202752,
       "css": 25600
     },
+    "/guides": {
+      "js": 168960,
+      "css": 25600
+    },
+    "/guides/razer-cortex-vs-remote-pc-optimization": {
+      "js": 174080,
+      "css": 25600
+    },
     "/meet-the-team": {
       "js": 167936,
       "css": 25600
@@ -164,6 +172,14 @@
     },
     "src/App.jsx -> ./legacyPages/Faq": {
       "js": 44032,
+      "css": 1024
+    },
+    "src/App.jsx -> ./legacyPages/GuideRazerCortex": {
+      "js": 8192,
+      "css": 1024
+    },
+    "src/App.jsx -> ./legacyPages/Guides": {
+      "js": 6144,
       "css": 1024
     },
     "src/App.jsx -> ./legacyPages/Home": {
