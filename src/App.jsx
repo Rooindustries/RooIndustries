@@ -53,6 +53,7 @@ const Tools = lazy(() => import("./legacyPages/Tools"));
 const Guides = lazy(() => import("./legacyPages/Guides"));
 const GuideRazerCortex = lazy(() => import("./legacyPages/GuideRazerCortex"));
 const GuideObsStreaming = lazy(() => import("./legacyPages/GuideObsStreaming"));
+const GuideValorantOw2 = lazy(() => import("./legacyPages/GuideValorantOw2"));
 const RefLogin = lazy(() => import("./legacyPages/RefLogin"));
 const RefDashboard = lazy(() => import("./legacyPages/RefDashboard"));
 const RefChangePassword = lazy(() => import("./legacyPages/RefChangePassword"));
@@ -362,6 +363,12 @@ function AnimatedRoutes({
             path="/guides/single-pc-streaming-obs-frametimes"
             element={renderPage(
               <GuideObsStreaming initialData={initialContent?.guides || null} />
+            )}
+          />
+          <Route
+            path="/guides/valorant-overwatch-2-windows-bios-settings"
+            element={renderPage(
+              <GuideValorantOw2 initialData={initialContent?.guides || null} />
             )}
           />
           <Route

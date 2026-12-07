@@ -87,6 +87,12 @@ const routeMeta = {
       "Fix frame stutter, 1% low drops, and RAM overhead when streaming with OBS on one PC. Free encoder and FPS cap steps plus when remote tuning helps.",
     noindex: false,
   },
+  "/guides/valorant-overwatch-2-windows-bios-settings": {
+    title: "Valorant & Overwatch 2 Windows and BIOS FPS Guide | Roo Industries",
+    description:
+      "Vanguard-safe BIOS, Windows, Reflex, and RAM tuning steps to lift 1% lows and cut input lag in Valorant and Overwatch 2.",
+    noindex: false,
+  },
   "/packages": {
     title: "PC Optimization Packages & Pricing | Roo Industries",
     description:
