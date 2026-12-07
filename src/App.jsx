@@ -54,6 +54,7 @@ const Guides = lazy(() => import("./legacyPages/Guides"));
 const GuideRazerCortex = lazy(() => import("./legacyPages/GuideRazerCortex"));
 const GuideObsStreaming = lazy(() => import("./legacyPages/GuideObsStreaming"));
 const GuideValorantOw2 = lazy(() => import("./legacyPages/GuideValorantOw2"));
+const GuideDdr5Ram = lazy(() => import("./legacyPages/GuideDdr5Ram"));
 const RefLogin = lazy(() => import("./legacyPages/RefLogin"));
 const RefDashboard = lazy(() => import("./legacyPages/RefDashboard"));
 const RefChangePassword = lazy(() => import("./legacyPages/RefChangePassword"));
@@ -369,6 +370,12 @@ function AnimatedRoutes({
             path="/guides/valorant-overwatch-2-windows-bios-settings"
             element={renderPage(
               <GuideValorantOw2 initialData={initialContent?.guides || null} />
+            )}
+          />
+          <Route
+            path="/guides/ddr5-ram-timing-tuning-vs-upgrade"
+            element={renderPage(
+              <GuideDdr5Ram initialData={initialContent?.guides || null} />
             )}
           />
           <Route

@@ -93,6 +93,12 @@ const routeMeta = {
       "Vanguard-safe BIOS, Windows, Reflex, and RAM tuning steps to lift 1% lows and cut input lag in Valorant and Overwatch 2.",
     noindex: false,
   },
+  "/guides/ddr5-ram-timing-tuning-vs-upgrade": {
+    title: "DDR5 RAM Timing Tuning vs Buying a $400 Kit | Roo Industries",
+    description:
+      "Compare manual DDR5 secondary and tertiary sub-timing tuning against buying a $400 RAM kit for gaming 1% lows, AM5 1:1 limits, and real value.",
+    noindex: false,
+  },
   "/packages": {
     title: "PC Optimization Packages & Pricing | Roo Industries",
     description:

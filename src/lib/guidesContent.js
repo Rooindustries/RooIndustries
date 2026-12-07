@@ -45,6 +45,13 @@ const GUIDE_CARDS = [
       "The Vanguard-safe BIOS, Windows, and in-game settings that lift 1% lows and cut input lag in Valorant and Overwatch 2.",
   },
   {
+    href: "/guides/ddr5-ram-timing-tuning-vs-upgrade",
+    category: "Comparison",
+    title: "DDR5 RAM Timing Tuning vs Buying a $400 Kit",
+    summary:
+      "Why stock XMP and EXPO leave memory latency on the table, when buying new RAM actually makes sense, and when manual DDR5 timing tuning beats a $400 upgrade.",
+  },
+  {
     href: "/BIOSGuide",
     category: "Reference",
     title: "BIOS Mastery Guide",
@@ -291,14 +298,90 @@ function buildValorantOw2ComparisonRows(packagesList = []) {
   ];
 }
 
+const DDR5_RAM_GUIDE = {
+  pathname: "/guides/ddr5-ram-timing-tuning-vs-upgrade",
+  headline: "DDR5 RAM Timing Tuning vs Buying a $400 Kit",
+  lead: "Most factory XMP and EXPO profiles focus on frequency, voltage, and primary timings, leaving secondary and tertiary DDR5 sub-timings conservative or on motherboard Auto for broad compatibility. Even a $400 high-bin kit ships with loose stock sub-timings out of the box and can run into CPU memory controller or motherboard limits before delivering much real gaming gain. If you already have 32 GB of decent DDR5, manual sub-timing tuning on Performance Vertex Overhaul or Max often delivers cleaner 1% lows and lower memory latency for a fraction of the cost.",
+  intro:
+    "Dropping $300 to $400 on faster DDR5 looks like an easy FPS win on paper. In real games, whether you should buy sticks or tune what you own comes down to capacity vs timings.",
+  leftFitTitle: "When a new RAM kit makes sense",
+  leftFitItems: [
+    "You're stuck on 16 GB of RAM and modern games, Discord, or OBS are constantly filling memory and causing page-file hitches.",
+    "You only have a single stick, mismatched RAM kits, or a confirmed faulty module that cannot be fixed by reseating or slot order.",
+    "You want extra memory capacity for heavy editing, local AI, or multitasking workloads that tighter timings alone cannot add to your PC.",
+  ],
+  rightFitTitle: "When RAM tuning makes sense",
+  rightFitItems: [
+    "You already have 32 GB+ of decent DDR5 running on stock XMP or EXPO, yet CPU-heavy games still dip on 1% lows in fights.",
+    "You'd rather spend far less than a $400 kit on Overhaul or Max to tighten DDR5 sub-timings, BIOS, and Windows around your parts.",
+    "You want before-and-after benchmarks (3DMark, BenchMate) and ZenTimings on Ryzen, plus a 3-day refund if there are no repeatable synthetic gains.",
+  ],
+  ...ROO_PACKAGES_OVERVIEW,
+  faqHeading: "Common questions",
+  faqs: [
+    {
+      question: "Why doesn't a $400 7200+ MT/s DDR5 kit automatically beat tuned 6000 MT/s RAM?",
+      answer:
+        "Two reasons. First, most factory XMP and EXPO profiles stick to safe, conservative values or motherboard Auto for secondary and tertiary sub-timings (like tREFI, tRFC, tRRDS, and tFAW) regardless of how much the kit cost. Second, on AMD Ryzen AM5, running 1:1 UCLK=MCLK around 6000 to 6400 MT/s with tight sub-timings often matches or beats much higher MT/s kits forced into 1:2 mode, and many motherboards or CPU memory controllers cannot even stabilize 7600 to 8000+ MT/s without manual tuning.",
+    },
+    {
+      question: "Which Roo Industries packages include manual DDR5 RAM timing tuning?",
+      answer:
+        "Manual DDR4 and DDR5 RAM timing tuning is included on Performance Vertex Overhaul and Performance Vertex Max, alongside CPU, GPU, fan curve, and driver latency tuning. Vertex Essentials focuses on Windows, hidden BIOS, and game settings without manual RAM timing overclocking.",
+    },
+    {
+      question: "How do you make sure tuned DDR5 timings are actually stable?",
+      answer:
+        "Unstable memory timings can cause silent file corruption or random crashes, so every tuned profile is stability-checked around your exact memory ICs, motherboard, and CPU memory controller rather than pasting generic numbers from a forum. Exact headroom depends on your kit and silicon.",
+    },
+  ],
+};
+
+function buildDdr5ComparisonRows(packagesList = []) {
+  return [
+    {
+      criteria: "Pricing",
+      kit: "Typically $250 to $400+ for a high-bin DDR5 kit",
+      roo: formatLivePricingSummary(packagesList),
+    },
+    {
+      criteria: "Capacity",
+      kit: "Adds physical RAM if upgrading from 16 GB to 32 GB or 64 GB",
+      roo: "Uses your existing sticks (best when you already have 32 GB+)",
+    },
+    {
+      criteria: "Timings",
+      kit: "Most XMP/EXPO profiles focus on frequency and primaries; sub-timings stay conservative or on Auto",
+      roo: "Manual primary, secondary, and tertiary DDR4/DDR5 sub-timings on Overhaul and Max",
+    },
+    {
+      criteria: "CPU limits",
+      kit: "High MT/s kits can fail to boot or drop to 1:2 mode on AM5 and strict boards",
+      roo: "Tuned to your exact CPU memory controller, motherboard topology, and memory ICs",
+    },
+    {
+      criteria: "Results proof",
+      kit: "Box speed rating only",
+      roo: "Before-and-after benchmarks (3DMark, BenchMate) plus memory timing readouts like ZenTimings on AMD Ryzen",
+    },
+    {
+      criteria: "Warranty and refunds",
+      kit: "Retail return window and manufacturer RAM warranty",
+      roo: `3-day money-back guarantee if no repeatable synthetic gain; 90-day warranty on Essentials and Overhaul; lifetime warranty and ${WINDOWS_REOPTIMIZATION_LABEL} on Max`,
+    },
+  ];
+}
+
 module.exports = {
   ROO_PACKAGES_OVERVIEW,
   GUIDE_CARDS,
   RAZER_CORTEX_GUIDE,
   OBS_STREAMING_GUIDE,
   VALORANT_OW2_GUIDE,
+  DDR5_RAM_GUIDE,
   formatLivePricingSummary,
   buildComparisonRows,
   buildObsComparisonRows,
   buildValorantOw2ComparisonRows,
+  buildDdr5ComparisonRows,
 };

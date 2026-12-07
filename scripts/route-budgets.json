@@ -45,19 +45,23 @@
       "css": 25600
     },
     "/guides": {
-      "js": 172032,
+      "js": 175104,
+      "css": 25600
+    },
+    "/guides/ddr5-ram-timing-tuning-vs-upgrade": {
+      "js": 178176,
       "css": 25600
     },
     "/guides/razer-cortex-vs-remote-pc-optimization": {
-      "js": 176128,
+      "js": 178176,
       "css": 25600
     },
     "/guides/single-pc-streaming-obs-frametimes": {
-      "js": 176128,
+      "js": 178176,
       "css": 25600
     },
     "/guides/valorant-overwatch-2-windows-bios-settings": {
-      "js": 176128,
+      "js": 178176,
       "css": 25600
     },
     "/meet-the-team": {
@@ -182,20 +186,24 @@
       "js": 44032,
       "css": 1024
     },
+    "src/App.jsx -> ./legacyPages/GuideDdr5Ram": {
+      "js": 13312,
+      "css": 1024
+    },
     "src/App.jsx -> ./legacyPages/GuideObsStreaming": {
-      "js": 11264,
+      "js": 13312,
       "css": 1024
     },
     "src/App.jsx -> ./legacyPages/GuideRazerCortex": {
-      "js": 11264,
+      "js": 13312,
       "css": 1024
     },
     "src/App.jsx -> ./legacyPages/GuideValorantOw2": {
-      "js": 11264,
+      "js": 13312,
       "css": 1024
     },
     "src/App.jsx -> ./legacyPages/Guides": {
-      "js": 11264,
+      "js": 13312,
       "css": 1024
     },
     "src/App.jsx -> ./legacyPages/Home": {
