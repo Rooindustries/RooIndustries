@@ -59,6 +59,11 @@ export function middleware(req) {
     return NextResponse.redirect(url, 308);
   }
 
+  const lowerPath = pathname.toLowerCase();
+  if (lowerPath === "/pricing" || lowerPath === "/pricing/") {
+    return NextResponse.redirect(new URL(`/packages${req.nextUrl.search}`, req.url), 308);
+  }
+
   const headers = new Headers(req.headers);
   headers.delete("x-roo-missing-format");
   headers.set("x-roo-request-path", pathname);

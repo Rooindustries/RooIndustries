@@ -161,7 +161,7 @@ const nextConfig = {
   },
   async redirects() {
     return [
-      { source: '/:path((?!ingest/)[^/]+(?:/[^/]+)*)/', destination: '/:path', permanent: true },
+      { source: '/:path((?!ingest/|pricing/$)[^/]+(?:/[^/]+)*)/', destination: '/:path', permanent: true },
       { source: '/tourney/:page(bracket|roster)', destination: '/tourney', permanent: true },
       {
         source: '/:path*',
@@ -170,7 +170,6 @@ const nextConfig = {
         permanent: true,
       },
       { source: '/index.html', destination: '/', permanent: true },
-      { source: '/pricing', destination: '/packages', permanent: true },
     ];
   },
   async rewrites() {
