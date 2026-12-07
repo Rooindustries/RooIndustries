@@ -72,13 +72,13 @@ const routeMeta = {
   "/guides": {
     title: "PC Optimization Guides & Comparisons | Roo Industries",
     description:
-      "Plain-English PC optimization guides and side-by-side comparisons from Roo Industries covering FPS, input lag, BIOS tuning, and free game booster tools.",
+      "Straight PC optimization guides and comparisons from Roo Industries on FPS, input lag, BIOS tuning, and free game boosters.",
     noindex: false,
   },
   "/guides/razer-cortex-vs-remote-pc-optimization": {
     title: "Razer Cortex vs Remote PC Optimization | Roo Industries",
     description:
-      "Compare Razer Cortex against one-on-one remote PC optimization for FPS, 1% lows, BIOS and RAM tuning, pricing, and when a free booster is already enough.",
+      "Compare Razer Cortex with manual remote PC tuning for FPS, 1% lows, BIOS and RAM timings, pricing, and when a free booster is already enough.",
     noindex: false,
   },
   "/packages": {

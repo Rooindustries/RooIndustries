@@ -354,7 +354,7 @@ function AnimatedRoutes({
           <Route
             path="/guides/razer-cortex-vs-remote-pc-optimization"
             element={renderPage(
-              <GuideRazerCortex initialData={initialRouteData?.guides || null} />
+              <GuideRazerCortex initialData={initialContent?.guides || null} />
             )}
           />
           <Route
