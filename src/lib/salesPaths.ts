@@ -4,7 +4,7 @@ export const SALES_PATHS = new Set([
   "/", "/packages", "/booking", "/payment", "/payment-success", "/thank-you", "/reviews", "/benchmarks", "/about",
   "/faq", "/contact", "/tools", "/terms", "/privacy", "/guides", "/guides/razer-cortex-vs-remote-pc-optimization",
   "/guides/single-pc-streaming-obs-frametimes", "/guides/valorant-overwatch-2-windows-bios-settings",
-  "/guides/ddr5-ram-timing-tuning-vs-upgrade",
+  "/guides/ddr5-ram-timing-tuning-vs-upgrade", "/guides/hone-vs-remote-pc-optimization",
 ]);
 
 export const salesPath = (pathname: string) => {

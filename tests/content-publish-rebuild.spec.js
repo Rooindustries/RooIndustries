@@ -38,7 +38,7 @@ const forceFailedRebuild = async ({ request, baseURL, label, mode }) => {
   await gate.publish(banner, { link: fresh.link });
   const showsOld = (page) =>
     (page.body.includes(old.link) && !page.body.includes(fresh.link)) ||
-    (["/", "/packages", "/guides/razer-cortex-vs-remote-pc-optimization", "/guides/single-pc-streaming-obs-frametimes", "/guides/valorant-overwatch-2-windows-bios-settings", "/guides/ddr5-ram-timing-tuning-vs-upgrade"].includes(page.path) && page.body.includes(old.price) && !page.body.includes(fresh.price)) ||
+    (["/", "/packages", "/guides/razer-cortex-vs-remote-pc-optimization", "/guides/single-pc-streaming-obs-frametimes", "/guides/valorant-overwatch-2-windows-bios-settings", "/guides/ddr5-ram-timing-tuning-vs-upgrade", "/guides/hone-vs-remote-pc-optimization"].includes(page.path) && page.body.includes(old.price) && !page.body.includes(fresh.price)) ||
     (page.path === "/contact" && old.subtitle && page.body.includes(old.subtitle) && !page.body.includes(fresh.subtitle));
   const judge = (page, phase, pageLife) => {
     if (page.status >= 500) { tally.served5xx += 1; tally.examples.push(`${phase} ${page.path} ${page.status}`); }

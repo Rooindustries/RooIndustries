@@ -15,6 +15,7 @@ const INDEXABLE_ROUTES = [
   "/guides/single-pc-streaming-obs-frametimes",
   "/guides/valorant-overwatch-2-windows-bios-settings",
   "/guides/ddr5-ram-timing-tuning-vs-upgrade",
+  "/guides/hone-vs-remote-pc-optimization",
   "/tourney",
 ];
 

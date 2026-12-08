@@ -18,6 +18,7 @@ const expectedTypes = {
   "/guides/single-pc-streaming-obs-frametimes": ["Article"],
   "/guides/valorant-overwatch-2-windows-bios-settings": ["Article"],
   "/guides/ddr5-ram-timing-tuning-vs-upgrade": ["Article"],
+  "/guides/hone-vs-remote-pc-optimization": ["Article"],
   "/BIOSGuide": ["Article"],
 };
 

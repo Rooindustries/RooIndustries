@@ -55,6 +55,7 @@ const GuideRazerCortex = lazy(() => import("./legacyPages/GuideRazerCortex"));
 const GuideObsStreaming = lazy(() => import("./legacyPages/GuideObsStreaming"));
 const GuideValorantOw2 = lazy(() => import("./legacyPages/GuideValorantOw2"));
 const GuideDdr5Ram = lazy(() => import("./legacyPages/GuideDdr5Ram"));
+const GuideHone = lazy(() => import("./legacyPages/GuideHone"));
 const RefLogin = lazy(() => import("./legacyPages/RefLogin"));
 const RefDashboard = lazy(() => import("./legacyPages/RefDashboard"));
 const RefChangePassword = lazy(() => import("./legacyPages/RefChangePassword"));
@@ -376,6 +377,12 @@ function AnimatedRoutes({
             path="/guides/ddr5-ram-timing-tuning-vs-upgrade"
             element={renderPage(
               <GuideDdr5Ram initialData={initialContent?.guides || null} />
+            )}
+          />
+          <Route
+            path="/guides/hone-vs-remote-pc-optimization"
+            element={renderPage(
+              <GuideHone initialData={initialContent?.guides || null} />
             )}
           />
           <Route
