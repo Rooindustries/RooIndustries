@@ -13,6 +13,7 @@ const INDEXABLE_ROUTES = [
   "/guides",
   "/guides/razer-cortex-vs-remote-pc-optimization",
   "/guides/single-pc-streaming-obs-frametimes",
+  "/guides/valorant-overwatch-2-windows-bios-settings",
   "/tourney",
 ];
 
