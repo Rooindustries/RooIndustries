@@ -99,6 +99,12 @@ const routeMeta = {
       "Compare manual DDR5 secondary and tertiary sub-timing tuning against buying a $400 RAM kit for gaming 1% lows, AM5 1:1 limits, and real value.",
     noindex: false,
   },
+  "/guides/hone-vs-remote-pc-optimization": {
+    title: "Hone vs Remote PC Optimization | Roo Industries",
+    description:
+      "Compare Hone's free tier and Premium subscription against one-time manual remote PC tuning for BIOS, DDR5 RAM timings, input lag, and real value.",
+    noindex: false,
+  },
   "/packages": {
     title: "PC Optimization Packages & Pricing | Roo Industries",
     description:

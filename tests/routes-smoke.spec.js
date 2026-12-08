@@ -8,6 +8,7 @@ const routes = [
   "/guides/single-pc-streaming-obs-frametimes",
   "/guides/valorant-overwatch-2-windows-bios-settings",
   "/guides/ddr5-ram-timing-tuning-vs-upgrade",
+  "/guides/hone-vs-remote-pc-optimization",
   "/faq", "/benchmarks",
   "/booking", "/payment", "/upgrade-xoc", "/downloads/optimizer-pack-v1", "/tourney",
   "/referrals/login", "/referrals/register", "/referrals/forgot", "/referrals/reset",
@@ -349,6 +350,16 @@ test("footer Guides link reaches the Razer Cortex comparison and live package pr
   await page.getByRole("link", { name: /DDR5 RAM Timing Tuning vs Buying a \$400 Kit/i }).click();
   await expect(page).toHaveURL(/\/guides\/ddr5-ram-timing-tuning-vs-upgrade$/);
   await expect(page.getByRole("heading", { level: 1, name: "DDR5 RAM Timing Tuning vs Buying a $400 Kit" })).toBeVisible();
+  await expect(page.locator("table")).toContainText(/Vertex Essentials \(\$[\d.]+\), Performance Vertex Overhaul \(\$[\d.]+\), Performance Vertex Max \(\$[\d.]+\)/);
+  await checkComparisonTable({ width: 390, height: 844 });
+  await checkComparisonTable({ width: 1280, height: 900 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("link", { name: "All guides" }).click();
+  await expect(page).toHaveURL(/\/guides$/);
+
+  await page.getByRole("link", { name: /Hone vs Remote PC Optimization: Subscription vs One-Time/i }).click();
+  await expect(page).toHaveURL(/\/guides\/hone-vs-remote-pc-optimization$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Hone vs Remote PC Optimization: Subscription vs One-Time" })).toBeVisible();
   await expect(page.locator("table")).toContainText(/Vertex Essentials \(\$[\d.]+\), Performance Vertex Overhaul \(\$[\d.]+\), Performance Vertex Max \(\$[\d.]+\)/);
   await checkComparisonTable({ width: 390, height: 844 });
   await checkComparisonTable({ width: 1280, height: 900 });
