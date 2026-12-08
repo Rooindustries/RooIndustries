@@ -17,6 +17,7 @@ const expectedTypes = {
   "/guides/razer-cortex-vs-remote-pc-optimization": ["Article"],
   "/guides/single-pc-streaming-obs-frametimes": ["Article"],
   "/guides/valorant-overwatch-2-windows-bios-settings": ["Article"],
+  "/guides/ddr5-ram-timing-tuning-vs-upgrade": ["Article"],
   "/BIOSGuide": ["Article"],
 };
 
