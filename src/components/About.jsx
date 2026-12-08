@@ -231,12 +231,12 @@ export default function About({ initialData = null, compact = false }) {
               )}
 
               {specStats.length > 0 && (
-                <div className="flex-1 flex flex-col items-center justify-center lg:items-stretch">
+                <div className="flex max-w-full flex-1 flex-col justify-center">
                   {specStats.map((detail, index) => (
                     <div
                       key={detail?._key || `${detail?.label || "detail"}-${index}`}
                       ref={revealWhenInView}
-                      className="ri-reveal flex flex-wrap items-baseline justify-center gap-2 sm:gap-4 py-2.5 lg:justify-start"
+                      className="ri-reveal flex items-baseline gap-2 sm:gap-4 py-2.5"
                       style={{
                         ...(index > 0 ? { borderTop: "1px solid var(--rc-border-sub)" } : {}),
                         "--ri-reveal-from": "translateX(-12px)",
@@ -244,10 +244,10 @@ export default function About({ initialData = null, compact = false }) {
                         "--ri-reveal-delay": `${0.1 + index * 0.06}s`,
                       }}
                     >
-                      <span className="shrink-0 text-center text-[11px] font-semibold uppercase tracking-[0.2em] lg:w-14 lg:text-left" style={{ color: "var(--rc-text-muted)" }}>
+                      <span className="w-14 shrink-0 text-left text-[11px] font-semibold uppercase tracking-[0.2em]" style={{ color: "var(--rc-text-muted)" }}>
                         {detail?.label || ""}
                       </span>
-                      <span className="text-center text-sm sm:text-base font-semibold lg:truncate lg:text-left" style={{ color: "var(--rc-text)" }}>
+                      <span className="min-w-0 text-left text-sm sm:text-base font-semibold lg:truncate" style={{ color: "var(--rc-text)" }}>
                         {detail?.value || ""}
                       </span>
                     </div>
