@@ -51,7 +51,7 @@ test.describe("home page caching", () => {
   }
 
   for (const path of PREBUILT_ROUTES) {
-    const name = path === "/" ? "home" : path.slice(1);
+    const name = path === "/" ? "home" : path.slice(1).replace(/\//g, "-");
     test(`a campaign query on ${path} gets the same response headers as ${path}`, async ({ request }, testInfo) => {
       const plain = await served(request, testInfo, `${name}-plain`, path);
       const campaign = await served(request, testInfo, `${name}-utm`, `${path}?utm_source=newsletter&ref=friend`);

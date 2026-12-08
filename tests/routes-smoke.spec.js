@@ -4,7 +4,8 @@ const { test, expect } = require("@playwright/test");
 test.use({ javaScriptEnabled: true });
 
 const routes = [
-  "/", "/packages", "/reviews", "/tools", "/faq", "/benchmarks",
+  "/", "/packages", "/reviews", "/tools", "/guides", "/guides/razer-cortex-vs-remote-pc-optimization",
+  "/faq", "/benchmarks",
   "/booking", "/payment", "/upgrade-xoc", "/downloads/optimizer-pack-v1", "/tourney",
   "/referrals/login", "/referrals/register", "/referrals/forgot", "/referrals/reset",
 ];
@@ -258,4 +259,86 @@ test("desktop nav links stay quiet so Packages is the only filled item", async (
     const ctaImage = await cta.evaluate((node) => getComputedStyle(node).backgroundImage);
     expect(ctaImage, theme).not.toBe("none");
   }
+});
+
+test("footer Guides link reaches the Razer Cortex comparison and live package prices", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  const footerGuides = page.locator("footer").last().getByRole("link", { name: "Guides" });
+  await footerGuides.scrollIntoViewIfNeeded();
+  await footerGuides.click();
+  await expect(page).toHaveURL(/\/guides$/);
+  await expect(page.getByRole("heading", { level: 1, name: "PC Optimization Guides" })).toBeVisible();
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", /\/guides$/);
+  await expect(page.locator('script[type="application/ld+json"]')).toHaveCount(0);
+
+  await page.getByRole("link", { name: /Razer Cortex vs Remote PC Optimization/i }).click();
+  await expect(page).toHaveURL(/\/guides\/razer-cortex-vs-remote-pc-optimization$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Razer Cortex vs Remote PC Optimization" })).toBeVisible();
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", /\/guides\/razer-cortex-vs-remote-pc-optimization$/);
+  const articleScripts = await page.locator('script[type="application/ld+json"]').allTextContents();
+  expect(articleScripts.map((text) => JSON.parse(text)["@type"])).toEqual(["Article"]);
+  await expect(page.locator("table")).toContainText(/Vertex Essentials \(\$[\d.]+\), Performance Vertex Overhaul \(\$[\d.]+\), Performance Vertex Max \(\$[\d.]+\)/);
+  await expect(page.locator("table")).toContainText("Results proof");
+  await expect(page.locator("table")).toContainText(/Windows reoptimization every 6 months/);
+
+  const checkComparisonTable = async (viewport) => {
+    await page.setViewportSize(viewport);
+    const layoutCheck = await page.evaluate(() => {
+      const clientWidth = document.documentElement.clientWidth;
+      const thead = document.querySelector("table thead");
+      const scrollBox = document.querySelector('[role="region"][aria-labelledby="comparison-heading"]');
+      const headers = [...document.querySelectorAll("table thead th")];
+      const hiddenHeaders = headers.filter((el) => getComputedStyle(el).display === "none").length;
+      const cells = [...document.querySelectorAll("table td, table th")];
+      const maxCellRight = Math.max(0, ...cells.map((el) => el.getBoundingClientRect().right));
+      return {
+        theadDisplay: thead ? getComputedStyle(thead).display : "missing",
+        headerCount: headers.length,
+        hiddenHeaders,
+        overflow: document.documentElement.scrollWidth - clientWidth,
+        regionOverflow: scrollBox ? scrollBox.scrollWidth - scrollBox.clientWidth : 999,
+        maxCellRight,
+        clientWidth,
+      };
+    });
+    expect(layoutCheck.theadDisplay).not.toBe("none");
+    expect(layoutCheck.headerCount).toBe(3);
+    expect(layoutCheck.hiddenHeaders).toBe(0);
+    expect(layoutCheck.overflow).toBeLessThanOrEqual(0);
+    expect(layoutCheck.regionOverflow).toBeLessThanOrEqual(0);
+    expect(layoutCheck.maxCellRight).toBeLessThanOrEqual(layoutCheck.clientWidth + 1);
+  };
+  await checkComparisonTable({ width: 390, height: 844 });
+  await checkComparisonTable({ width: 1280, height: 900 });
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  await page.getByRole("link", { name: "All guides" }).click();
+  await expect(page).toHaveURL(/\/guides$/);
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", /\/guides$/);
+  await expect(page.locator('script[type="application/ld+json"]')).toHaveCount(0);
+
+  await page.getByRole("link", { name: "View packages" }).click();
+  await expect(page).toHaveURL(/\/packages$/);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const packageCards = await page.locator(".ri-package-card").evaluateAll((cards) =>
+    cards.map((card) => {
+      const title = card.querySelector("h3")?.textContent?.trim() || "";
+      const row = [...card.querySelectorAll(".ri-package-bullets li")].find((li) =>
+        li.textContent.includes("Windows reoptimization every 6 months")
+      );
+      return {
+        title,
+        hasRow: Boolean(row),
+        checked: Boolean(row?.querySelector(".ri-package-check")),
+        excluded: Boolean(row?.querySelector(".ri-package-empty")),
+      };
+    })
+  );
+  const essentials = packageCards.find((card) => card.title === "Vertex Essentials");
+  const overhaul = packageCards.find((card) => card.title === "Performance Vertex Overhaul");
+  const max = packageCards.find((card) => card.title === "Performance Vertex Max");
+  expect(essentials).toEqual({ title: "Vertex Essentials", hasRow: true, checked: false, excluded: true });
+  expect(overhaul).toEqual({ title: "Performance Vertex Overhaul", hasRow: true, checked: false, excluded: true });
+  expect(max).toEqual({ title: "Performance Vertex Max", hasRow: true, checked: true, excluded: false });
 });

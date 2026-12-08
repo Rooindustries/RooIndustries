@@ -10,6 +10,8 @@ const INDEXABLE_ROUTES = [
   "/privacy",
   "/meet-the-team",
   "/tools",
+  "/guides",
+  "/guides/razer-cortex-vs-remote-pc-optimization",
   "/tourney",
 ];
 

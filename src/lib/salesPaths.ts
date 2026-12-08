@@ -2,7 +2,7 @@ import { INDEXABLE_ROUTES } from "./routes";
 
 export const SALES_PATHS = new Set([
   "/", "/packages", "/booking", "/payment", "/payment-success", "/thank-you", "/reviews", "/benchmarks", "/about",
-  "/faq", "/contact", "/tools", "/terms", "/privacy",
+  "/faq", "/contact", "/tools", "/terms", "/privacy", "/guides", "/guides/razer-cortex-vs-remote-pc-optimization",
 ]);
 
 export const salesPath = (pathname: string) => {

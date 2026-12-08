@@ -2,7 +2,7 @@ const { test, expect } = require("@playwright/test");
 
 test.use({ javaScriptEnabled: true });
 
-const PRIMARY_HREFS = ["/packages", "/faq", "/contact", "/BIOSGuide", "/tools", "/about"];
+const PRIMARY_HREFS = ["/packages", "/faq", "/contact", "/BIOSGuide", "/guides", "/tools", "/about"];
 
 for (const [width, height, singleRow] of [
   [1440, 900, true],

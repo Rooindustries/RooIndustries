@@ -124,7 +124,7 @@ describe("package content normalization", () => {
         "Driver latency tuning",
         "Extensive hardware tuning",
         "Home Network Optimization",
-        "6-month Windows reoptimization",
+        WINDOWS_REOPTIMIZATION_LABEL,
       ])
     );
     expect(essentials.uncheckedBullets).not.toContain("90 day support");
@@ -144,7 +144,7 @@ describe("package content normalization", () => {
       expect.arrayContaining([
         "Extensive hardware tuning",
         "Home Network Optimization",
-        "6-month Windows reoptimization",
+        WINDOWS_REOPTIMIZATION_LABEL,
       ])
     );
     expect(overhaul.uncheckedBullets).not.toContain(
@@ -160,7 +160,7 @@ describe("package content normalization", () => {
         "Driver latency tuning",
         "Extensive hardware tuning",
         "Home Network Optimization",
-        "6-month Windows reoptimization",
+        WINDOWS_REOPTIMIZATION_LABEL,
       ])
     );
     expect(max.checkedBullets).not.toContain("90 day support");
@@ -185,7 +185,7 @@ describe("package content normalization", () => {
       ],
     });
 
-    expect(pkg.checkedBullets).toContain("6-month Windows reoptimization");
+    expect(pkg.checkedBullets).toContain(WINDOWS_REOPTIMIZATION_LABEL);
     expect(pkg.checkedBullets).not.toContain("Lifetime warranty support");
     expect(pkg.checkedBullets.join(" ")).not.toMatch(/free reoptimization/i);
     expect(pkg.features.join(" ")).toContain(WINDOWS_REOPTIMIZATION_LABEL);

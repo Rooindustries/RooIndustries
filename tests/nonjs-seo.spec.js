@@ -7,6 +7,8 @@ const routes = [
   "/benchmarks",
   "/reviews",
   "/tools",
+  "/guides",
+  "/guides/razer-cortex-vs-remote-pc-optimization",
   "/tourney",
   "/contact",
   "/terms",

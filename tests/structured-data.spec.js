@@ -14,6 +14,7 @@ const expectedTypes = {
   "/about": ["Organization"],
   "/faq": ["FAQPage"],
   "/packages": ["Service", "OfferCatalog"],
+  "/guides/razer-cortex-vs-remote-pc-optimization": ["Article"],
   "/BIOSGuide": ["Article"],
 };
 
@@ -95,8 +96,10 @@ for (const route of routes) {
     }
     const article = roots.find(node => node["@type"] === "Article");
     if (article) {
-      const source = fs.readFileSync("public/BIOSGuide/index.html", "utf8");
-      expect(await extractHtml(page, source)).toEqual(scripts);
+      if (route === "/BIOSGuide") {
+        const source = fs.readFileSync("public/BIOSGuide/index.html", "utf8");
+        expect(await extractHtml(page, source)).toEqual(scripts);
+      }
       await page.goto(route);
       expect(normalize(await page.locator("h1").innerText())).toBe(article.headline);
       expect(article.mainEntityOfPage).toBe(await page.locator('link[rel="canonical"]').getAttribute("href"));

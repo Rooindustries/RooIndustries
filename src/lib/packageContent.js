@@ -20,7 +20,7 @@ const OVERHAUL_EXTRA_BULLETS = [
 const MAX_ONLY_BULLETS = [
   "Extensive hardware tuning",
   "Home Network Optimization",
-  "6-month Windows reoptimization",
+  WINDOWS_REOPTIMIZATION_LABEL,
 ];
 
 const PACKAGE_CONTENT_OVERRIDES = [
