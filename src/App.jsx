@@ -52,6 +52,7 @@ const Reviews = lazy(() => import("./legacyPages/Reviews"));
 const Tools = lazy(() => import("./legacyPages/Tools"));
 const Guides = lazy(() => import("./legacyPages/Guides"));
 const GuideRazerCortex = lazy(() => import("./legacyPages/GuideRazerCortex"));
+const GuideObsStreaming = lazy(() => import("./legacyPages/GuideObsStreaming"));
 const RefLogin = lazy(() => import("./legacyPages/RefLogin"));
 const RefDashboard = lazy(() => import("./legacyPages/RefDashboard"));
 const RefChangePassword = lazy(() => import("./legacyPages/RefChangePassword"));
@@ -355,6 +356,12 @@ function AnimatedRoutes({
             path="/guides/razer-cortex-vs-remote-pc-optimization"
             element={renderPage(
               <GuideRazerCortex initialData={initialContent?.guides || null} />
+            )}
+          />
+          <Route
+            path="/guides/single-pc-streaming-obs-frametimes"
+            element={renderPage(
+              <GuideObsStreaming initialData={initialContent?.guides || null} />
             )}
           />
           <Route

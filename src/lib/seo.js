@@ -81,6 +81,12 @@ const routeMeta = {
       "Compare Razer Cortex with manual remote PC tuning for FPS, 1% lows, BIOS and RAM timings, pricing, and when a free booster is already enough.",
     noindex: false,
   },
+  "/guides/single-pc-streaming-obs-frametimes": {
+    title: "Single-PC OBS Streaming Stutter & RAM Guide | Roo Industries",
+    description:
+      "Fix frame stutter, 1% low drops, and RAM overhead when streaming with OBS on one PC. Free encoder and FPS cap steps plus when remote tuning helps.",
+    noindex: false,
+  },
   "/packages": {
     title: "PC Optimization Packages & Pricing | Roo Industries",
     description:

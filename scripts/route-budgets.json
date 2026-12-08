@@ -52,6 +52,10 @@
       "js": 174080,
       "css": 25600
     },
+    "/guides/single-pc-streaming-obs-frametimes": {
+      "js": 174080,
+      "css": 25600
+    },
     "/meet-the-team": {
       "js": 167936,
       "css": 25600
@@ -174,12 +178,16 @@
       "js": 44032,
       "css": 1024
     },
+    "src/App.jsx -> ./legacyPages/GuideObsStreaming": {
+      "js": 9216,
+      "css": 1024
+    },
     "src/App.jsx -> ./legacyPages/GuideRazerCortex": {
-      "js": 8192,
+      "js": 9216,
       "css": 1024
     },
     "src/App.jsx -> ./legacyPages/Guides": {
-      "js": 8192,
+      "js": 9216,
       "css": 1024
     },
     "src/App.jsx -> ./legacyPages/Home": {
