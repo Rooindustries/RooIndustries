@@ -2633,21 +2633,21 @@ export default function BookingForm() {
                           );
                         })}
                       </div>
-                      <div className="mt-3 flex flex-wrap justify-center gap-3 text-[10px] text-accent">
+                      <div className="mx-auto mt-3 grid w-fit grid-cols-2 gap-x-4 gap-y-1.5 text-[10px] text-accent">
                         <div className="flex items-center gap-1 whitespace-nowrap">
-                          <span className="h-2 w-2 rounded-full bg-success shadow-success-soft" />
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-success shadow-success-soft" />
                           <span>Fully Available</span>
                         </div>
                         <div className="flex items-center gap-1 whitespace-nowrap">
-                          <span className="h-2 w-2 rotate-45 rounded-[1px] bg-warning shadow-[0_0_6px_rgba(251,191,36,0.55)]" />
+                          <span className="h-2 w-2 shrink-0 rotate-45 rounded-[1px] bg-warning shadow-[0_0_6px_rgba(251,191,36,0.55)]" />
                           <span>Limited Slots</span>
                         </div>
                         <div className="flex items-center gap-1 whitespace-nowrap">
-                          <span className="h-2 w-2 rounded-sm bg-danger shadow-danger-soft" />
+                          <span className="h-2 w-2 shrink-0 rounded-sm bg-danger shadow-danger-soft" />
                           <span>Fully Booked</span>
                         </div>
                         <div className="flex items-center gap-1 whitespace-nowrap">
-                          <span className="h-2 w-2 rounded-full bg-purple-400 shadow-[0_0_6px_rgba(192,132,252,0.9)]" />
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-purple-400 shadow-[0_0_6px_rgba(192,132,252,0.9)]" />
                           <span>Temporarily Reserved</span>
                         </div>
                       </div>
@@ -3293,7 +3293,7 @@ export default function BookingForm() {
                     />
                   </motion.div>
 
-                  <motion.ul className="mt-4 space-y-2 text-sm text-info-text text-left">
+                  <motion.ul className="mx-auto mt-4 w-fit max-w-full space-y-2 text-left text-sm text-info-text">
                     {displayFeatureItems.map((item, i) => (
                       <motion.li
                         key={`${item.included ? "on" : "off"}-${item.label}-${i}`}
@@ -3305,10 +3305,10 @@ export default function BookingForm() {
                           item.included ? "included" : "not included"
                         }`}
                       >
-                        <span className="text-accent mt-0.5" aria-hidden="true">
+                        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center text-accent" aria-hidden="true">
                           {item.included ? "\u2713" : "\u25CB"}
                         </span>
-                        <span className="flex-1">
+                        <span className="min-w-0 flex-1">
                           {renderFeatureWithUpgradeLink(item.label)}
                         </span>
                       </motion.li>
