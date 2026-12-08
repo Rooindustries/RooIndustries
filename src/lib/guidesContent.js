@@ -38,6 +38,13 @@ const GUIDE_CARDS = [
       "Why games hitch while streaming on one PC, which free OBS settings to fix first, and when manual Windows, BIOS, and RAM tuning makes the difference.",
   },
   {
+    href: "/guides/valorant-overwatch-2-windows-bios-settings",
+    category: "Guide",
+    title: "Windows and BIOS Settings for Valorant and Overwatch 2 FPS",
+    summary:
+      "The Vanguard-safe BIOS, Windows, and in-game settings that lift 1% lows and cut input lag in Valorant and Overwatch 2.",
+  },
+  {
     href: "/BIOSGuide",
     category: "Reference",
     title: "BIOS Mastery Guide",
@@ -210,12 +217,88 @@ function buildObsComparisonRows(packagesList = []) {
   ];
 }
 
+const VALORANT_OW2_GUIDE = {
+  pathname: "/guides/valorant-overwatch-2-windows-bios-settings",
+  headline: "Windows and BIOS Settings for Valorant and Overwatch 2 FPS",
+  lead: "Valorant and Overwatch 2 are heavily CPU- and memory-latency bound in team fights, which is why strong GPUs still feel sluggish when Windows scheduling, power states, or RAM timings are left at stock. Turning on XMP or EXPO in BIOS, keeping TPM 2.0 and Secure Boot enabled for Riot Vanguard on Windows 11, using NVIDIA Reflex, and stripping startup bloat handle the basics. When fights still dip on 1% lows or your mouse feels inconsistent, manual Windows, hidden BIOS, driver latency, and RAM sub-timing tuning targets the deeper bottlenecks.",
+  intro:
+    "Dropping every video setting to Low is only step one. In competitive shooters, frametime consistency and input latency come down to how cleanly your CPU, memory, and drivers feed each frame.",
+  leftFitTitle: "When free settings are enough",
+  leftFitItems: [
+    "Your RAM is still running at stock JEDEC speed without XMP or EXPO, or your monitor isn't set to full refresh rate.",
+    "Heavy startup apps, RGB suites, and overlays are eating CPU cycles, or NVIDIA Reflex and fullscreen display mode are still off.",
+    "You want quick DIY checks you can finish in ten minutes before paying for a full one-on-one Windows, BIOS, and hardware tuning session.",
+  ],
+  rightFitTitle: "When remote tuning makes sense",
+  rightFitItems: [
+    "XMP/EXPO and in-game settings are already dialed in, yet Valorant or Overwatch 2 still dip on 1% lows in big fights.",
+    "You want manual Windows and Vanguard-safe BIOS tuning, plus stability-tested CPU, GPU, RAM, and driver latency work on Overhaul/Max.",
+    "You want before-and-after benchmarks (3DMark, BenchMate) and ZenTimings on Ryzen, plus a 3-day refund if there are no repeatable synthetic gains.",
+  ],
+  ...ROO_PACKAGES_OVERVIEW,
+  faqHeading: "Common questions",
+  faqs: [
+    {
+      question: "Will BIOS or Windows tuning break Riot Vanguard in Valorant?",
+      answer:
+        "No, as long as Vanguard's requirements stay intact. On Windows 11, Riot Vanguard requires TPM 2.0 and Secure Boot to remain enabled. Our sessions keep TPM 2.0 and Secure Boot on and never rely on unsafe registry hacks or anti-cheat workarounds.",
+    },
+    {
+      question: "Should I enable NVIDIA Reflex in Valorant and Overwatch 2?",
+      answer:
+        "Yes, if you have a supported NVIDIA GPU. Setting NVIDIA Reflex to On + Boost in Valorant or Enabled + Boost in Overwatch 2 reduces render queue latency and supersedes Overwatch 2's older Reduce Buffering toggle. On AMD GPUs, keep GPU load below 99% and avoid conflicting driver overlays.",
+    },
+    {
+      question: "Why do Valorant and Overwatch 2 care so much about RAM timings and CPU latency?",
+      answer:
+        "Both titles run at high frame rates where a modern GPU still has headroom left while your CPU and memory hit their limit feeding draw calls and game state. Tightening DDR4 or DDR5 primary and sub-timings (on Overhaul and Max) alongside clean Windows scheduling directly lifts 1% lows during heavy utility fights.",
+    },
+  ],
+};
+
+function buildValorantOw2ComparisonRows(packagesList = []) {
+  return [
+    {
+      criteria: "Pricing",
+      diy: "Free",
+      roo: formatLivePricingSummary(packagesList),
+    },
+    {
+      criteria: "BIOS and RAM",
+      diy: "Enable XMP or EXPO; keep TPM 2.0 and Secure Boot enabled on Windows 11 for Vanguard",
+      roo: "Manual Vanguard-safe hidden BIOS tuning on all tiers, plus DDR4/DDR5 RAM timings on Overhaul and Max",
+    },
+    {
+      criteria: "Game setup",
+      diy: "NVIDIA Reflex On + Boost (Enabled + Boost in OW2), Dynamic Render Scale Off (OW2), fullscreen mode, full monitor refresh rate",
+      roo: "Per-game config tuning matched to your monitor, GPU, and sensitivity setup",
+    },
+    {
+      criteria: "Windows load",
+      diy: "Enable Windows Game Mode, update chipset/GPU drivers, disable startup overlays and RGB bloat",
+      roo: "Full Windows system tuning on all tiers, plus driver latency tuning and custom fan curves on Overhaul and Max",
+    },
+    {
+      criteria: "Results proof",
+      diy: "In-game frametime graph and FPS counter",
+      roo: "Before-and-after benchmarks (3DMark, BenchMate) plus memory timing readouts like ZenTimings on AMD Ryzen",
+    },
+    {
+      criteria: "Warranty and refunds",
+      diy: "Self-managed",
+      roo: `3-day money-back guarantee if no repeatable synthetic gain; 90-day warranty on Essentials and Overhaul; lifetime warranty and ${WINDOWS_REOPTIMIZATION_LABEL} on Max`,
+    },
+  ];
+}
+
 module.exports = {
   ROO_PACKAGES_OVERVIEW,
   GUIDE_CARDS,
   RAZER_CORTEX_GUIDE,
   OBS_STREAMING_GUIDE,
+  VALORANT_OW2_GUIDE,
   formatLivePricingSummary,
   buildComparisonRows,
   buildObsComparisonRows,
+  buildValorantOw2ComparisonRows,
 };

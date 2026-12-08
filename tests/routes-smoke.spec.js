@@ -6,6 +6,7 @@ test.use({ javaScriptEnabled: true });
 const routes = [
   "/", "/packages", "/reviews", "/tools", "/guides", "/guides/razer-cortex-vs-remote-pc-optimization",
   "/guides/single-pc-streaming-obs-frametimes",
+  "/guides/valorant-overwatch-2-windows-bios-settings",
   "/faq", "/benchmarks",
   "/booking", "/payment", "/upgrade-xoc", "/downloads/optimizer-pack-v1", "/tourney",
   "/referrals/login", "/referrals/register", "/referrals/forgot", "/referrals/reset",
@@ -328,6 +329,16 @@ test("footer Guides link reaches the Razer Cortex comparison and live package pr
   await expect(page.locator("table")).toContainText(/Vertex Essentials \(\$[\d.]+\), Performance Vertex Overhaul \(\$[\d.]+\), Performance Vertex Max \(\$[\d.]+\)/);
   await expect(page.locator("table")).toContainText("Results proof");
   await expect(page.locator("table")).toContainText(/Windows reoptimization every 6 months/);
+  await checkComparisonTable({ width: 390, height: 844 });
+  await checkComparisonTable({ width: 1280, height: 900 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("link", { name: "All guides" }).click();
+  await expect(page).toHaveURL(/\/guides$/);
+
+  await page.getByRole("link", { name: /Windows and BIOS Settings for Valorant and Overwatch 2 FPS/i }).click();
+  await expect(page).toHaveURL(/\/guides\/valorant-overwatch-2-windows-bios-settings$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Windows and BIOS Settings for Valorant and Overwatch 2 FPS" })).toBeVisible();
+  await expect(page.locator("table")).toContainText(/Vertex Essentials \(\$[\d.]+\), Performance Vertex Overhaul \(\$[\d.]+\), Performance Vertex Max \(\$[\d.]+\)/);
   await checkComparisonTable({ width: 390, height: 844 });
   await checkComparisonTable({ width: 1280, height: 900 });
   await page.setViewportSize({ width: 390, height: 844 });

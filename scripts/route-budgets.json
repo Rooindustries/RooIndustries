@@ -25,7 +25,7 @@
       "css": 25600
     },
     "/booking": {
-      "js": 244736,
+      "js": 246784,
       "css": 25600
     },
     "/contact": {
@@ -45,15 +45,19 @@
       "css": 25600
     },
     "/guides": {
-      "js": 168960,
+      "js": 172032,
       "css": 25600
     },
     "/guides/razer-cortex-vs-remote-pc-optimization": {
-      "js": 174080,
+      "js": 176128,
       "css": 25600
     },
     "/guides/single-pc-streaming-obs-frametimes": {
-      "js": 174080,
+      "js": 176128,
+      "css": 25600
+    },
+    "/guides/valorant-overwatch-2-windows-bios-settings": {
+      "js": 176128,
       "css": 25600
     },
     "/meet-the-team": {
@@ -179,15 +183,19 @@
       "css": 1024
     },
     "src/App.jsx -> ./legacyPages/GuideObsStreaming": {
-      "js": 9216,
+      "js": 11264,
       "css": 1024
     },
     "src/App.jsx -> ./legacyPages/GuideRazerCortex": {
-      "js": 9216,
+      "js": 11264,
+      "css": 1024
+    },
+    "src/App.jsx -> ./legacyPages/GuideValorantOw2": {
+      "js": 11264,
       "css": 1024
     },
     "src/App.jsx -> ./legacyPages/Guides": {
-      "js": 9216,
+      "js": 11264,
       "css": 1024
     },
     "src/App.jsx -> ./legacyPages/Home": {
