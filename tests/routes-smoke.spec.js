@@ -5,6 +5,7 @@ test.use({ javaScriptEnabled: true });
 
 const routes = [
   "/", "/packages", "/reviews", "/tools", "/guides", "/guides/razer-cortex-vs-remote-pc-optimization",
+  "/guides/single-pc-streaming-obs-frametimes",
   "/faq", "/benchmarks",
   "/booking", "/payment", "/upgrade-xoc", "/downloads/optimizer-pack-v1", "/tourney",
   "/referrals/login", "/referrals/register", "/referrals/forgot", "/referrals/reset",
@@ -317,6 +318,21 @@ test("footer Guides link reaches the Razer Cortex comparison and live package pr
   await expect(page).toHaveURL(/\/guides$/);
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", /\/guides$/);
   await expect(page.locator('script[type="application/ld+json"]')).toHaveCount(0);
+
+  await page.getByRole("link", { name: /Single-PC Streaming with OBS/i }).click();
+  await expect(page).toHaveURL(/\/guides\/single-pc-streaming-obs-frametimes$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Single-PC Streaming with OBS: Fix Frame Stutter and RAM Overhead" })).toBeVisible();
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", /\/guides\/single-pc-streaming-obs-frametimes$/);
+  const obsArticleScripts = await page.locator('script[type="application/ld+json"]').allTextContents();
+  expect(obsArticleScripts.map((text) => JSON.parse(text)["@type"])).toEqual(["Article"]);
+  await expect(page.locator("table")).toContainText(/Vertex Essentials \(\$[\d.]+\), Performance Vertex Overhaul \(\$[\d.]+\), Performance Vertex Max \(\$[\d.]+\)/);
+  await expect(page.locator("table")).toContainText("Results proof");
+  await expect(page.locator("table")).toContainText(/Windows reoptimization every 6 months/);
+  await checkComparisonTable({ width: 390, height: 844 });
+  await checkComparisonTable({ width: 1280, height: 900 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("link", { name: "All guides" }).click();
+  await expect(page).toHaveURL(/\/guides$/);
 
   await page.getByRole("link", { name: "View packages" }).click();
   await expect(page).toHaveURL(/\/packages$/);
