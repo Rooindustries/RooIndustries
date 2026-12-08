@@ -19,7 +19,7 @@ function CtaNote({ text }) {
   if (parts.length === 0) return null;
 
   return (
-    <ul className="ri-hero-cta-note mx-auto mt-4 flex max-w-2xl flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-center text-sm font-semibold text-ink-secondary sm:mt-5 sm:text-[15px]">
+    <ul className="ri-hero-cta-note mx-auto mt-4 flex w-fit max-w-full flex-col items-start gap-y-1.5 text-left text-sm md:max-w-2xl md:flex-row md:flex-wrap md:items-center md:justify-center md:gap-x-4 font-semibold text-ink-secondary sm:mt-5 sm:text-[15px]">
       {parts.map((part, index) => (
         <li key={index} className="flex items-start gap-1.5">
           <Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-accent" strokeWidth={2.5} />
