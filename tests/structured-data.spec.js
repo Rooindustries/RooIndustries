@@ -13,7 +13,8 @@ const expectedTypes = {
   "/": ["Organization", "WebSite", "WebPage", "Service", "OfferCatalog", "AggregateRating"],
   "/about": ["Organization"],
   "/faq": ["FAQPage"],
-  "/packages": ["Service", "OfferCatalog"],
+  "/packages": ["Service", "OfferCatalog", "FAQPage"],
+  "/tourney": ["FAQPage"],
   "/guides/razer-cortex-vs-remote-pc-optimization": ["Article"],
   "/guides/single-pc-streaming-obs-frametimes": ["Article"],
   "/guides/valorant-overwatch-2-windows-bios-settings": ["Article"],
@@ -144,6 +145,8 @@ test("homepage rating matches the stars on the review cards it renders", async (
   expect(rating.ratingValue).toBe(Math.round((stars.reduce((sum, value) => sum + value, 0) / stars.length) * 100) / 100);
   expect(rating.bestRating).toBe(5);
   expect(rating.worstRating).toBe(1);
+  const formattedAverage = Number.isInteger(rating.ratingValue) ? rating.ratingValue.toFixed(1) : String(rating.ratingValue);
+  await expect(page.locator(".ri-packages-review-text")).toHaveText(`${formattedAverage} avg from ${rating.ratingCount} verified reviews`);
   await attach(testInfo, "homepage-rating", { rating, stars });
 });
 
@@ -258,4 +261,48 @@ test("entity IDs resolve consistently across all public pages", async ({ page },
   }
   expect(all.filter(node => ["LocalBusiness", "Review", "Product", "SearchAction"].includes(node["@type"]))).toEqual([]);
   await attach(testInfo, "entity-definitions", Object.fromEntries(definitions));
+});
+
+test("/packages and /tourney FAQPage JSON-LD match visible Q&A without JavaScript", async ({ page }) => {
+  for (const [route, sectionSelector, expectedTitle] of [
+    ["/packages", "#packages-faq dl > div", "PC Game Optimization Cost & Packages | Roo Industries"],
+    ["/tourney", "#faq dl > div", "6v6 Legacy Series: GetSkii'd Win 4–1 Final | Roo Industries"],
+  ]) {
+    await page.goto(route);
+    expect(await page.title()).toBe(expectedTitle);
+    const faq = nodes(await extract(page)).find(node => node["@type"] === "FAQPage");
+    expect(faq, route).toBeDefined();
+    const visible = await page.locator(sectionSelector).evaluateAll(items => items.map(item => ({
+      question: item.querySelector("dt").textContent.trim(),
+      answer: item.querySelector("dd").textContent.trim(),
+    })));
+    expect(visible.length, route).toBe(3);
+    expect(faq.mainEntity.map(item => ({ question: item.name, answer: item.acceptedAnswer.text }))).toEqual(visible);
+    if (route === "/packages") {
+      const description = await page.locator('meta[name="description"]').getAttribute("content");
+      const cardPrices = await page.locator(".ri-package-card .ri-price-current").allTextContents();
+      for (const price of cardPrices) expect(description).toContain(price.trim());
+    }
+  }
+});
+
+test("/BIOSGuide and Valorant/Overwatch 2 guide expose GSC question answers and anchors", async ({ page }) => {
+  await page.goto("/BIOSGuide");
+  expect(await page.title()).toBe("BIOS Settings for Gaming: XMP, PBO, ReBAR | Roo Industries");
+  const summary = page.locator("#best-bios-settings");
+  await expect(summary).toContainText("Best BIOS settings for gaming");
+  for (const hash of ["#xmp-expo", "#pbo", "#rebar", "#fast-boot", "#setup-prompt-timeout", "#fan-curves"]) {
+    await expect(summary.locator(`a[href="${hash}"]`)).toHaveCount(1);
+    await expect(page.locator(hash)).toHaveCount(1);
+  }
+  await expect(page.locator("#setup-prompt-timeout")).toHaveText("What is Setup Prompt Timeout?");
+  await expect(page.locator('#setup-prompt-timeout + p a[href="#cant-access-bios"]')).toHaveText("Can't Access BIOS? Try These");
+  await expect(page.locator("#cant-access-bios")).toHaveText("Can't Access BIOS? Try These");
+
+  await page.goto("/guides/valorant-overwatch-2-windows-bios-settings");
+  await expect(page.getByRole("heading", { level: 2, name: "How to stop Overwatch 2 from stuttering", exact: true })).toBeVisible();
+  const stutterSection = page.locator('section[aria-labelledby="stop-overwatch-2-stuttering"]');
+  await expect(stutterSection.locator("ol li")).toHaveCount(6);
+  await expect(stutterSection.locator('a[href="/packages"]')).toBeVisible();
+  await expect(page.getByText("How do I stop Overwatch 2 from stuttering?", { exact: true })).toBeVisible();
 });

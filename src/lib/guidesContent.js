@@ -249,9 +249,56 @@ const VALORANT_OW2_GUIDE = {
     "You want manual Windows and Vanguard-safe BIOS tuning, plus stability-tested CPU, GPU, RAM, and driver latency work on Overhaul/Max.",
     "You want before-and-after benchmarks (3DMark, BenchMate) and ZenTimings on Ryzen, plus a 3-day refund if there are no repeatable synthetic gains.",
   ],
+  stepsSection: {
+    id: "stop-overwatch-2-stuttering",
+    title: "How to stop Overwatch 2 from stuttering",
+    intro:
+      "Work through these checks in order before changing advanced BIOS settings. They separate local frametime spikes from network lag and clear the most common causes of hitches in fights.",
+    steps: [
+      {
+        title: "Check the in-game frametime graph",
+        detail:
+          "Turn on Overwatch 2's performance stats and network or frametime graph in Video settings so you can separate local CPU and GPU spikes from connection jitter.",
+      },
+      {
+        title: "Confirm XMP or EXPO is enabled",
+        detail:
+          "Open Task Manager (Performance > Memory) and compare the shown speed with your kit's rated MT/s profile instead of a lower stock JEDEC rate. If you check in CPU-Z (Memory tab), double the reported DRAM Frequency because DDR transfers data twice per clock (for example, DDR5-6000 reads around 3000 MHz).",
+      },
+      {
+        title: "Use Fullscreen at your monitor's full refresh rate",
+        detail:
+          "Switch Display Mode from Borderless Windowed to Fullscreen and set your monitor's maximum refresh rate in both Windows Display Settings and Overwatch 2.",
+      },
+      {
+        title: "Set NVIDIA Reflex to Enabled + Boost",
+        detail:
+          "On supported NVIDIA GPUs, use NVIDIA Reflex Enabled + Boost to cut render-queue latency (it replaces the older Reduce Buffering option).",
+      },
+      {
+        title: "Turn Dynamic Render Scale off",
+        detail:
+          "Disable Dynamic Render Scale and lock Render Scale to 100% (or a fixed value) so mid-fight resolution shifts do not disrupt frame pacing.",
+      },
+      {
+        title: "Remove overlays and startup bloat",
+        detail:
+          "Close Discord, browser, RGB, and capture overlays, and disable heavy startup apps competing for CPU threads during team fights.",
+      },
+    ],
+    closingText:
+      "If Overwatch 2 still stutters in heavy fights after those checks, loose DDR4 or DDR5 sub-timings, driver DPC latency, or untuned BIOS power states are usually the bottleneck. Manual RAM and driver latency tuning on Performance Vertex Overhaul or Performance Vertex Max targets those limits.",
+    closingLinkHref: "/packages",
+    closingLinkLabel: "Compare Roo Industries packages",
+  },
   ...ROO_PACKAGES_OVERVIEW,
   faqHeading: "Common questions",
   faqs: [
+    {
+      question: "How do I stop Overwatch 2 from stuttering?",
+      answer:
+        "Check the in-game frametime graph first to confirm local spikes, verify XMP or EXPO is enabled in BIOS, run Fullscreen at your monitor's full refresh rate, set NVIDIA Reflex to Enabled + Boost, turn Dynamic Render Scale off, and close overlays and startup bloat. If team fights still hitch afterward, manual DDR4/DDR5 RAM timing and driver latency tuning on Performance Vertex Overhaul or Performance Vertex Max targets the remaining bottlenecks.",
+    },
     {
       question: "Will BIOS or Windows tuning break Riot Vanguard in Valorant?",
       answer:

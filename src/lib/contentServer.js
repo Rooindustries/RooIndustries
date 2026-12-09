@@ -1,5 +1,5 @@
 const { applyHomePageCopyOverrides, resolveHeroCopy } = require("./homeCopy");
-const { buildPackageOffers, normalizeFaqQuestions } = require("./packageContent");
+const { buildPackageOffers, withCanonicalFaqEntries } = require("./packageContent");
 
 const createPublicContentFetcher = async ({ confirmed = false } = {}) => {
   const [{ fetchPublicContent, fetchPublicContentEntry }, { resolveSupabaseRuntimePolicy }] =
@@ -40,7 +40,7 @@ async function fetchFaqQuestions() {
 
     if (!Array.isArray(rows)) return [];
 
-    return normalizeFaqQuestions(rows)
+    return withCanonicalFaqEntries(rows)
       .map((item) => ({
         question: String(item?.question || "").trim(),
         answer: String(item?.answer || "").trim(),
@@ -100,7 +100,7 @@ const buildHomePageData = (part) => applyHomePageCopyOverrides({
   howItWorks: part("how-it-works", null),
   supportedGames: part("supported-games", null),
   faqSettings: part("faq-settings", null),
-  faqQuestions: normalizeFaqQuestions(Array.isArray(part("faq-questions", [])) ? part("faq-questions", []) : []),
+  faqQuestions: withCanonicalFaqEntries(Array.isArray(part("faq-questions", [])) ? part("faq-questions", []) : []),
   referralBox: part("referral-box", null),
 });
 
@@ -235,7 +235,7 @@ const fetchReviewsGallery = (options) => fetchContentList("reviews-gallery", "Re
 
 async function fetchPackagesPageData({
   requireContent = false,
-  requiredResources = ["packages-list", "packages-settings"],
+  requiredResources = ["packages-list", "packages-settings", "reviews"],
   page = "/packages",
 } = {}) {
   const mark = refusalMark(page);
@@ -251,13 +251,14 @@ async function fetchPackagesPageData({
     return {
       packagesList: parts["packages-list"] ?? null,
       packagesSettings: parts["packages-settings"] ?? null,
+      reviews: parts.reviews ?? null,
     };
   }
   let fetchContent;
   try {
     fetchContent = await createPublicContentFetcher();
   } catch {
-    return { packagesList: null, packagesSettings: null };
+    return { packagesList: null, packagesSettings: null, reviews: null };
   }
   const read = async (resource) => {
     try {
@@ -266,11 +267,12 @@ async function fetchPackagesPageData({
       return null;
     }
   };
-  const [packagesList, packagesSettings] = await Promise.all([
+  const [packagesList, packagesSettings, reviews] = await Promise.all([
     requiredResources.includes("packages-list") ? read("packages-list") : Promise.resolve(null),
     requiredResources.includes("packages-settings") ? read("packages-settings") : Promise.resolve(null),
+    requiredResources.includes("reviews") ? read("reviews") : Promise.resolve(null),
   ]);
-  return { packagesList, packagesSettings };
+  return { packagesList, packagesSettings, reviews };
 }
 
 module.exports = {

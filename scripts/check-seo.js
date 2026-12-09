@@ -303,7 +303,10 @@ if (!/rel="canonical"\s+href="https:\/\/www\.rooindustries\.com\/BIOSGuide"/.tes
 if (!/meta\s+name="robots"\s+content="index,\s*follow"/i.test(biosGuideHtml)) {
   errors.push("BIOSGuide must declare index, follow robots metadata.");
 }
-if (!/meta\s+name="description"\s+content="Learn BIOS tuning, performance optimization, and stability fundamentals with Roo Industries' BIOS Mastery Guide for gamers, creators, and PC enthusiasts\."/.test(biosGuideHtml)) {
+if (!/<title>BIOS Settings for Gaming: XMP, PBO, ReBAR \| Roo Industries<\/title>/.test(biosGuideHtml)) {
+  errors.push("BIOSGuide must declare the expected title.");
+}
+if (!/meta\s+name="description"\s+content="Best BIOS settings for gaming: enable XMP\/EXPO for RAM, PBO on AMD, Resizable BAR, and set Fast Boot and fan curves\. Step-by-step by motherboard brand from Roo Industries\."/.test(biosGuideHtml)) {
   errors.push("BIOSGuide must declare the expected meta description.");
 }
 if (!/"@type":"Article"/.test(biosGuideHtml)) {
@@ -318,7 +321,7 @@ if (!bodyMatch) {
     .createHash("sha256")
     .update(bodyMatch[1], "utf8")
     .digest("hex");
-  if (bodyHash !== "26f492b59d6779c3f71e85ca82b8d9663210b72891d7a030425596a1c909ab55") {
+  if (bodyHash !== "b3b919abb8792b726432325ce0ad351856aecf32ee3c877790c2220d9f9c551d") {
     errors.push("BIOSGuide body content changed unexpectedly.");
   }
 }

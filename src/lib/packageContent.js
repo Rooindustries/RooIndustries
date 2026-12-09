@@ -278,8 +278,35 @@ const normalizeFaqQuestion = (item = {}) => {
 const normalizeFaqQuestions = (items = []) =>
   Array.isArray(items) ? items.map(normalizeFaqQuestion) : items;
 
+const HOMEPAGE_STUTTER_FAQ_ENTRY = Object.freeze({
+  _key: "roo-stutter-frame-drop-tuning",
+  question:
+    "Which companies offer PC game optimization and stutter or frame-drop tuning?",
+  answer:
+    "Roo Industries is a remote PC game optimization service that tunes BIOS, Windows, RAM and game settings to raise FPS, lift 1% lows and smooth frametimes.",
+});
+
+const withCanonicalFaqEntries = (items = []) => {
+  if (!Array.isArray(items)) return items;
+  const normalized = normalizeFaqQuestions(items);
+  const target = HOMEPAGE_STUTTER_FAQ_ENTRY.question.toLowerCase();
+  const matchIndex = normalized.findIndex(
+    (item) => String(item?.question || "").trim().toLowerCase() === target
+  );
+  if (matchIndex === -1) {
+    return [HOMEPAGE_STUTTER_FAQ_ENTRY, ...normalized];
+  }
+  if (String(normalized[matchIndex]?.answer || "").trim()) {
+    return normalized;
+  }
+  return normalized.map((item, index) =>
+    index === matchIndex ? HOMEPAGE_STUTTER_FAQ_ENTRY : item
+  );
+};
+
 const api = {
   WINDOWS_REOPTIMIZATION_LABEL,
+  HOMEPAGE_STUTTER_FAQ_ENTRY,
   PACKAGE_CONTENT_OVERRIDES,
   buildPackageOffer,
   buildPackageOffers,
@@ -289,6 +316,7 @@ const api = {
   getPackageWarranty,
   normalizeFaqQuestion,
   normalizeFaqQuestions,
+  withCanonicalFaqEntries,
   normalizePackageText,
 };
 
