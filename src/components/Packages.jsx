@@ -280,7 +280,7 @@ export default function Packages({
               return (
                 <div
                   key={p._id || i}
-                  className={`ri-package-card relative w-full border rounded-2xl px-5 sm:px-7 py-7 transition-all duration-500 flex flex-col xl:row-span-6 xl:grid xl:grid-cols-[minmax(0,1fr)] xl:grid-rows-subgrid xl:gap-0 bg-panel text-base ${
+                  className={`ri-package-card relative w-full border rounded-2xl px-5 sm:px-7 py-7 transition-all duration-500 flex flex-col xl:row-span-7 xl:grid xl:grid-cols-[minmax(0,1fr)] xl:grid-rows-subgrid xl:gap-0 bg-panel text-base ${
                     p.tagGoldGlow
                       ? "ri-package-card-featured"
                       : "ri-package-card-secondary"
@@ -340,8 +340,11 @@ export default function Packages({
                         {p.descriptionText}
                       </p>
                     )}
+                  </div>
+
+                  <div className="max-xl:order-last">
                     {p.suitableFor && (
-                      <div className="mt-3 flex flex-wrap items-baseline justify-center gap-x-1.5 text-xs sm:text-sm">
+                      <div className="ri-package-suitable mt-3 flex flex-wrap items-baseline justify-center gap-x-1.5 text-xs sm:text-sm">
                         <span className="ri-package-suitable-label text-ink-secondary">Suitable for:</span>
                         <span className="ri-package-suitable-value font-semibold text-ink">
                           {p.suitableFor}
