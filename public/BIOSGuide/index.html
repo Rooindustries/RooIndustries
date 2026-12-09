@@ -146,21 +146,21 @@
 
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
-<title>BIOS Mastery Guide | Unlock Your PC's Hidden Performance | Roo Industries</title>
+<title>BIOS Settings for Gaming: XMP, PBO, ReBAR | Roo Industries</title>
 <link rel="canonical" href="https://www.rooindustries.com/BIOSGuide"/>
 <meta name="robots" content="index, follow"/>
-<meta name="description" content="Learn BIOS tuning, performance optimization, and stability fundamentals with Roo Industries' BIOS Mastery Guide for gamers, creators, and PC enthusiasts."/>
-<meta property="og:title" content="BIOS Mastery Guide | Unlock Your PC's Hidden Performance | Roo Industries"/>
-<meta property="og:description" content="Learn BIOS tuning, performance optimization, and stability fundamentals with Roo Industries' BIOS Mastery Guide for gamers, creators, and PC enthusiasts."/>
+<meta name="description" content="Best BIOS settings for gaming: enable XMP/EXPO for RAM, PBO on AMD, Resizable BAR, and set Fast Boot and fan curves. Step-by-step by motherboard brand from Roo Industries."/>
+<meta property="og:title" content="BIOS Settings for Gaming: XMP, PBO, ReBAR | Roo Industries"/>
+<meta property="og:description" content="Best BIOS settings for gaming: enable XMP/EXPO for RAM, PBO on AMD, Resizable BAR, and set Fast Boot and fan curves. Step-by-step by motherboard brand from Roo Industries."/>
 <meta property="og:type" content="article"/>
 <meta property="og:url" content="https://www.rooindustries.com/BIOSGuide"/>
 <meta property="og:site_name" content="Roo Industries"/>
 <meta property="og:image" content="https://www.rooindustries.com/embed_logo.png"/>
 <meta name="twitter:card" content="summary"/>
-<meta name="twitter:title" content="BIOS Mastery Guide | Unlock Your PC's Hidden Performance | Roo Industries"/>
-<meta name="twitter:description" content="Learn BIOS tuning, performance optimization, and stability fundamentals with Roo Industries' BIOS Mastery Guide for gamers, creators, and PC enthusiasts."/>
+<meta name="twitter:title" content="BIOS Settings for Gaming: XMP, PBO, ReBAR | Roo Industries"/>
+<meta name="twitter:description" content="Best BIOS settings for gaming: enable XMP/EXPO for RAM, PBO on AMD, Resizable BAR, and set Fast Boot and fan curves. Step-by-step by motherboard brand from Roo Industries."/>
 <meta name="twitter:image" content="https://www.rooindustries.com/embed_logo.png"/>
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"BIOS Mastery Guide","description":"Learn BIOS tuning, performance optimization, and stability fundamentals with Roo Industries' BIOS Mastery Guide for gamers, creators, and PC enthusiasts.","mainEntityOfPage":"https://www.rooindustries.com/BIOSGuide","publisher":{"@type":"Organization","name":"Roo Industries","logo":{"@type":"ImageObject","url":"https://www.rooindustries.com/embed_logo.png"}}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"BIOS Mastery Guide","description":"Best BIOS settings for gaming: enable XMP/EXPO for RAM, PBO on AMD, Resizable BAR, and set Fast Boot and fan curves. Step-by-step by motherboard brand from Roo Industries.","mainEntityOfPage":"https://www.rooindustries.com/BIOSGuide","publisher":{"@type":"Organization","name":"Roo Industries","logo":{"@type":"ImageObject","url":"https://www.rooindustries.com/embed_logo.png"}}}</script>
 
 <style>
 :root {
@@ -471,6 +471,30 @@ p {
 .insight-box p {
     margin-bottom: 0;
     font-size: 12px;
+}
+
+.summary-list {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.75;
+}
+
+.summary-list li + li {
+    margin-top: 6px;
+}
+
+.guide-anchor-link {
+    color: var(--accent-cyan);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.guide-anchor-link:hover,
+.guide-anchor-link:focus-visible {
+    color: var(--accent-gold);
 }
 
 .warning-box {
@@ -1103,6 +1127,17 @@ p {
 
 <div class="page">
     <div class="page-header">Roo Industries</div>
+
+    <div class="insight-box" id="best-bios-settings">
+        <div class="insight-box-title">Best BIOS settings for gaming</div>
+        <ul class="summary-list">
+            <li><strong>RAM speed (XMP / EXPO):</strong> Enable your memory kit's rated profile instead of stock JEDEC speed in <a class="guide-anchor-link" href="#xmp-expo">Part 5: XMP &amp; EXPO</a> (ASUS, MSI, Gigabyte, and ASRock).</li>
+            <li><strong>AMD CPU boost (PBO):</strong> Enable Precision Boost Overdrive with adequate cooling in <a class="guide-anchor-link" href="#pbo">Part 6: PBO</a>.</li>
+            <li><strong>GPU VRAM access (ReBAR / SAM):</strong> On supported UEFI systems (GPT boot drive, not legacy BIOS/MBR), verify Above 4G Decoding and <a class="guide-anchor-link" href="#rebar">Resizable BAR / Smart Access Memory</a> are enabled (requires CSM disabled; confirm UEFI boot mode before changing CSM).</li>
+            <li><strong>Startup access:</strong> Leave <a class="guide-anchor-link" href="#fast-boot">Fast Boot</a> disabled while tuning and check <a class="guide-anchor-link" href="#setup-prompt-timeout">Setup Prompt Timeout</a> so you do not miss the BIOS key window.</li>
+            <li><strong>Thermals:</strong> Set balanced <a class="guide-anchor-link" href="#fan-curves">Fan Curves</a> so your CPU and case stay cool under gaming load.</li>
+        </ul>
+    </div>
     
     <div class="section-header">
         <span class="section-number">Navigation</span>
@@ -1495,7 +1530,7 @@ p {
 <div class="page">
     <div class="page-header">Roo Industries</div>
     
-    <div class="section-header">
+    <div class="section-header" id="xmp-expo">
         <span class="section-number">Part 5</span>
         <h2 class="section-title">XMP & EXPO — Unlock Your RAM Speed</h2>
     </div>
@@ -1974,7 +2009,7 @@ p {
 <div class="page">
     <div class="page-header">Roo Industries</div>
     
-    <div class="section-header">
+    <div class="section-header" id="pbo">
         <span class="section-number">Part 6</span>
         <h2 class="section-title">PBO — AMD CPU Performance Boost</h2>
     </div>
@@ -2199,7 +2234,7 @@ p {
     
     <p class="lead-text">Beyond XMP and PBO, here are a few more settings worth checking. These are simpler but still impact your experience.</p>
     
-    <h3>Resizable BAR / Smart Access Memory</h3>
+    <h3 id="rebar">Resizable BAR / Smart Access Memory</h3>
     
     <p>This setting allows your CPU to access your entire GPU memory at once instead of in chunks. It can improve gaming performance by 5-15% in some titles.</p>
     
@@ -2230,10 +2265,10 @@ p {
         <p>Most recent systems have this enabled by default. To verify:<br/>
         <strong>1.</strong> In BIOS, search for "Above 4G Decoding" — should be Enabled<br/>
         <strong>2.</strong> Search for "Resizable BAR" or "Re-Size BAR Support" — should be Enabled<br/>
-        <strong>3.</strong> CSM (Compatibility Support Module) must be Disabled</p>
+        <strong>3.</strong> On supported UEFI/GPT Windows installs, CSM (Compatibility Support Module) must be Disabled (confirm Windows boots in UEFI mode first, because disabling CSM on a legacy MBR install can prevent Windows from booting)</p>
     </div>
     
-    <h3>Fast Boot</h3>
+    <h3 id="fast-boot">Fast Boot</h3>
     
     <p>Fast Boot skips some hardware checks during startup, making your PC boot faster. The tradeoff: it's harder to enter BIOS.</p>
     
@@ -2258,8 +2293,12 @@ p {
             </tr>
         </tbody>
     </table>
+
+    <h3 id="setup-prompt-timeout">What is Setup Prompt Timeout?</h3>
+
+    <p>Setup Prompt Timeout sets how many seconds the BIOS waits at startup (POST) for you to press the setup key (usually <strong>DEL</strong> or <strong>F2</strong>) before booting Windows. Setting it to 0 or 1 second, or enabling <strong>Fast Boot</strong>, shortens or skips that prompt window so your monitor and USB keyboard may not wake up in time. Keep it at 2 to 3 seconds while tuning, and if your PC already skips straight into Windows, use the recovery method under <a class="guide-anchor-link" href="#cant-access-bios">Can't Access BIOS? Try These</a>.</p>
     
-    <h3>Fan Curves</h3>
+    <h3 id="fan-curves">Fan Curves</h3>
     
     <p>Default fan curves are often too aggressive (loud) or too conservative (hot). Most BIOS have a fan configuration section where you can adjust curves.</p>
     
@@ -2342,7 +2381,7 @@ p {
         <p>If you're experiencing issues beyond what this guide covers—system instability, random crashes, performance worse than expected—consider professional optimization. Some problems require deeper analysis with tools and experience beyond beginner BIOS tweaks.</p>
     </div>
     
-    <h3>Can't Access BIOS? Try These</h3>
+    <h3 id="cant-access-bios">Can't Access BIOS? Try These</h3>
     
     <div class="insight-box">
         <div class="insight-box-title">Fast Boot Blocking BIOS Access</div>

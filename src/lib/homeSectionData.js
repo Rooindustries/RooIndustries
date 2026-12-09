@@ -2,7 +2,7 @@ import { getPublicContent } from "./publicContentClient";
 import homeCopy from "./homeCopy";
 import packageContent from "./packageContent";
 
-const { buildPackageOffers, normalizeFaqQuestions } = packageContent;
+const { buildPackageOffers, withCanonicalFaqEntries } = packageContent;
 const { applyHomeSectionCopyOverride } = homeCopy;
 
 export const HOME_SECTION_DATA_KEYS = Object.freeze({
@@ -89,7 +89,7 @@ const normalizeHomeSectionData = (key, value) => {
     return buildPackageOffers(copyValue);
   }
   if (key === HOME_SECTION_DATA_KEYS.faqQuestions) {
-    return normalizeFaqQuestions(copyValue);
+    return withCanonicalFaqEntries(copyValue);
   }
   return copyValue;
 };

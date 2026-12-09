@@ -1,7 +1,9 @@
 const { NOINDEX_ROUTES } = require("./routes");
 const { HOME_COPY } = require("./homeCopy");
 const { buildPackageOffers } = require("./packageContent");
+const { getEffectivePackagePrices } = require("./packagesFaq");
 const { getPackagePricePresentation, toMoney } = require("./packagePricing");
+const { summarizeReviewRatings } = require("./reviewRatings");
 
 const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || process.env.SITE_URL || "https://www.rooindustries.com").replace(/\/$/, "");
 
@@ -14,7 +16,7 @@ const DEFAULT_DESCRIPTION =
 
 const routeMeta = {
   "/": {
-    title: "Remote PC Optimization Service for Gamers | Roo Industries",
+    title: "Remote PC Game Optimization Service for Gamers | Roo Industries",
     description:
       "We tune your BIOS, Windows, RAM and game settings remotely so the games you actually play get more FPS and less input lag. Same-day sessions available.",
     noindex: false,
@@ -106,15 +108,15 @@ const routeMeta = {
     noindex: false,
   },
   "/packages": {
-    title: "PC Optimization Packages & Pricing | Roo Industries",
+    title: "PC Game Optimization Cost & Packages | Roo Industries",
     description:
-      "Every package covers Windows, BIOS and game tuning. Overhaul and Max add RAM, CPU and GPU overclocking. You get a 90-day warranty, or lifetime on Max.",
+      "Roo Industries remote PC game optimization costs $34.95, $69.95 or $129.95, one-time with no subscription. Buy directly on this page: book, send your specs, pay, and get session details by email.",
     noindex: false,
   },
   "/tourney": {
-    title: "6v6 Legacy Series Winners | Roo Industries",
+    title: "6v6 Legacy Series: GetSkii'd Win 4–1 Final | Roo Industries",
     description:
-      "GetSkii’d are the 6v6 Legacy Series champions. See the final Overwatch tournament results. Stay tuned for the next chapter.",
+      "GetSkii'd won the Roo Industries 6v6 Legacy Series Overwatch creator tournament (Aug 15–16, 2026), beating Rents Due 4–1 in the grand final. FerociousFurrys took third.",
     noindex: false,
   },
   "/booking": {
@@ -300,6 +302,28 @@ function getMetadataForPath(pathname) {
   });
 }
 
+function buildPackagesMetaDescription(packagesList) {
+  const prices = getEffectivePackagePrices(packagesList).map((entry) => entry.price);
+  if (prices.length === 0) {
+    return "Roo Industries remote PC game optimization is billed one-time with no subscription. Buy directly on this page: book, send your specs, pay, and get session details by email.";
+  }
+  const priceText =
+    prices.length === 1
+      ? prices[0]
+      : `${prices.slice(0, -1).join(", ")} or ${prices[prices.length - 1]}`;
+  return `Roo Industries remote PC game optimization costs ${priceText}, one-time with no subscription. Buy directly on this page: book, send your specs, pay, and get session details by email.`;
+}
+
+function buildPackagesMetadata(packagesList) {
+  const entry = routeMeta["/packages"];
+  return buildMetadata({
+    pathname: "/packages",
+    title: entry.title,
+    description: buildPackagesMetaDescription(packagesList),
+    noindex: entry.noindex,
+  });
+}
+
 const buildOrganizationJsonLd = () => ({
   "@context": "https://schema.org",
   "@type": "Organization",
@@ -372,16 +396,13 @@ const buildServiceNode = (catalog) => ({
 });
 
 const buildReviewRating = (reviews = []) => {
-  const ratings = (Array.isArray(reviews) ? reviews : [])
-    .map((review) => review?.rating)
-    .filter((rating) => Number.isInteger(rating) && rating >= 1 && rating <= 5);
-  if (!ratings.length) return null;
-  const total = ratings.reduce((sum, rating) => sum + rating, 0);
+  const summary = summarizeReviewRatings(reviews);
+  if (!summary) return null;
   return {
     "@type": "AggregateRating",
     itemReviewed: { "@id": `${siteUrl}/#pc-game-optimization-service` },
-    ratingValue: Math.round((total / ratings.length) * 100) / 100,
-    ratingCount: ratings.length,
+    ratingValue: summary.ratingValue,
+    ratingCount: summary.ratingCount,
     bestRating: 5,
     worstRating: 1,
   };
@@ -435,22 +456,25 @@ const buildOfferCatalogJsonLd = (packages = []) => {
   };
 };
 
-const buildFaqJsonLd = (items = []) => ({
-  "@context": "https://schema.org",
-  "@type": "FAQPage",
-  "@id": `${siteUrl}/faq#faq`,
-  url: `${siteUrl}/faq`,
-  mainEntity: items
-    .filter((item) => item?.question && item?.answer)
-    .map((item) => ({
-      "@type": "Question",
-      name: item.question,
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: item.answer,
-      },
-    })),
-});
+const buildFaqJsonLd = (items = [], pathname = "/faq") => {
+  const canonicalUrl = resolveCanonical(pathname);
+  return {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "@id": `${canonicalUrl}#faq`,
+    url: canonicalUrl,
+    mainEntity: items
+      .filter((item) => item?.question && item?.answer)
+      .map((item) => ({
+        "@type": "Question",
+        name: item.question,
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: item.answer,
+        },
+      })),
+  };
+};
 
 const buildArticleJsonLd = ({ pathname, headline, description }) => ({
   "@context": "https://schema.org",
@@ -475,6 +499,8 @@ module.exports = {
   normalizePath,
   resolveCanonical,
   buildMetadata,
+  buildPackagesMetaDescription,
+  buildPackagesMetadata,
   getMetadataForPath,
   buildOrganizationJsonLd,
   buildHomePageJsonLd,

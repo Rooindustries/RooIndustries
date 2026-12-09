@@ -161,6 +161,55 @@ export function GuideStickyRailSection({ id, title, intro, children }) {
   );
 }
 
+export function GuideStepsRail({
+  id = "steps-heading",
+  title,
+  intro,
+  steps,
+  closingText,
+  closingLinkHref,
+  closingLinkLabel,
+}) {
+  return (
+    <GuideStickyRailSection id={id} title={title} intro={intro}>
+      <div>
+        <ol role="list" className="divide-y divide-line-soft border-y border-line-soft">
+          {steps.map((step, index) => (
+            <li key={step.title} className="py-5 sm:py-6">
+              <div className="flex items-start gap-4">
+                <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-line-accent bg-surface-hover-accent text-xs font-bold text-accent">
+                  {index + 1}
+                </span>
+                <div>
+                  <p className="text-base font-semibold leading-snug text-ink sm:text-lg">
+                    {step.title}
+                  </p>
+                  <p className="mt-1.5 text-base leading-7 text-ink-secondary">
+                    {step.detail}
+                  </p>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ol>
+        {closingText && (
+          <p className="mt-6 text-base leading-7 text-ink-secondary">
+            {closingText}{" "}
+            {closingLinkHref && closingLinkLabel && (
+              <a
+                href={closingLinkHref}
+                className="font-semibold text-accent underline underline-offset-4 transition-opacity hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                {closingLinkLabel}
+              </a>
+            )}
+          </p>
+        )}
+      </div>
+    </GuideStickyRailSection>
+  );
+}
+
 export function GuidePackagesRail({ id = "packages-heading", title, intro, packages }) {
   return (
     <GuideStickyRailSection id={id} title={title} intro={intro}>

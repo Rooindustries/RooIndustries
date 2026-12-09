@@ -223,6 +223,37 @@
 #next .tourney-section-body { text-align: center; }
 #next .tourney-section-body > p { margin: 0; }
 
+.tourney-faq-list {
+  display: grid;
+  gap: 1rem;
+  max-width: 46rem;
+  margin: 0 auto;
+}
+
+.tourney-faq-item {
+  border-top: 1px solid var(--tourney-border);
+  padding-top: 1rem;
+}
+
+.tourney-faq-item:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.tourney-faq-item dt {
+  color: var(--tourney-text);
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.tourney-faq-item dd {
+  margin: 0.4rem 0 0;
+  color: var(--tourney-text-soft);
+  font-size: 0.96rem;
+  line-height: 1.6;
+}
+
 @media (max-width: 600px) {
   [data-tourney-state="results"] .tourney-hero { padding: 2rem 0; }
   #results { padding: 24px 12px 20px; }

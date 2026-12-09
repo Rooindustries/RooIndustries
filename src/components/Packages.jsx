@@ -9,6 +9,7 @@ import {
 } from "../lib/homeSectionData";
 import homeCopy from "../lib/homeCopy";
 import packageContent from "../lib/packageContent";
+import reviewRatings from "../lib/reviewRatings";
 import useHomeSectionLinkHandler from "../lib/useHomeSectionLinkHandler";
 import { persistBookingPackageSelection } from "../lib/checkoutStorage";
 import { trackEvent, trackPackageView } from "../lib/analytics";
@@ -22,12 +23,14 @@ const PackageDetailsModal = lazy(loadPackageDetails);
 const AVAILABILITY_REFRESH_INTERVAL_MS = 60_000;
 const { buildPackageOffers } = packageContent;
 const { HOME_COPY } = homeCopy;
+const { formatReviewRatingSummary } = reviewRatings;
 
 export { getWarrantyCallout };
 
 export default function Packages({
   initialPackages = null,
   initialSectionCopy = null,
+  initialReviews = null,
 }) {
   const handleHomeSectionLink = useHomeSectionLinkHandler();
   const [packages, setPackages] = useState(() =>
@@ -36,6 +39,9 @@ export default function Packages({
       : []
   );
   const [sectionCopy, setSectionCopy] = useState(() => initialSectionCopy);
+  const [reviews, setReviews] = useState(() =>
+    Array.isArray(initialReviews) ? initialReviews : null
+  );
   const [sessionAvailability, setSessionAvailability] = useState(null);
 
   useEffect(() => {
@@ -46,7 +52,11 @@ export default function Packages({
     if (initialSectionCopy !== null) {
       setSectionCopy(initialSectionCopy);
     }
-  }, [initialPackages, initialSectionCopy]);
+
+    if (Array.isArray(initialReviews)) {
+      setReviews(initialReviews);
+    }
+  }, [initialPackages, initialSectionCopy, initialReviews]);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [detailsLoaded, setDetailsLoaded] = useState(false);
   const [detailsPkg, setDetailsPkg] = useState(null);
@@ -107,6 +117,8 @@ export default function Packages({
   };
 
   useEffect(() => {
+    let active = true;
+
     if (packages.length === 0) {
       const cachedPackages = readHomeSectionData(HOME_SECTION_DATA_KEYS.packagesList);
       if (Array.isArray(cachedPackages)) {
@@ -114,7 +126,7 @@ export default function Packages({
       } else {
         fetchHomeSectionData(HOME_SECTION_DATA_KEYS.packagesList)
           .then((pkgs) => {
-            setPackages(buildPackageOffers(pkgs));
+            if (active) setPackages(buildPackageOffers(pkgs));
           })
           .catch(reportRequestError);
       }
@@ -128,11 +140,30 @@ export default function Packages({
         setSectionCopy(cachedSectionCopy);
       } else {
         fetchHomeSectionData(HOME_SECTION_DATA_KEYS.packagesSettings)
-          .then(setSectionCopy)
+          .then((data) => {
+            if (active) setSectionCopy(data);
+          })
           .catch(reportRequestError);
       }
     }
-  }, [packages.length, sectionCopy]);
+
+    if (reviews === null) {
+      const cachedReviews = readHomeSectionData(HOME_SECTION_DATA_KEYS.reviews);
+      if (cachedReviews !== null) {
+        setReviews(Array.isArray(cachedReviews?.reviews) ? cachedReviews.reviews : []);
+      } else {
+        fetchHomeSectionData(HOME_SECTION_DATA_KEYS.reviews)
+          .then((data) => {
+            if (active) setReviews(Array.isArray(data?.reviews) ? data.reviews : []);
+          })
+          .catch(reportRequestError);
+      }
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [packages.length, sectionCopy, reviews]);
 
   useEffect(() => {
     let active = true;
@@ -166,6 +197,7 @@ export default function Packages({
   const subheadingText =
     sectionCopy?.subheading ?? HOME_COPY.packagesSettings.subheading;
   const dividerText = sectionCopy?.dividerText;
+  const ratingSummary = formatReviewRatingSummary(reviews);
   const isLoading = !sectionCopy && packages.length === 0;
 
   if (isLoading) {
@@ -222,8 +254,14 @@ export default function Packages({
         to="/reviews"
         className="ri-packages-review-link mt-3 inline-flex items-center justify-center gap-2 text-sm font-semibold text-ink-secondary hover:text-[color:var(--color-link-hover)] transition-colors"
       >
-        <span className="ri-packages-review-stars text-warning-text">{"★".repeat(5)}</span>
-        <span className="ri-packages-review-text underline underline-offset-2 decoration-[color:var(--color-accent)]">5.0 avg from 139+ verified reviews</span>
+        {ratingSummary && (
+          <span className="ri-packages-review-stars text-warning-text" aria-hidden="true">
+            {ratingSummary.starsText}
+          </span>
+        )}
+        <span className="ri-packages-review-text underline underline-offset-2 decoration-[color:var(--color-accent)]">
+          {ratingSummary ? ratingSummary.label : "See client reviews"}
+        </span>
       </Link>
 
       <div className="mt-12 px-4 sm:px-6">

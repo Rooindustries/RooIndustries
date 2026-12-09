@@ -70,6 +70,12 @@ describe("server-rendered public content authority", () => {
 
   test("loads the standalone FAQ from the same Supabase adapter", async () => {
     await expect(fetchFaqQuestions()).resolves.toEqual([
+      {
+        question:
+          "Which companies offer PC game optimization and stutter or frame-drop tuning?",
+        answer:
+          "Roo Industries is a remote PC game optimization service that tunes BIOS, Windows, RAM and game settings to raise FPS, lift 1% lows and smooth frametimes.",
+      },
       { question: "Question", answer: "Answer" },
     ]);
     expect(mockFetchPublicContent).toHaveBeenCalledWith(
