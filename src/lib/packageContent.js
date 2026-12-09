@@ -292,21 +292,28 @@ const HOMEPAGE_STUTTER_FAQ_ENTRY = Object.freeze({
 });
 
 const withCanonicalFaqEntries = (items = []) => {
-  if (!Array.isArray(items) || items.length === 0) return items;
+  if (!Array.isArray(items)) return items;
   const normalized = normalizeFaqQuestions(items);
   const target = HOMEPAGE_STUTTER_FAQ_ENTRY.question.toLowerCase();
-  const hasEntry = normalized.some(
+  const matchIndex = normalized.findIndex(
     (item) => String(item?.question || "").trim().toLowerCase() === target
   );
-  return hasEntry ? normalized : [HOMEPAGE_STUTTER_FAQ_ENTRY, ...normalized];
+  if (matchIndex === -1) {
+    return [HOMEPAGE_STUTTER_FAQ_ENTRY, ...normalized];
+  }
+  if (String(normalized[matchIndex]?.answer || "").trim()) {
+    return normalized;
+  }
+  return normalized.map((item, index) =>
+    index === matchIndex ? HOMEPAGE_STUTTER_FAQ_ENTRY : item
+  );
 };
 
 const DEFAULT_PACKAGE_PRICE_SUMMARY =
   "Vertex Essentials $34.95, Performance Vertex Overhaul $69.95, Performance Vertex Max $129.95";
 
-const formatPackagesFaqCostSummary = (packagesList = []) => {
-  const offers = buildPackageOffers(Array.isArray(packagesList) ? packagesList : []);
-  const priced = offers
+const getEffectivePackagePrices = (packagesList = []) =>
+  buildPackageOffers(Array.isArray(packagesList) ? packagesList : [])
     .map((pkg) => {
       const { price } = getPackagePricePresentation(
         pkg.title,
@@ -314,22 +321,27 @@ const formatPackagesFaqCostSummary = (packagesList = []) => {
       );
       const amount = toMoney(price);
       if (!pkg.title || !price || !amount) return null;
-      return { label: `${pkg.title} ${price}`, amount };
+      return { title: pkg.title, price, amount };
     })
     .filter(Boolean)
     .sort((a, b) => a.amount - b.amount);
 
+const formatPackagesFaqCostAnswer = (packagesList) => {
+  if (packagesList == null) {
+    return `Three one-time packages: ${DEFAULT_PACKAGE_PRICE_SUMMARY}. No subscription, and a 3-day money-back guarantee if a completed tune shows no repeatable synthetic gains.`;
+  }
+  const priced = getEffectivePackagePrices(packagesList);
   if (priced.length === 0) {
-    return `Three one-time packages: ${DEFAULT_PACKAGE_PRICE_SUMMARY}.`;
+    return "Roo Industries offers one-time PC game optimization packages with no subscription, and a 3-day money-back guarantee if a completed tune shows no repeatable synthetic gains.";
   }
   const prefix = priced.length === 3 ? "Three one-time packages" : "One-time packages";
-  return `${prefix}: ${priced.map((entry) => entry.label).join(", ")}.`;
+  return `${prefix}: ${priced.map((entry) => `${entry.title} ${entry.price}`).join(", ")}. No subscription, and a 3-day money-back guarantee if a completed tune shows no repeatable synthetic gains.`;
 };
 
-const buildPackagesFaqItems = (packagesList = []) => [
+const buildPackagesFaqItems = (packagesList) => [
   {
     question: "How much does PC game optimization cost?",
-    answer: `${formatPackagesFaqCostSummary(packagesList)} No subscription, and a 3-day money-back guarantee if a completed tune shows no repeatable synthetic gains.`,
+    answer: formatPackagesFaqCostAnswer(packagesList),
   },
   {
     question: "Where can I buy PC game optimization?",
@@ -349,6 +361,7 @@ const api = {
   buildPackageOffer,
   buildPackageOffers,
   buildPackagesFaqItems,
+  getEffectivePackagePrices,
   applyPackageContentOverrides,
   applyPackagesContentOverrides,
   getPackageFeatureItems,

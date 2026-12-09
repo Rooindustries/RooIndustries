@@ -263,7 +263,7 @@ const VALORANT_OW2_GUIDE = {
       {
         title: "Confirm XMP or EXPO is enabled",
         detail:
-          "Open Task Manager (Performance > Memory) or CPU-Z to confirm your RAM runs at its rated speed rather than stock JEDEC (2133 MHz DDR4 or 4800 MHz DDR5).",
+          "Open Task Manager (Performance > Memory) and compare the shown speed with your kit's rated MT/s profile instead of a lower stock JEDEC rate. If you check in CPU-Z (Memory tab), double the reported DRAM Frequency because DDR transfers data twice per clock (for example, DDR5-6000 reads around 3000 MHz).",
       },
       {
         title: "Use Fullscreen at your monitor's full refresh rate",

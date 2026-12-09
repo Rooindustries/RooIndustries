@@ -1,6 +1,6 @@
 const { NOINDEX_ROUTES } = require("./routes");
 const { HOME_COPY } = require("./homeCopy");
-const { buildPackageOffers } = require("./packageContent");
+const { buildPackageOffers, getEffectivePackagePrices } = require("./packageContent");
 const { getPackagePricePresentation, toMoney } = require("./packagePricing");
 const { summarizeReviewRatings } = require("./reviewRatings");
 
@@ -301,6 +301,29 @@ function getMetadataForPath(pathname) {
   });
 }
 
+function buildPackagesMetaDescription(packagesList) {
+  if (packagesList == null) return routeMeta["/packages"].description;
+  const prices = getEffectivePackagePrices(packagesList).map((entry) => entry.price);
+  if (prices.length === 0) {
+    return "Roo Industries remote PC game optimization is billed one-time with no subscription. Buy directly on this page: book, send your specs, pay, and get session details by email.";
+  }
+  const priceText =
+    prices.length === 1
+      ? prices[0]
+      : `${prices.slice(0, -1).join(", ")} or ${prices[prices.length - 1]}`;
+  return `Roo Industries remote PC game optimization costs ${priceText}, one-time with no subscription. Buy directly on this page: book, send your specs, pay, and get session details by email.`;
+}
+
+function buildPackagesMetadata(packagesList) {
+  const entry = routeMeta["/packages"];
+  return buildMetadata({
+    pathname: "/packages",
+    title: entry.title,
+    description: buildPackagesMetaDescription(packagesList),
+    noindex: entry.noindex,
+  });
+}
+
 const buildOrganizationJsonLd = () => ({
   "@context": "https://schema.org",
   "@type": "Organization",
@@ -476,6 +499,8 @@ module.exports = {
   normalizePath,
   resolveCanonical,
   buildMetadata,
+  buildPackagesMetaDescription,
+  buildPackagesMetadata,
   getMetadataForPath,
   buildOrganizationJsonLd,
   buildHomePageJsonLd,

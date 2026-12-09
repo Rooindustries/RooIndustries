@@ -40,7 +40,7 @@ export default function Packages({ initialData = null }) {
     };
   }, [initialData?.packagesList]);
 
-  const faqItems = buildPackagesFaqItems(packagesList || []);
+  const faqItems = buildPackagesFaqItems(packagesList);
 
   return (
     <>

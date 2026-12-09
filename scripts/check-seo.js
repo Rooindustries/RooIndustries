@@ -321,7 +321,7 @@ if (!bodyMatch) {
     .createHash("sha256")
     .update(bodyMatch[1], "utf8")
     .digest("hex");
-  if (bodyHash !== "54f539cc90b856c65c85f34bdce45aeb3074c9b562afc02bd50b6f8f61855e01") {
+  if (bodyHash !== "b3b919abb8792b726432325ce0ad351856aecf32ee3c877790c2220d9f9c551d") {
     errors.push("BIOSGuide body content changed unexpectedly.");
   }
 }

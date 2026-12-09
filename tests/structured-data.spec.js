@@ -278,6 +278,11 @@ test("/packages and /tourney FAQPage JSON-LD match visible Q&A without JavaScrip
     })));
     expect(visible.length, route).toBe(3);
     expect(faq.mainEntity.map(item => ({ question: item.name, answer: item.acceptedAnswer.text }))).toEqual(visible);
+    if (route === "/packages") {
+      const description = await page.locator('meta[name="description"]').getAttribute("content");
+      const cardPrices = await page.locator(".ri-package-card .ri-price-current").allTextContents();
+      for (const price of cardPrices) expect(description).toContain(price.trim());
+    }
   }
 });
 

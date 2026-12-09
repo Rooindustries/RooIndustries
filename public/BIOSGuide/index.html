@@ -1133,7 +1133,7 @@ p {
         <ul class="summary-list">
             <li><strong>RAM speed (XMP / EXPO):</strong> Enable your memory kit's rated profile instead of stock JEDEC speed in <a class="guide-anchor-link" href="#xmp-expo">Part 5: XMP &amp; EXPO</a> (ASUS, MSI, Gigabyte, and ASRock).</li>
             <li><strong>AMD CPU boost (PBO):</strong> Enable Precision Boost Overdrive with adequate cooling in <a class="guide-anchor-link" href="#pbo">Part 6: PBO</a>.</li>
-            <li><strong>GPU VRAM access (ReBAR / SAM):</strong> Verify Above 4G Decoding and <a class="guide-anchor-link" href="#rebar">Resizable BAR / Smart Access Memory</a> are enabled with CSM disabled.</li>
+            <li><strong>GPU VRAM access (ReBAR / SAM):</strong> On supported UEFI systems (GPT boot drive, not legacy BIOS/MBR), verify Above 4G Decoding and <a class="guide-anchor-link" href="#rebar">Resizable BAR / Smart Access Memory</a> are enabled (requires CSM disabled; confirm UEFI boot mode before changing CSM).</li>
             <li><strong>Startup access:</strong> Leave <a class="guide-anchor-link" href="#fast-boot">Fast Boot</a> disabled while tuning and check <a class="guide-anchor-link" href="#setup-prompt-timeout">Setup Prompt Timeout</a> so you do not miss the BIOS key window.</li>
             <li><strong>Thermals:</strong> Set balanced <a class="guide-anchor-link" href="#fan-curves">Fan Curves</a> so your CPU and case stay cool under gaming load.</li>
         </ul>
@@ -2265,7 +2265,7 @@ p {
         <p>Most recent systems have this enabled by default. To verify:<br/>
         <strong>1.</strong> In BIOS, search for "Above 4G Decoding" — should be Enabled<br/>
         <strong>2.</strong> Search for "Resizable BAR" or "Re-Size BAR Support" — should be Enabled<br/>
-        <strong>3.</strong> CSM (Compatibility Support Module) must be Disabled</p>
+        <strong>3.</strong> On supported UEFI/GPT Windows installs, CSM (Compatibility Support Module) must be Disabled (confirm Windows boots in UEFI mode first, because disabling CSM on a legacy MBR install can prevent Windows from booting)</p>
     </div>
     
     <h3 id="fast-boot">Fast Boot</h3>
