@@ -1,12 +1,7 @@
 const packagePricing = require("./packagePricing");
 
 const WINDOWS_REOPTIMIZATION_LABEL = "Windows reoptimization every 6 months";
-const {
-  applyPackagePricing,
-  getPackagePricePresentation,
-  isTopPackageTitle,
-  toMoney,
-} = packagePricing;
+const { applyPackagePricing, isTopPackageTitle } = packagePricing;
 
 const ESSENTIALS_TITLE_PATTERN = /^vertex essentials$/i;
 const OVERHAUL_TITLE_PATTERN = /^performance vertex overhaul$/i;
@@ -309,59 +304,12 @@ const withCanonicalFaqEntries = (items = []) => {
   );
 };
 
-const DEFAULT_PACKAGE_PRICE_SUMMARY =
-  "Vertex Essentials $34.95, Performance Vertex Overhaul $69.95, Performance Vertex Max $129.95";
-
-const getEffectivePackagePrices = (packagesList = []) =>
-  buildPackageOffers(Array.isArray(packagesList) ? packagesList : [])
-    .map((pkg) => {
-      const { price } = getPackagePricePresentation(
-        pkg.title,
-        pkg.price || pkg.compareAtPrice || pkg.originalPrice
-      );
-      const amount = toMoney(price);
-      if (!pkg.title || !price || !amount) return null;
-      return { title: pkg.title, price, amount };
-    })
-    .filter(Boolean)
-    .sort((a, b) => a.amount - b.amount);
-
-const formatPackagesFaqCostAnswer = (packagesList) => {
-  if (packagesList == null) {
-    return `Three one-time packages: ${DEFAULT_PACKAGE_PRICE_SUMMARY}. No subscription, and a 3-day money-back guarantee if a completed tune shows no repeatable synthetic gains.`;
-  }
-  const priced = getEffectivePackagePrices(packagesList);
-  if (priced.length === 0) {
-    return "Roo Industries offers one-time PC game optimization packages with no subscription, and a 3-day money-back guarantee if a completed tune shows no repeatable synthetic gains.";
-  }
-  const prefix = priced.length === 3 ? "Three one-time packages" : "One-time packages";
-  return `${prefix}: ${priced.map((entry) => `${entry.title} ${entry.price}`).join(", ")}. No subscription, and a 3-day money-back guarantee if a completed tune shows no repeatable synthetic gains.`;
-};
-
-const buildPackagesFaqItems = (packagesList) => [
-  {
-    question: "How much does PC game optimization cost?",
-    answer: formatPackagesFaqCostAnswer(packagesList),
-  },
-  {
-    question: "Where can I buy PC game optimization?",
-    answer:
-      "Directly from Roo Industries on /packages: Book Now, send your specs, pay, and get session details by email. Sessions are fully remote.",
-  },
-  {
-    question: "What is a Roo Industries package?",
-    answer: `A remote tuning session covering Windows, BIOS and game settings, plus CPU/GPU/RAM on higher tiers. Vertex Essentials and Performance Vertex Overhaul include a 90-day warranty. Performance Vertex Max adds deeper hardware and home network tuning, a lifetime warranty, and ${WINDOWS_REOPTIMIZATION_LABEL}.`,
-  },
-];
-
 const api = {
   WINDOWS_REOPTIMIZATION_LABEL,
   HOMEPAGE_STUTTER_FAQ_ENTRY,
   PACKAGE_CONTENT_OVERRIDES,
   buildPackageOffer,
   buildPackageOffers,
-  buildPackagesFaqItems,
-  getEffectivePackagePrices,
   applyPackageContentOverrides,
   applyPackagesContentOverrides,
   getPackageFeatureItems,

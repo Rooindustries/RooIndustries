@@ -1,6 +1,7 @@
 const { NOINDEX_ROUTES } = require("./routes");
 const { HOME_COPY } = require("./homeCopy");
-const { buildPackageOffers, getEffectivePackagePrices } = require("./packageContent");
+const { buildPackageOffers } = require("./packageContent");
+const { getEffectivePackagePrices } = require("./packagesFaq");
 const { getPackagePricePresentation, toMoney } = require("./packagePricing");
 const { summarizeReviewRatings } = require("./reviewRatings");
 
@@ -302,7 +303,6 @@ function getMetadataForPath(pathname) {
 }
 
 function buildPackagesMetaDescription(packagesList) {
-  if (packagesList == null) return routeMeta["/packages"].description;
   const prices = getEffectivePackagePrices(packagesList).map((entry) => entry.price);
   if (prices.length === 0) {
     return "Roo Industries remote PC game optimization is billed one-time with no subscription. Buy directly on this page: book, send your specs, pay, and get session details by email.";

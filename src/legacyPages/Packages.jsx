@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import Footer from "../components/Footer";
 import PackagesComp from "../components/Packages";
-import packageContent from "../lib/packageContent";
+import packagesFaq from "../lib/packagesFaq";
 import {
   fetchHomeSectionData,
   HOME_SECTION_DATA_KEYS,
@@ -9,7 +9,7 @@ import {
 } from "../lib/homeSectionData";
 import { reportRequestError } from "../lib/clientRequest";
 
-const { buildPackagesFaqItems } = packageContent;
+const { buildPackagesFaqItems } = packagesFaq;
 
 export default function Packages({ initialData = null }) {
   const [packagesList, setPackagesList] = useState(() =>

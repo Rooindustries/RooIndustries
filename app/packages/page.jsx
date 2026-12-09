@@ -4,7 +4,7 @@ import RouteRenderer from "@/src/next/RouteRenderer";
 import JsonLd from "@/src/next/JsonLd";
 import seo from "@/src/lib/seo";
 import { applyHomeSectionCopyOverride } from "@/src/lib/homeCopy";
-import { buildPackagesFaqItems } from "@/src/lib/packageContent";
+import { buildPackagesFaqItems } from "@/src/lib/packagesFaq";
 import contentServer from "@/src/lib/contentServer";
 
 export const dynamic = "force-static";
