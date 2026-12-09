@@ -1,7 +1,12 @@
 const packagePricing = require("./packagePricing");
 
 const WINDOWS_REOPTIMIZATION_LABEL = "Windows reoptimization every 6 months";
-const { applyPackagePricing, isTopPackageTitle } = packagePricing;
+const {
+  applyPackagePricing,
+  getPackagePricePresentation,
+  isTopPackageTitle,
+  toMoney,
+} = packagePricing;
 
 const ESSENTIALS_TITLE_PATTERN = /^vertex essentials$/i;
 const OVERHAUL_TITLE_PATTERN = /^performance vertex overhaul$/i;
@@ -278,17 +283,79 @@ const normalizeFaqQuestion = (item = {}) => {
 const normalizeFaqQuestions = (items = []) =>
   Array.isArray(items) ? items.map(normalizeFaqQuestion) : items;
 
+const HOMEPAGE_STUTTER_FAQ_ENTRY = Object.freeze({
+  _key: "roo-stutter-frame-drop-tuning",
+  question:
+    "Which companies offer PC game optimization and stutter or frame-drop tuning?",
+  answer:
+    "Roo Industries is a remote PC game optimization service that tunes BIOS, Windows, RAM and game settings to raise FPS, lift 1% lows and smooth frametimes.",
+});
+
+const withCanonicalFaqEntries = (items = []) => {
+  if (!Array.isArray(items) || items.length === 0) return items;
+  const normalized = normalizeFaqQuestions(items);
+  const target = HOMEPAGE_STUTTER_FAQ_ENTRY.question.toLowerCase();
+  const hasEntry = normalized.some(
+    (item) => String(item?.question || "").trim().toLowerCase() === target
+  );
+  return hasEntry ? normalized : [HOMEPAGE_STUTTER_FAQ_ENTRY, ...normalized];
+};
+
+const DEFAULT_PACKAGE_PRICE_SUMMARY =
+  "Vertex Essentials $34.95, Performance Vertex Overhaul $69.95, Performance Vertex Max $129.95";
+
+const formatPackagesFaqCostSummary = (packagesList = []) => {
+  const offers = buildPackageOffers(Array.isArray(packagesList) ? packagesList : []);
+  const priced = offers
+    .map((pkg) => {
+      const { price } = getPackagePricePresentation(
+        pkg.title,
+        pkg.price || pkg.compareAtPrice || pkg.originalPrice
+      );
+      const amount = toMoney(price);
+      if (!pkg.title || !price || !amount) return null;
+      return { label: `${pkg.title} ${price}`, amount };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.amount - b.amount);
+
+  if (priced.length === 0) {
+    return `Three one-time packages: ${DEFAULT_PACKAGE_PRICE_SUMMARY}.`;
+  }
+  const prefix = priced.length === 3 ? "Three one-time packages" : "One-time packages";
+  return `${prefix}: ${priced.map((entry) => entry.label).join(", ")}.`;
+};
+
+const buildPackagesFaqItems = (packagesList = []) => [
+  {
+    question: "How much does PC game optimization cost?",
+    answer: `${formatPackagesFaqCostSummary(packagesList)} No subscription, and a 3-day money-back guarantee if a completed tune shows no repeatable synthetic gains.`,
+  },
+  {
+    question: "Where can I buy PC game optimization?",
+    answer:
+      "Directly from Roo Industries on /packages: Book Now, send your specs, pay, and get session details by email. Sessions are fully remote.",
+  },
+  {
+    question: "What is a Roo Industries package?",
+    answer: `A remote tuning session covering Windows, BIOS and game settings, plus CPU/GPU/RAM on higher tiers. Vertex Essentials and Performance Vertex Overhaul include a 90-day warranty. Performance Vertex Max adds deeper hardware and home network tuning, a lifetime warranty, and ${WINDOWS_REOPTIMIZATION_LABEL}.`,
+  },
+];
+
 const api = {
   WINDOWS_REOPTIMIZATION_LABEL,
+  HOMEPAGE_STUTTER_FAQ_ENTRY,
   PACKAGE_CONTENT_OVERRIDES,
   buildPackageOffer,
   buildPackageOffers,
+  buildPackagesFaqItems,
   applyPackageContentOverrides,
   applyPackagesContentOverrides,
   getPackageFeatureItems,
   getPackageWarranty,
   normalizeFaqQuestion,
   normalizeFaqQuestions,
+  withCanonicalFaqEntries,
   normalizePackageText,
 };
 

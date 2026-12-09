@@ -41,12 +41,22 @@ const waitForPages = async (request, texts) => {
 test.beforeAll(async ({ request, baseURL }) => {
   await control(request, baseURL, { patch: { _id: "tooling-hero", ...legacyHero(400) } });
   await control(request, baseURL, { patch: { _id: "tooling-proReviewsCarousel", reviews } });
-  await waitForPages(request, { "/": "Claim review 0", "/booking": "Why Pay $400 For RAM?", "/payment": "Why Pay $400 For RAM?" });
+  await waitForPages(request, {
+    "/": "Claim review 0",
+    "/packages": "3.0 avg from 5 verified reviews",
+    "/booking": "Why Pay $400 For RAM?",
+    "/payment": "Why Pay $400 For RAM?",
+  });
 });
 
 test.afterAll(async ({ request, baseURL }) => {
   await control(request, baseURL, { reset: true });
-  await waitForPages(request, { "/": "Fixture Hero Heading One", "/booking": "Fixture Hero Heading One", "/payment": "Fixture Hero Heading One" });
+  await waitForPages(request, {
+    "/": "Fixture Hero Heading One",
+    "/packages": "4.0 avg from 7 verified reviews",
+    "/booking": "Fixture Hero Heading One",
+    "/payment": "Fixture Hero Heading One",
+  });
 });
 
 test.beforeEach(async ({ context, baseURL }) => {
@@ -69,8 +79,8 @@ const checkHero = async (page) => {
 
 const checkReviewLink = async (page) => {
   const link = page.locator(".ri-packages-review-link");
-  await claim(link.locator(".ri-packages-review-stars")).toHaveText("★★★★★");
-  await claim(link.locator(".ri-packages-review-text")).toHaveText("5.0 avg from 139+ verified reviews");
+  await claim(link.locator(".ri-packages-review-stars")).toHaveText("★★★☆☆");
+  await claim(link.locator(".ri-packages-review-text")).toHaveText("3.0 avg from 5 verified reviews");
   await claim(link).toHaveAttribute("href", "/reviews");
 };
 

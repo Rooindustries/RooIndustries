@@ -6,6 +6,7 @@ import {
   GuideFaqRail,
   GuideHeader,
   GuidePackagesRail,
+  GuideStepsRail,
   GuideTwoColumnFit,
 } from "./GuideArticleLayout";
 import { getPublicContent } from "../lib/publicContentClient";
@@ -86,6 +87,17 @@ export default function GuideArticlePage({
         left={{ title: guide.leftFitTitle, items: guide.leftFitItems }}
         right={{ title: guide.rightFitTitle, items: guide.rightFitItems }}
       />
+      {guide.stepsSection && (
+        <GuideStepsRail
+          id={guide.stepsSection.id}
+          title={guide.stepsSection.title}
+          intro={guide.stepsSection.intro}
+          steps={guide.stepsSection.steps}
+          closingText={guide.stepsSection.closingText}
+          closingLinkHref={guide.stepsSection.closingLinkHref}
+          closingLinkLabel={guide.stepsSection.closingLinkLabel}
+        />
+      )}
       <GuidePackagesRail
         title={guide.packagesHeading}
         intro={guide.packagesIntro}

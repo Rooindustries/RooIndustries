@@ -18,10 +18,16 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       if (route === "/faq") {
         await expect(page.getByText(/^Page \d+ of \d+$/)).toHaveCount(0);
         await expect(page.getByRole("button", { name: "Synthetic local question 12", exact: true })).toHaveCount(1);
-        await expect(regions).toHaveCount(13);
+        await expect(regions).toHaveCount(14);
       } else {
         await expect(regions).toHaveCount(10);
       }
+      await expect(
+        page.getByRole("button", {
+          name: "Which companies offer PC game optimization and stutter or frame-drop tuning?",
+          exact: true,
+        })
+      ).toHaveCount(1);
       const collapsed = await regions.evaluateAll(items => items.map(item => ({
         id: item.id,
         text: item.textContent.trim(),

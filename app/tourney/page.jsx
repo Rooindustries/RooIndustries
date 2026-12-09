@@ -1,8 +1,9 @@
 import { Medal, Trophy } from "lucide-react";
 import { Section, TourneyShell } from "./TourneyShared";
 import PostHogStart from "../../src/next/PostHogStart";
+import JsonLd from "../../src/next/JsonLd";
 import seo from "../../src/lib/seo";
-import { tourneyResults as results } from "../../src/lib/tourneyResults";
+import { tourneyFaqItems, tourneyResults as results } from "../../src/lib/tourneyResults";
 import "./results.css";
 
 export const metadata = seo.getMetadataForPath("/tourney");
@@ -35,6 +36,7 @@ function PodiumFinish({ place, label, team, medal }) {
 export default function TourneyResultsPage() {
   return (
     <TourneyShell>
+      <JsonLd data={seo.buildFaqJsonLd(tourneyFaqItems, "/tourney")} />
       <PostHogStart />
       <section className="tourney-hero" aria-labelledby="tourney-title">
         <div>
@@ -61,6 +63,16 @@ export default function TourneyResultsPage() {
               <span>{results.runnerUp}</span>
             </div>
           </div>
+        </Section>
+        <Section id="faq" eyebrow="Tournament Q&A" title="Quick answers" wide>
+          <dl className="tourney-faq-list">
+            {tourneyFaqItems.map((item) => (
+              <div key={item.question} className="tourney-faq-item">
+                <dt>{item.question}</dt>
+                <dd>{item.answer}</dd>
+              </div>
+            ))}
+          </dl>
         </Section>
         <Section id="next" eyebrow="The next tournament" title="Stay Tuned." wide>
           <p>Keep an eye out for what comes next.</p>
