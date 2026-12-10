@@ -31,7 +31,7 @@ const minimumProperties = {
   Service: ["name"],
   OfferCatalog: ["name", "itemListElement"],
   Offer: ["itemOffered", "price", "priceCurrency", "url"],
-  AggregateRating: ["itemReviewed", "ratingValue", "ratingCount", "bestRating", "worstRating"],
+  AggregateRating: ["itemReviewed", "ratingValue", "ratingCount", "reviewCount", "bestRating", "worstRating"],
   FAQPage: ["mainEntity"],
   Question: ["name", "acceptedAnswer"],
   Answer: ["text"],
@@ -129,7 +129,7 @@ test("homepage markup advertises its displayed packages and no FAQ", async ({ pa
   expect(webpage.headline).toBe(normalize(await page.locator("h1").first().innerText()));
 });
 
-test("homepage rating matches the stars on the review cards it renders", async ({ page }, testInfo) => {
+test("homepage rating matches the stars on the review cards it renders", async ({ page, request }, testInfo) => {
   await page.goto("/");
   const all = nodes(await extract(page));
   const ratings = all.filter(node => node["@type"] === "AggregateRating");
@@ -139,15 +139,22 @@ test("homepage rating matches the stars on the review cards it renders", async (
   expect(rating.itemReviewed).toEqual({ "@id": service["@id"] });
   const stars = await page.locator('.ri-review-card[data-group-index="0"] [aria-label$="out of 5 stars"]')
     .evaluateAll(items => items.map(item => Number.parseInt(item.getAttribute("aria-label"), 10)));
+  const galleryResponse = await request.get("/api/content/reviews-gallery");
+  expect(galleryResponse.status()).toBe(200);
+  const galleryPayload = await galleryResponse.json();
+  const galleryCount = Array.isArray(galleryPayload?.data)
+    ? galleryPayload.data.filter(item => Boolean(item?.image?.asset)).length
+    : 0;
   expect(stars.length).toBeGreaterThan(1);
   expect(new Set(stars).size).toBeGreaterThan(1);
   expect(rating.ratingCount).toBe(stars.length);
+  expect(rating.reviewCount).toBe(stars.length + galleryCount);
   expect(rating.ratingValue).toBe(Math.round((stars.reduce((sum, value) => sum + value, 0) / stars.length) * 100) / 100);
   expect(rating.bestRating).toBe(5);
   expect(rating.worstRating).toBe(1);
   const formattedAverage = Number.isInteger(rating.ratingValue) ? rating.ratingValue.toFixed(1) : String(rating.ratingValue);
-  await expect(page.locator(".ri-packages-review-text")).toHaveText(`${formattedAverage} avg from ${rating.ratingCount} verified reviews`);
-  await attach(testInfo, "homepage-rating", { rating, stars });
+  await expect(page.locator(".ri-packages-review-text")).toHaveText(`${formattedAverage} avg from ${rating.reviewCount} verified reviews`);
+  await attach(testInfo, "homepage-rating", { rating, stars, galleryCount });
 });
 
 test.describe("home structured data during in-app navigation", () => {

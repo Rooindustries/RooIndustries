@@ -38,7 +38,7 @@ const CONTENT_QUERIES = Object.freeze({
 });
 
 const DOCUMENT_TYPES_BY_RESOURCE = Object.freeze({
-  reviews: ["proReviewsCarousel"],
+  reviews: ["proReviewsCarousel", "review"],
   about: ["about"],
   services: ["services"],
   "packages-list": ["package"],
