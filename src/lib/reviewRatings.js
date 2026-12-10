@@ -1,33 +1,15 @@
-const normalizeReviewSource = (input = [], explicitGalleryCount = 0) => {
-  if (input && typeof input === "object" && !Array.isArray(input)) {
-    return {
-      reviews: Array.isArray(input.reviews) ? input.reviews : [],
-      galleryCount:
-        Number.isInteger(input.galleryCount) && input.galleryCount >= 0
-          ? input.galleryCount
-          : 0,
-    };
-  }
-  return {
-    reviews: Array.isArray(input) ? input : [],
-    galleryCount:
-      Number.isInteger(explicitGalleryCount) && explicitGalleryCount >= 0
-        ? explicitGalleryCount
-        : 0,
-  };
-};
+const toCount = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
 
-const summarizeReviewRatings = (input = [], explicitGalleryCount = 0) => {
-  const { reviews, galleryCount } = normalizeReviewSource(
-    input,
-    explicitGalleryCount
-  );
-  const ratings = reviews
+const summarizeReviewRatings = (input = [], extraCount = 0) => {
+  const isObject = Boolean(input) && typeof input === "object" && !Array.isArray(input);
+  const reviews = isObject ? input.reviews : input;
+  const galleryCount = toCount(isObject ? input.galleryCount : extraCount);
+  const ratings = (Array.isArray(reviews) ? reviews : [])
     .map((review) => review?.rating)
     .filter((rating) => Number.isInteger(rating) && rating >= 1 && rating <= 5);
   if (!ratings.length) return null;
-  const total = ratings.reduce((sum, rating) => sum + rating, 0);
   const ratingCount = ratings.length;
+  const total = ratings.reduce((sum, rating) => sum + rating, 0);
   return {
     ratingValue: Math.round((total / ratingCount) * 100) / 100,
     ratingCount,
@@ -36,8 +18,8 @@ const summarizeReviewRatings = (input = [], explicitGalleryCount = 0) => {
   };
 };
 
-const formatReviewRatingSummary = (input = [], explicitGalleryCount = 0) => {
-  const summary = summarizeReviewRatings(input, explicitGalleryCount);
+const formatReviewRatingSummary = (input = [], extraCount = 0) => {
+  const summary = summarizeReviewRatings(input, extraCount);
   if (!summary) return null;
   const formattedAverage = Number.isInteger(summary.ratingValue)
     ? summary.ratingValue.toFixed(1)

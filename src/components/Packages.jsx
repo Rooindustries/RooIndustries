@@ -25,9 +25,7 @@ const { buildPackageOffers } = packageContent;
 const { HOME_COPY } = homeCopy;
 const { formatReviewRatingSummary } = reviewRatings;
 
-const hasInitialReviews = (value) =>
-  Array.isArray(value) ||
-  (Boolean(value) && typeof value === "object" && Array.isArray(value.reviews));
+const isReviewPayload = (value) => Array.isArray(value) || Array.isArray(value?.reviews);
 
 export { getWarrantyCallout };
 
@@ -44,7 +42,7 @@ export default function Packages({
   );
   const [sectionCopy, setSectionCopy] = useState(() => initialSectionCopy);
   const [reviews, setReviews] = useState(() =>
-    hasInitialReviews(initialReviews) ? initialReviews : null
+    isReviewPayload(initialReviews) ? initialReviews : null
   );
   const [sessionAvailability, setSessionAvailability] = useState(null);
 
@@ -57,7 +55,7 @@ export default function Packages({
       setSectionCopy(initialSectionCopy);
     }
 
-    if (hasInitialReviews(initialReviews)) {
+    if (isReviewPayload(initialReviews)) {
       setReviews(initialReviews);
     }
   }, [initialPackages, initialSectionCopy, initialReviews]);
@@ -158,7 +156,7 @@ export default function Packages({
       } else {
         fetchHomeSectionData(HOME_SECTION_DATA_KEYS.reviews)
           .then((data) => {
-            if (active) setReviews(data ?? { reviews: [], galleryCount: 0 });
+            if (active) setReviews(data || []);
           })
           .catch(reportRequestError);
       }
