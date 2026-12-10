@@ -1,7 +1,8 @@
 export const PUBLIC_CONTENT_QUERIES = Object.freeze({
   reviews: `*[_type == "proReviewsCarousel"][0]{
     _id,title,subtitle,
-    reviews[]{name,profession,game,optimizationResult,text,rating,pfp,isVip}
+    reviews[]{name,profession,game,optimizationResult,text,rating,pfp,isVip},
+    "galleryCount": count(*[_type == "review" && defined(image.asset)])
   }`,
   about: `*[_type == "about"][0]{
     recordTitle,recordBadgeText,recordSubtitle,recordButtonText,

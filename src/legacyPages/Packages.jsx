@@ -48,7 +48,11 @@ export default function Packages({ initialData = null }) {
       <PackagesComp
         initialPackages={initialData?.packagesList ?? null}
         initialSectionCopy={initialData?.packagesSettings ?? null}
-        initialReviews={initialData?.reviews ? (initialData.reviews.reviews || []) : null}
+        initialReviews={
+          initialData?.reviews && Array.isArray(initialData.reviews.reviews)
+            ? initialData.reviews
+            : null
+        }
       />
       <section
         id="packages-faq"
