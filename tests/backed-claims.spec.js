@@ -38,12 +38,32 @@ const waitForPages = async (request, texts) => {
   }
 };
 
+const galleryReviews = [
+  {
+    _id: "claim-gallery-review-1",
+    _type: "review",
+    alt: "Claim gallery review 1",
+    image: { _type: "image", asset: { _type: "reference", _ref: "image-benchmark-before" } },
+  },
+  {
+    _id: "claim-gallery-review-2",
+    _type: "review",
+    alt: "Claim gallery review 2",
+    image: { _type: "image", asset: { _type: "reference", _ref: "image-benchmark-after" } },
+  },
+  {
+    _id: "claim-gallery-review-missing-asset",
+    _type: "review",
+    alt: "Claim gallery review without image asset",
+  },
+];
+
 test.beforeAll(async ({ request, baseURL }) => {
   await control(request, baseURL, { patch: { _id: "tooling-hero", ...legacyHero(400) } });
-  await control(request, baseURL, { patch: { _id: "tooling-proReviewsCarousel", reviews } });
+  await control(request, baseURL, { patch: { _id: "tooling-proReviewsCarousel", reviews }, add: galleryReviews });
   await waitForPages(request, {
     "/": "Claim review 0",
-    "/packages": "3.0 avg from 5 verified reviews",
+    "/packages": "3.0 avg from 7 verified reviews",
     "/booking": "Why Pay $400 For RAM?",
     "/payment": "Why Pay $400 For RAM?",
   });
@@ -80,7 +100,7 @@ const checkHero = async (page) => {
 const checkReviewLink = async (page) => {
   const link = page.locator(".ri-packages-review-link");
   await claim(link.locator(".ri-packages-review-stars")).toHaveText("★★★☆☆");
-  await claim(link.locator(".ri-packages-review-text")).toHaveText("3.0 avg from 5 verified reviews");
+  await claim(link.locator(".ri-packages-review-text")).toHaveText("3.0 avg from 7 verified reviews");
   await claim(link).toHaveAttribute("href", "/reviews");
 };
 
@@ -109,7 +129,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         return value["@graph"] || [value];
       }));
       const aggregates = schemas.flatMap(node => node.aggregateRating ? [node.aggregateRating] : node["@type"] === "AggregateRating" ? [node] : []);
-      claim(aggregates).toEqual([expect.objectContaining({ ratingValue: 3, ratingCount: 5 })]);
+      claim(aggregates).toEqual([expect.objectContaining({ ratingValue: 3, ratingCount: 5, reviewCount: 7 })]);
       claim(schemas.find(node => node["@type"] === "WebPage")?.headline)
         .toBe("Why Pay $400 For RAM? Tune Yours For $99.95.");
       await checkReviewLink(page);

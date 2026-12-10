@@ -263,11 +263,7 @@ export async function createToolingContentFixture({ origin, artifact, apiRoutes 
       if (url.pathname === '/__content' && req.method === 'POST') {
         contentRevision += 1;
         if (body.reset === true) {
-          for (const id of changedContent) {
-            const index = documents.findIndex(value => value._id === id);
-            const initial = initialDocuments.find(value => value._id === id);
-            if (index >= 0 && initial) documents[index] = structuredClone(initial);
-          }
+          documents.splice(0, documents.length, ...structuredClone(initialDocuments));
           changedContent.clear();
           contentOutage = false;
           contentMissing = [];
@@ -286,6 +282,16 @@ export async function createToolingContentFixture({ origin, artifact, apiRoutes 
           if (index < 0 || Object.keys(body.patch).some(key => key.startsWith('_') && key !== '_id')) throw new Error('Invalid fixture content patch.');
           documents[index] = { ...documents[index], ...body.patch, _rev: `tooling-fixture-${++revision}` };
           changedContent.add(body.patch._id);
+        }
+        if (Array.isArray(body.add)) {
+          for (const item of body.add) {
+            if (!item || typeof item !== 'object' || !item._id || !item._type) throw new Error('Invalid fixture content document.');
+            const index = documents.findIndex(value => value._id === item._id);
+            const record = { ...document(item._type, item, item._id), _rev: `tooling-fixture-${++revision}` };
+            if (index >= 0) documents[index] = record;
+            else documents.push(record);
+            changedContent.add(item._id);
+          }
         }
         call.status = 200;
         json(res, 200, { outage: contentOutage, missing: contentMissing, changed: [...changedContent] });

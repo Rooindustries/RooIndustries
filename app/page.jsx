@@ -33,7 +33,7 @@ export default async function Page() {
         routeJsonLd={seo.buildHomePageJsonLd(
           homePageData?.hero,
           homePageData?.packagesList,
-          homePageData?.reviews?.reviews
+          homePageData?.reviews
         )}
       />
     </>

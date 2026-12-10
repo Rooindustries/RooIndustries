@@ -177,7 +177,7 @@ export default function Home({ initialData = null, heroHeadingTag = "h1" }) {
             <Packages
               initialPackages={initialData?.packagesList || null}
               initialSectionCopy={initialData?.packagesSettings || null}
-              initialReviews={initialData?.reviews ? (initialData.reviews.reviews || []) : null}
+              initialReviews={Array.isArray(initialData?.reviews?.reviews) ? initialData.reviews : null}
             />
           </div>
         </DeferredSection>

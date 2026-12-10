@@ -25,6 +25,8 @@ const { buildPackageOffers } = packageContent;
 const { HOME_COPY } = homeCopy;
 const { formatReviewRatingSummary } = reviewRatings;
 
+const isReviewPayload = (value) => Array.isArray(value) || Array.isArray(value?.reviews);
+
 export { getWarrantyCallout };
 
 export default function Packages({
@@ -40,7 +42,7 @@ export default function Packages({
   );
   const [sectionCopy, setSectionCopy] = useState(() => initialSectionCopy);
   const [reviews, setReviews] = useState(() =>
-    Array.isArray(initialReviews) ? initialReviews : null
+    isReviewPayload(initialReviews) ? initialReviews : null
   );
   const [sessionAvailability, setSessionAvailability] = useState(null);
 
@@ -53,7 +55,7 @@ export default function Packages({
       setSectionCopy(initialSectionCopy);
     }
 
-    if (Array.isArray(initialReviews)) {
+    if (isReviewPayload(initialReviews)) {
       setReviews(initialReviews);
     }
   }, [initialPackages, initialSectionCopy, initialReviews]);
@@ -150,11 +152,11 @@ export default function Packages({
     if (reviews === null) {
       const cachedReviews = readHomeSectionData(HOME_SECTION_DATA_KEYS.reviews);
       if (cachedReviews !== null) {
-        setReviews(Array.isArray(cachedReviews?.reviews) ? cachedReviews.reviews : []);
+        setReviews(cachedReviews);
       } else {
         fetchHomeSectionData(HOME_SECTION_DATA_KEYS.reviews)
           .then((data) => {
-            if (active) setReviews(Array.isArray(data?.reviews) ? data.reviews : []);
+            if (active) setReviews(data || []);
           })
           .catch(reportRequestError);
       }

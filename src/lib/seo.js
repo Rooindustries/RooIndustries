@@ -395,14 +395,15 @@ const buildServiceNode = (catalog) => ({
   ...(catalog ? { hasOfferCatalog: { "@id": catalog["@id"] } } : {}),
 });
 
-const buildReviewRating = (reviews = []) => {
-  const summary = summarizeReviewRatings(reviews);
+const buildReviewRating = (reviews = [], galleryCount = 0) => {
+  const summary = summarizeReviewRatings(reviews, galleryCount);
   if (!summary) return null;
   return {
     "@type": "AggregateRating",
     itemReviewed: { "@id": `${siteUrl}/#pc-game-optimization-service` },
     ratingValue: summary.ratingValue,
     ratingCount: summary.ratingCount,
+    reviewCount: summary.reviewCount,
     bestRating: 5,
     worstRating: 1,
   };
