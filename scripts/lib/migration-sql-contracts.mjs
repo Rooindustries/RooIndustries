@@ -13,9 +13,19 @@ export const grantRecipients = (statement) => {
   const match = String(statement || "").match(/\bto\s+([^;]+)\s*;$/i);
   if (!match) return [];
   return match[1]
+    .replace(/\s+with\s+grant\s+option\s*$/i, "")
     .split(",")
     .map((role) => role.trim().replace(/^"|"$/g, "").toLowerCase())
     .filter(Boolean);
+};
+
+export const hasBrowserGrantRecipient = (statement) => {
+  const recipients = grantRecipients(statement);
+  return (
+    recipients.includes("anon") ||
+    recipients.includes("authenticated") ||
+    recipients.includes("public")
+  );
 };
 
 export const hasBrowserDataGrant = (sql) => extractGrantStatements(sql).some(
@@ -23,8 +33,7 @@ export const hasBrowserDataGrant = (sql) => extractGrantStatements(sql).some(
     if (!/^grant\s+(?:select|insert|update|delete|all)(?:\s+privileges)?\b/i.test(statement)) {
       return false;
     }
-    const recipients = grantRecipients(statement);
-    return recipients.includes("anon") || recipients.includes("authenticated");
+    return hasBrowserGrantRecipient(statement);
   }
 );
 

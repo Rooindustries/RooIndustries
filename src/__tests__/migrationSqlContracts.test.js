@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   hasBoundedMigrationPrefix,
   hasBrowserDataGrant,
+  hasBrowserGrantRecipient,
   hasServiceRoleOnlyGrant,
 } from "../../scripts/lib/migration-sql-contracts.mjs";
 
@@ -20,12 +21,30 @@ describe("migration SQL release contracts", () => {
     )).toBe(false);
   });
 
-  test("detects browser roles anywhere in a data grant recipient list", () => {
+  test("detects browser roles and PUBLIC anywhere in a grant recipient list", () => {
     expect(hasBrowserDataGrant(
       "grant select on accounts.private_rows to service_role, authenticated;"
     )).toBe(true);
     expect(hasBrowserDataGrant(
+      "grant select on accounts.private_rows to service_role, PUBLIC;"
+    )).toBe(true);
+    expect(hasBrowserDataGrant(
+      "grant select on accounts.private_rows to anon with grant option;"
+    )).toBe(true);
+    expect(hasBrowserDataGrant(
       "grant execute on function public.private_rpc() to authenticated;"
+    )).toBe(false);
+    expect(hasBrowserGrantRecipient(
+      "GRANT EXECUTE ON FUNCTION public.private_rpc() TO service_role, PUBLIC;"
+    )).toBe(true);
+    expect(hasBrowserGrantRecipient(
+      "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO PUBLIC;"
+    )).toBe(true);
+    expect(hasBrowserGrantRecipient(
+      "GRANT EXECUTE ON FUNCTION public.private_rpc() TO anon WITH GRANT OPTION;"
+    )).toBe(true);
+    expect(hasBrowserGrantRecipient(
+      "GRANT EXECUTE ON FUNCTION public.private_rpc() TO service_role;"
     )).toBe(false);
   });
 

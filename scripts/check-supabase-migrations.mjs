@@ -6,8 +6,8 @@ import process from "node:process";
 import { retrySqlFailures } from "./lib/check-retry-sql.mjs";
 import {
   extractGrantStatements,
-  grantRecipients,
   hasBoundedMigrationPrefix,
+  hasBrowserGrantRecipient,
 } from "./lib/migration-sql-contracts.mjs";
 
 const migrationsDirectory = path.resolve(process.cwd(), "supabase/migrations");
@@ -46,17 +46,13 @@ for (const file of files) {
     failures.push(`Migration lacks bounded timeouts: ${file}`);
   }
   for (const statement of extractGrantStatements(sql)) {
-    const recipients = grantRecipients(statement);
-    const hasBrowserRole =
-      recipients.includes("anon") || recipients.includes("authenticated");
-    if (!hasBrowserRole) continue;
+    if (!hasBrowserGrantRecipient(statement)) continue;
     if (!allowedBrowserGrant.test(statement)) {
       failures.push(`Unexpected browser grant in ${file}: ${statement}`);
     }
   }
   for (const match of sql.matchAll(/(?:^|\n)\s*(alter\s+default\s+privileges\b[^;]*?\bgrant\b[^;]*;)/gim)) {
-    const recipients = grantRecipients(match[1].trim());
-    if (recipients.includes("anon") || recipients.includes("authenticated")) {
+    if (hasBrowserGrantRecipient(match[1].trim())) {
       failures.push(`Unexpected browser default-privilege grant in ${file}: ${match[1].trim()}`);
     }
   }
