@@ -630,6 +630,41 @@ describe("release runtime environment validation", () => {
     });
   });
 
+  describe("private R2 downloads", () => {
+    const entry = { storageBackend: "r2" };
+    const config = {
+      VERCEL_ENV: "production",
+      DOWNLOAD_CATALOG_JSON: validUtilitiesCatalog(entry),
+      DOWNLOAD_R2_ORIGIN: "https://roo-private-downloads.rooindustries.workers.dev",
+      DOWNLOAD_R2_SIGNING_SECRET: "r2-production-signing-secret-with-32-plus-chars",
+    };
+
+    test("accepts global and catalog R2 settings", () => {
+      expect(validate(config).status).toBe(0);
+      expect(
+        validate({
+          ...config,
+          DOWNLOAD_STORAGE_BACKEND: "r2",
+          DOWNLOAD_R2_ORIGIN: "",
+          DOWNLOAD_CATALOG_JSON: validUtilitiesCatalog({
+            storageBackend: "",
+            cdnOrigin: "https://downloads.rooindustries.com",
+          }),
+        }).status,
+      ).toBe(0);
+    });
+
+    test.each([
+      ["DOWNLOAD_R2_ORIGIN", "https://wrong.test"],
+      ["DOWNLOAD_R2_SIGNING_SECRET", "short-secret-value"],
+    ])("requires valid %s without printing secret values", (field, value) => {
+      const result = validate({ ...config, [field]: value });
+      expect(result.status).toBe(1);
+      expect(result.output).toContain(field);
+      expect(result.output).not.toMatch(/short-secret-value|r2-production-signing-secret/);
+    });
+  });
+
   test("accepts a production Supabase download without Blob credentials", () => {
     const result = validate({
       VERCEL_ENV: "production",

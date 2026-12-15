@@ -1,16 +1,16 @@
 import { createPrivateKey, sign } from "node:crypto";
 import { logSafeError } from "../safeErrorLog.js";
 import envValue from "../supabase/envValue.cjs";
-import { createS3Client, encodeObjectKey } from "./awsS3SigV4.js";
+import { createS3Client } from "./awsS3SigV4.js";
 import {
-  DEFAULT_DOWNLOAD_CONTENT_TYPE,
   hasMatchingDownloadBasename as canRedirectToSignedBlobDownload,
   isCloudFrontPath,
   normalizeCdnOrigin,
 } from "./downloadCatalog.js";
 import {
+  assertSignedDownloadHeaders,
+  encodeObjectKey,
   normalizeEtag,
-  safeHeaderFileName,
   signedDownloadTtlSeconds,
   unavailableDownloadError,
 } from "./downloadRedirect.js";
@@ -41,55 +41,8 @@ export const cloudFrontPrivateKey = (env) => {
   }
 };
 
-const matchesAttachment = (value, fileName) => {
-  const [type, ...params] = String(value || "").split(";").map((part) => part.trim());
-  if (type.toLowerCase() !== "attachment") return false;
-  let name;
-  let encoded;
-  for (const param of params) {
-    const plain = /^filename=(?:"([^"]+)"|([\w.-]+))$/i.exec(param);
-    const extended = /^filename\*=UTF-8''(.+)$/i.exec(param);
-    if (plain && name === undefined) {
-      name = plain[1] || plain[2];
-    } else if (extended && encoded === undefined) {
-      try {
-        encoded = decodeURIComponent(extended[1]);
-      } catch {
-        return false;
-      }
-    } else {
-      return false;
-    }
-  }
-  if (encoded === undefined) return name === fileName;
-  return encoded === fileName && (!name || name === safeHeaderFileName(fileName));
-};
-
-export const assertS3DownloadHeaders = (download, headers) => {
-  if (!headers?.get) throw unavailableDownloadError("DOWNLOAD_CLOUDFRONT_HEADERS_MISSING");
-  const length = headers.get("content-length");
-  if (!/^\d+$/.test(length) || Number(length) <= 0 || !Number.isSafeInteger(Number(length))) {
-    throw unavailableDownloadError("DOWNLOAD_CLOUDFRONT_SIZE_INVALID");
-  }
-  if (Number(length) !== download.sizeBytes) throw unavailableDownloadError("DOWNLOAD_CLOUDFRONT_SIZE_MISMATCH");
-
-  const etag = normalizeEtag(headers.get("etag"));
-  if (!etag.trim()) throw unavailableDownloadError("DOWNLOAD_CLOUDFRONT_ETAG_MISSING");
-  if (download.blobEtag && etag !== normalizeEtag(download.blobEtag)) {
-    throw unavailableDownloadError("DOWNLOAD_CLOUDFRONT_ETAG_MISMATCH");
-  }
-  const mediaType = (value) => String(value || "").split(";", 1)[0].trim().toLowerCase();
-  if (mediaType(headers.get("content-type")) !== mediaType(download.contentType || DEFAULT_DOWNLOAD_CONTENT_TYPE)) {
-    throw unavailableDownloadError("DOWNLOAD_CLOUDFRONT_CONTENT_TYPE_MISMATCH");
-  }
-  const digest = headers.get("x-amz-meta-sha256")?.toLowerCase();
-  if (!digest) throw unavailableDownloadError("DOWNLOAD_CLOUDFRONT_SHA256_MISSING");
-  if (digest !== download.sha256) throw unavailableDownloadError("DOWNLOAD_CLOUDFRONT_SHA256_MISMATCH");
-  if (!matchesAttachment(headers.get("content-disposition"), download.fileName)) {
-    throw unavailableDownloadError("DOWNLOAD_CLOUDFRONT_DISPOSITION_MISMATCH");
-  }
-  return etag;
-};
+export const assertS3DownloadHeaders = (download, headers) =>
+  assertSignedDownloadHeaders(download, headers, "DOWNLOAD_CLOUDFRONT");
 
 export const verifyCloudFrontDownloadMetadata = async (download, options = {}) => {
   const pathname = download?.blobPath;

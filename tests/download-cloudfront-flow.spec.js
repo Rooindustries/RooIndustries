@@ -82,6 +82,74 @@ test("a paid booking downloads the signed ZIP and can resume it after the gate c
   expect((await page.request.get(tampered.href, { maxRedirects: 0 })).status()).toBe(403);
 });
 
+test("turbo multi-stream download writes the verified ZIP through File System Access API and clears the gate cookie", async ({
+  page, context, baseURL,
+}) => {
+  const edge = apiFixture.apiFixtureOrigin(baseURL);
+  const expectedBytes = singleFileZip();
+  await page.addInitScript(() => {
+    window.__turboCapture = { writes: [], closed: false, aborted: false };
+    window.showSaveFilePicker = async (opts) => {
+      window.__turboCapture.suggestedName = opts?.suggestedName || "";
+      return {
+        async createWritable() {
+          return {
+            async write({ position, data }) {
+              window.__turboCapture.writes.push({
+                position,
+                bytes: Array.from(new Uint8Array(data)),
+              });
+            },
+            async close() {
+              window.__turboCapture.closed = true;
+            },
+            async abort() {
+              window.__turboCapture.aborted = true;
+            },
+          };
+        },
+      };
+    };
+  });
+  await page.goto("/downloads/utilities");
+  await declineCookies(page);
+
+  await page.route("**/api/downloads/file", async (route) => {
+    expect(route.request().headers()["x-roo-download-mode"]).toBe("turbo");
+    const response = await route.fetch({ maxRedirects: 0 });
+    expect(response.status()).toBe(200);
+    const headers = response.headers();
+    expect(headers["cache-control"]).toBe("private, no-store");
+    expect(headers["set-cookie"]).toMatch(/max-age=0/i);
+    const payload = await response.json();
+    const signed = new URL(payload.url);
+    expect(signed.origin).toBe("https://fixture.cloudfront.net");
+    await route.fulfill({
+      response,
+      body: JSON.stringify({ ...payload, url: edge + signed.pathname + signed.search }),
+    });
+  });
+
+  await page.getByLabel("Booking email", { exact: true }).fill(booking.email);
+  await page.getByLabel("Order ID", { exact: true }).fill(booking._id);
+  const turboButton = page.getByRole("button", { name: "Turbo Download (Multi-Stream)", exact: true });
+  await expect(turboButton).toBeVisible();
+  await turboButton.click();
+
+  await expect(page.locator("main").getByRole("status")).toContainText(/Download complete/i);
+  const capture = await page.evaluate(() => window.__turboCapture);
+  expect(capture.suggestedName).toBe("utilities.zip");
+  expect(capture.closed).toBe(true);
+  expect(capture.aborted).toBe(false);
+  const assembled = Buffer.alloc(expectedBytes.length);
+  for (const write of capture.writes) {
+    Buffer.from(write.bytes).copy(assembled, write.position);
+  }
+  const digest = (data) => createHash("sha256").update(data).digest("hex");
+  expect(digest(assembled)).toBe(digest(expectedBytes));
+  expect((await context.cookies()).some((cookie) => cookie.name === "download_access")).toBe(false);
+});
+
 test("a booking revoked after verification cannot reach the signed ZIP", async ({ page, baseURL }) => {
   await page.route("**/api/downloads/file", async (route) => {
     await apiFixture.configureApiFixture(baseURL, { bookingDocuments: [{ ...booking, status: "refunded" }] });

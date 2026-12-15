@@ -21,6 +21,10 @@ const {
   cloudFrontPrivateKey,
 } = require("../src/server/downloads/downloadCloudFront.js");
 const {
+  r2Origin,
+  r2SigningSecret,
+} = require("../src/server/downloads/downloadR2.js");
+const {
   downloadCatalogEntries,
   isCloudFrontPath,
   normalizeCdnOrigin,
@@ -189,6 +193,15 @@ const validateUtilitiesDownloadCatalog = (rawValue) => {
     }
     if (/\s/.test(getOutsideValue(["DOWNLOAD_S3_SESSION_TOKEN"]))) invalid.push("DOWNLOAD_S3_SESSION_TOKEN");
     if (invalid.length) return `CloudFront downloads require valid ${invalid.join(", ")}.`;
+  }
+  if (effectiveDownloadBackend === "r2") {
+    if (!isCloudFrontPath(utilities.blobPath ?? rawBlobPath)) missingPins.push("blobPath");
+    if (blobEtag && !normalizeEtag(blobEtag).trim()) missingPins.push("blobEtag");
+    const invalid = [];
+    const env = { ...process.env, NODE_ENV: "production" };
+    if (!r2Origin(utilities, env)) invalid.push("DOWNLOAD_R2_ORIGIN or cdnOrigin");
+    if (!r2SigningSecret(env)) invalid.push("DOWNLOAD_R2_SIGNING_SECRET");
+    if (invalid.length) return `R2 downloads require valid ${invalid.join(", ")}.`;
   }
 
   return missingPins.length > 0
@@ -493,7 +506,7 @@ const downloadCatalogValue = readEnvValue(
 const catalogDownloadBackend = getUtilitiesDownloadBackend(
   downloadCatalogValue
 );
-const validDownloadBackends = ["blob", "cloudfront", "local", "supabase"];
+const validDownloadBackends = ["blob", "cloudfront", "local", "r2", "supabase"];
 const hasInvalidCatalogDownloadBackend =
   Boolean(catalogDownloadBackend) &&
   !validDownloadBackends.includes(catalogDownloadBackend);
@@ -508,7 +521,7 @@ const effectiveDownloadBackend =
     : "") ||
   downloadStorageBackend ||
   (hasBlobCredentials ? "blob" : "local");
-const remoteDownloadsEnabled = ["blob", "cloudfront", "supabase"].includes(
+const remoteDownloadsEnabled = ["blob", "cloudfront", "r2", "supabase"].includes(
   effectiveDownloadBackend
 );
 if (
@@ -516,7 +529,7 @@ if (
   !validDownloadBackends.includes(downloadStorageBackend)
 ) {
   downloadConsistencyFailures.push(
-    "DOWNLOAD_STORAGE_BACKEND must be blob, cloudfront, local, or supabase."
+    "DOWNLOAD_STORAGE_BACKEND must be blob, cloudfront, local, r2, or supabase."
   );
 }
 const missing = requiredChecks

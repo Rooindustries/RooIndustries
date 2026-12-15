@@ -1,6 +1,7 @@
 const mockCanRedirectToSignedBlobDownload = jest.fn();
 const mockCreateSignedBlobUrl = jest.fn();
 const mockCreateSignedCloudFrontUrl = jest.fn();
+const mockCreateSignedR2Url = jest.fn();
 const mockCreateSignedSupabaseUrl = jest.fn();
 const mockGetDocument = jest.fn();
 const mockGetDownloadBySlug = jest.fn();
@@ -22,10 +23,12 @@ jest.mock("../server/downloads/downloadStorage", () => ({
     mockCanRedirectToSignedBlobDownload(...args),
   createSignedBlobDownloadUrl: (...args) => mockCreateSignedBlobUrl(...args),
   createSignedCloudFrontDownloadUrl: (...args) => mockCreateSignedCloudFrontUrl(...args),
+  createSignedR2DownloadUrl: (...args) => mockCreateSignedR2Url(...args),
   createSignedSupabaseDownloadUrl: (...args) =>
     mockCreateSignedSupabaseUrl(...args),
   DOWNLOAD_STORAGE_BLOB: "blob",
   DOWNLOAD_STORAGE_CLOUDFRONT: "cloudfront",
+  DOWNLOAD_STORAGE_R2: "r2",
   DOWNLOAD_STORAGE_SUPABASE: "supabase",
   getDownloadStorageBackend: (...args) => mockGetStorageBackend(...args),
   streamDownload: (...args) => mockStreamDownload(...args),
@@ -53,9 +56,12 @@ const authorizedPayload = {
   emailHash: "email-hash",
 };
 
-const request = (cookie = "download_access=temporary-cookie-token") =>
+const request = (cookie = "download_access=temporary-cookie-token", extraHeaders = {}) =>
   new Request("https://www.rooindustries.com/api/downloads/file", {
-    headers: cookie ? { cookie } : {},
+    headers: {
+      ...(cookie ? { cookie } : {}),
+      ...extraHeaders,
+    },
   });
 
 describe("download file route", () => {
@@ -188,7 +194,74 @@ describe("download file route", () => {
     expect(mockStreamDownload).toHaveBeenCalledWith(mismatchedDownload);
   });
 
-  test.each(["blob", "supabase", "cloudfront"])("never signs %s for an invalid token", async (backend) => {
+  test("redirects a verified R2 file with private response headers", async () => {
+    mockGetStorageBackend.mockReturnValue("r2");
+    const location = "https://roo-private-downloads.rooindustries.workers.dev/downloads/utilities.zip?exp=123&sig=fixture";
+    mockCreateSignedR2Url.mockResolvedValue(location);
+    const response = await GET(request());
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe(location);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect(mockCreateSignedR2Url).toHaveBeenCalledWith(catalogDownload);
+    expect(mockStreamDownload).not.toHaveBeenCalled();
+  });
+
+  test("returns a same-origin JSON handoff for turbo mode and clears the cookie", async () => {
+    const r2Download = {
+      ...catalogDownload,
+      storageBackend: "r2",
+      sizeBytes: 3_695_688_658,
+      blobEtag: '"r2-etag"',
+    };
+    mockGetDownloadBySlug.mockReturnValue(r2Download);
+    mockGetStorageBackend.mockReturnValue("r2");
+    const signed = "https://roo-private-downloads.rooindustries.workers.dev/downloads/utilities.zip?exp=123&sig=fixture";
+    mockCreateSignedR2Url.mockResolvedValue(signed);
+
+    const response = await GET(
+      request("download_access=temporary-cookie-token", {
+        "x-roo-download-mode": "turbo",
+        "sec-fetch-site": "same-origin",
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect(response.headers.get("vary")).toContain("X-Roo-Download-Mode");
+    await expect(response.json()).resolves.toEqual({
+      ok: true,
+      url: signed,
+      fileName: "utilities.zip",
+      sizeBytes: 3_695_688_658,
+      etag: "r2-etag",
+    });
+  });
+
+  test("rejects cross-origin turbo handoff and returns 409 fallback on local backend without clearing cookie", async () => {
+    const crossSite = await GET(
+      request("download_access=temporary-cookie-token", {
+        "x-roo-download-mode": "turbo",
+        "sec-fetch-site": "cross-site",
+      }),
+    );
+    expect(crossSite.status).toBe(403);
+    expect(mockGetDocument).not.toHaveBeenCalled();
+
+    mockGetStorageBackend.mockReturnValue("local");
+    const localFallback = await GET(
+      request("download_access=temporary-cookie-token", {
+        "x-roo-download-mode": "turbo",
+        "sec-fetch-site": "same-origin",
+      }),
+    );
+    expect(localFallback.status).toBe(409);
+    expect(localFallback.headers.get("set-cookie")).toBeNull();
+    await expect(localFallback.json()).resolves.toMatchObject({ ok: false, fallback: true });
+    expect(mockStreamDownload).not.toHaveBeenCalled();
+  });
+
+  test.each(["blob", "supabase", "cloudfront", "r2"])("never signs %s for an invalid token", async (backend) => {
     mockGetStorageBackend.mockReturnValue(backend);
     mockVerifyDownloadToken.mockReturnValue({
       ok: false,
@@ -201,12 +274,13 @@ describe("download file route", () => {
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(mockGetDocument).not.toHaveBeenCalled();
     expect(mockCreateSignedCloudFrontUrl).not.toHaveBeenCalled();
+    expect(mockCreateSignedR2Url).not.toHaveBeenCalled();
     expect(mockCreateSignedBlobUrl).not.toHaveBeenCalled();
     expect(mockCreateSignedSupabaseUrl).not.toHaveBeenCalled();
     expect(mockStreamDownload).not.toHaveBeenCalled();
   });
 
-  test.each(["blob", "supabase", "cloudfront"])("never signs %s for a revoked booking", async (backend) => {
+  test.each(["blob", "supabase", "cloudfront", "r2"])("never signs %s for a revoked booking", async (backend) => {
     mockGetStorageBackend.mockReturnValue(backend);
     mockValidateBooking.mockReturnValue({
       ok: false,
@@ -218,6 +292,7 @@ describe("download file route", () => {
 
     expect(response.status).toBe(403);
     expect(mockCreateSignedCloudFrontUrl).not.toHaveBeenCalled();
+    expect(mockCreateSignedR2Url).not.toHaveBeenCalled();
     expect(mockCreateSignedBlobUrl).not.toHaveBeenCalled();
     expect(mockCreateSignedSupabaseUrl).not.toHaveBeenCalled();
     expect(mockStreamDownload).not.toHaveBeenCalled();

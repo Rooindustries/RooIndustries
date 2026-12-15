@@ -22,7 +22,7 @@ const asArray = (value) => {
 
 const normalizeStorageBackend = (value) => {
   const normalized = String(value || "").trim().toLowerCase();
-  return ["blob", "cloudfront", "local", "supabase"].includes(normalized) ? normalized : "";
+  return ["blob", "cloudfront", "local", "r2", "supabase"].includes(normalized) ? normalized : "";
 };
 
 export const normalizeCdnOrigin = (value) => {
@@ -162,6 +162,7 @@ export const normalizeCatalogEntry = (entry = {}, { requireIntegrity = true } = 
     (entry.cdnOrigin !== undefined && !cdnOrigin) ||
     (storageBackend === "cloudfront" &&
       (!isS3Bucket(entry.storageBucket) || !isCloudFrontPath(entry.blobPath ?? blobPath))) ||
+    (storageBackend === "r2" && !isCloudFrontPath(entry.blobPath ?? blobPath)) ||
     (storageBackend === "supabase" && !storageBucket)
   ) {
     return null;

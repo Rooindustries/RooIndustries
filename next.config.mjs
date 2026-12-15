@@ -34,12 +34,40 @@ export function getPostHogProxyRewrites(env = process.env) {
 const isProduction = process.env.NODE_ENV === "production";
 const DEFAULT_SUPABASE_ASSET_ORIGIN =
   "https://ntezmxzaibrrsgtujgxu.supabase.co";
+const DEFAULT_PRIVATE_DOWNLOAD_ORIGIN =
+  "https://roo-private-downloads.rooindustries.workers.dev";
 const configuredSupabaseAuthUrl =
   cleanOutsideValue(process.env.NEXT_PUBLIC_SUPABASE_URL) ||
   cleanOutsideValue(process.env.SUPABASE_URL) ||
   DEFAULT_SUPABASE_ASSET_ORIGIN;
 const supabaseAuthOrigin = new URL(configuredSupabaseAuthUrl).origin;
 const supabaseAssetOrigin = getSupabaseAssetOrigin();
+const allowedDownloadOrigin = (value) => {
+  const raw = cleanOutsideValue(value);
+  if (!/^https:\/\/[^/?#@\\\s]+\/?$/i.test(raw)) return "";
+  try {
+    const parsed = new URL(raw);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      /^[a-z0-9-]+\.rooindustries\.workers\.dev$/.test(host) ||
+      /^(?:[a-z0-9-]+\.)+(?:rooindustries\.com|cloudfront\.net)$/.test(host)
+    ) {
+      return parsed.origin;
+    }
+  } catch {
+    return "";
+  }
+  return "";
+};
+const downloadDeliveryOrigins = [
+  ...new Set(
+    [
+      DEFAULT_PRIVATE_DOWNLOAD_ORIGIN,
+      allowedDownloadOrigin(process.env.DOWNLOAD_R2_ORIGIN),
+      allowedDownloadOrigin(process.env.DOWNLOAD_CLOUDFRONT_ORIGIN),
+    ].filter(Boolean),
+  ),
+].join(" ");
 const immutableAssetHeaders = [
   {
     key: "Cache-Control",
@@ -75,7 +103,7 @@ const contentSecurityPolicy = [
   ].join(" "),
   `media-src 'self' blob: ${supabaseAssetOrigin} https://js.intercomcdn.com`,
   [
-    `connect-src 'self' ${supabaseAuthOrigin}`,
+    `connect-src 'self' ${supabaseAuthOrigin} ${downloadDeliveryOrigins}`,
     "https://scripts.seorce.com https://fixes.seorce.com https://www.google-analytics.com",
     "https://www.paypal.com https://api.razorpay.com https://checkout.razorpay.com",
     "https://checkout-static-next.razorpay.com https://lumberjack.razorpay.com",

@@ -99,6 +99,7 @@
     "check:payment:stack": "node scripts/check-payment-stack.mjs",
     "check:payment:integrity": "node scripts/check-payment-booking-integrity.mjs",
     "migrate:payment-booking": "node scripts/migrate-payment-booking-repair.mjs",
+    "upload:download:r2": "node scripts/upload-download-r2.mjs utilities",
     "upload:download:s3": "node scripts/upload-download-s3.mjs utilities",
     "upload:download:supabase": "node scripts/upload-download-supabase.mjs utilities",
     "check:supabase:migrations": "node scripts/check-supabase-migrations.mjs",
