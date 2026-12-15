@@ -112,7 +112,6 @@ test("turbo multi-stream download writes the verified ZIP through File System Ac
     };
   });
   await page.goto("/downloads/utilities");
-  await declineCookies(page);
 
   await page.route("**/api/downloads/file", async (route) => {
     expect(route.request().headers()["x-roo-download-mode"]).toBe("turbo");

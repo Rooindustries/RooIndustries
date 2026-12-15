@@ -1,11 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { requestDeadline } from "../lib/clientRequest";
-import {
-  formatBytes,
-  runTurboDownload,
-  supportsTurboDownload,
-} from "../lib/turboDownload";
 
 const titleFromSlug = (slug) =>
   String(slug || "")
@@ -13,6 +8,14 @@ const titleFromSlug = (slug) =>
     .filter(Boolean)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
+
+const formatBytes = (bytes) => {
+  const value = Math.max(0, Number(bytes) || 0);
+  if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)} GB`;
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)} MB`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)} KB`;
+  return `${Math.round(value)} B`;
+};
 
 const formatSpeed = (bytesPerSecond) =>
   `${(Math.max(0, Number(bytesPerSecond) || 0) / 1_000_000).toFixed(1)} MB/s`;
@@ -73,7 +76,9 @@ export default function DownloadGate() {
   };
 
   useEffect(() => {
-    setTurboSupported(supportsTurboDownload());
+    setTurboSupported(
+      typeof window !== "undefined" && typeof window.showSaveFilePicker === "function",
+    );
     return () => {
       generationRef.current += 1;
       requestAbortRef.current?.abort();
@@ -218,6 +223,8 @@ export default function DownloadGate() {
     });
 
     try {
+      const { runTurboDownload } = await import("../lib/turboDownload");
+      if (generationRef.current !== gen) return;
       const result = await runTurboDownload({
         url: handoff.url,
         fileHandle,
@@ -268,8 +275,11 @@ export default function DownloadGate() {
 
     setLoading(true);
     try {
+      const turboModule = import("../lib/turboDownload").catch(() => null);
       const data = await validateOrder(reqController.signal);
       if (generationRef.current !== gen || !data) return;
+      await turboModule;
+      if (generationRef.current !== gen) return;
 
       const fileTimed = createTimedSignal(reqController.signal, 20000);
       let handoff;
