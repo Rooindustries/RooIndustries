@@ -507,23 +507,35 @@ describe("private R2 Cloudflare Worker", () => {
     expect(postReleaseConflict.status).toBe(412);
   });
 
-  test("streams PUT /_upload/part through FixedLengthStream when available and enforces length mismatch", async () => {
-    class MockFixedLengthStream extends TransformStream {
+  test("streams PUT /_upload/part through FixedLengthStream, classifies readable truncation/overflow/R2 failures, and recovers start/complete errors", async () => {
+    class MockFixedLengthStream {
       constructor(expected) {
         let seen = 0;
-        super({
-          transform(chunk, controller) {
+        let readController;
+        this.readable = new ReadableStream({
+          start(controller) {
+            readController = controller;
+          },
+        });
+        this.writable = new WritableStream({
+          write(chunk) {
             seen += chunk.byteLength;
             if (seen > expected) {
-              controller.error(new TypeError("FixedLengthStream overflow"));
+              const overflow = new TypeError("FixedLengthStream overflow");
+              readController.error(overflow);
+              throw overflow;
+            }
+            readController.enqueue(chunk);
+          },
+          close() {
+            if (seen !== expected) {
+              readController.error(new TypeError("FixedLengthStream readable truncation"));
               return;
             }
-            controller.enqueue(chunk);
+            readController.close();
           },
-          flush(controller) {
-            if (seen !== expected) {
-              controller.error(new TypeError("FixedLengthStream truncated"));
-            }
+          abort(reason) {
+            readController.error(reason);
           },
         });
       }
@@ -533,9 +545,11 @@ describe("private R2 Cloudflare Worker", () => {
     try {
       const bucket = createMemoryR2Bucket();
       const workerEnv = makeWorkerEnv(bucket);
+      const clientRequestId = "req-idempotent-1234567890";
       const startBody = Buffer.from(
         JSON.stringify({
           key: "downloads/streamed.zip",
+          clientRequestId,
           sha256: payloadSha,
           contentType: "application/zip",
           contentDisposition: 'attachment; filename="streamed.zip"',
@@ -543,13 +557,19 @@ describe("private R2 Cloudflare Worker", () => {
         }),
       );
       const started = await handleRequest(signUpload("POST", "/_upload/start", {}, startBody), workerEnv);
+      expect(started.status).toBe(200);
       const { uploadId } = await started.json();
+
+      const replayStart = await handleRequest(signUpload("POST", "/_upload/start", {}, startBody), workerEnv);
+      expect(replayStart.status).toBe(200);
+      await expect(replayStart.json()).resolves.toMatchObject({ ok: true, uploadId });
 
       const okPart = await handleRequest(
         signUpload("PUT", "/_upload/part", { key: "downloads/streamed.zip", uploadId, partNumber: 1 }, payload),
         workerEnv,
       );
       expect(okPart.status).toBe(200);
+      const partMeta = await okPart.json();
 
       const truncatedPart = await handleRequest(
         signUpload("PUT", "/_upload/part", { key: "downloads/streamed.zip", uploadId, partNumber: 2 }, payload, {
@@ -559,6 +579,14 @@ describe("private R2 Cloudflare Worker", () => {
       );
       expect(truncatedPart.status).toBe(400);
 
+      const overflowPart = await handleRequest(
+        signUpload("PUT", "/_upload/part", { key: "downloads/streamed.zip", uploadId, partNumber: 2 }, payload, {
+          overrideLength: payload.length - 5,
+        }),
+        workerEnv,
+      );
+      expect(overflowPart.status).toBe(400);
+
       const badTransportLength = await handleRequest(
         signUpload("PUT", "/_upload/part", { key: "downloads/streamed.zip", uploadId, partNumber: 2 }, payload, {
           extraHeaders: { "Content-Length": String(payload.length + 1) },
@@ -566,6 +594,62 @@ describe("private R2 Cloudflare Worker", () => {
         workerEnv,
       );
       expect(badTransportLength.status).toBe(400);
+
+      const baseResume = bucket.resumeMultipartUpload.bind(bucket);
+      let failUploadOnce = true;
+      let failCompleteOnce = true;
+      bucket.resumeMultipartUpload = (key, id) => {
+        const inner = baseResume(key, id);
+        return {
+          ...inner,
+          async uploadPart(partNumber, data) {
+            if (failUploadOnce) {
+              failUploadOnce = false;
+              throw new Error("Transient R2 backend error");
+            }
+            return inner.uploadPart(partNumber, data);
+          },
+          async complete(parts) {
+            if (failCompleteOnce) {
+              failCompleteOnce = false;
+              throw new Error("Transient R2 completion error");
+            }
+            return inner.complete(parts);
+          },
+        };
+      };
+
+      const r2FailurePart = await handleRequest(
+        signUpload("PUT", "/_upload/part", { key: "downloads/streamed.zip", uploadId, partNumber: 2 }, payload),
+        workerEnv,
+      );
+      expect(r2FailurePart.status).toBe(500);
+
+      const lockEntry = bucket.store.get("_locks/downloads/streamed.zip");
+      const lockSnapshot = JSON.parse(lockEntry.bytes.toString());
+      lockEntry.bytes = Buffer.from(JSON.stringify({ ...lockSnapshot, completing: true, completingAt: Date.now() }));
+      const fencedPart = await handleRequest(
+        signUpload("PUT", "/_upload/part", { key: "downloads/streamed.zip", uploadId, partNumber: 2 }, payload),
+        workerEnv,
+      );
+      expect(fencedPart.status).toBe(409);
+      lockEntry.bytes = Buffer.from(JSON.stringify(lockSnapshot));
+
+      const completeBody = Buffer.from(
+        JSON.stringify({ key: "downloads/streamed.zip", uploadId, parts: [partMeta] }),
+      );
+      const firstComplete = await handleRequest(
+        signUpload("POST", "/_upload/complete", {}, completeBody),
+        workerEnv,
+      );
+      expect(firstComplete.status).toBe(500);
+
+      const retryComplete = await handleRequest(
+        signUpload("POST", "/_upload/complete", {}, completeBody),
+        workerEnv,
+      );
+      expect(retryComplete.status).toBe(200);
+      expect(bucket.store.has("downloads/streamed.zip")).toBe(true);
     } finally {
       if (previous === undefined) delete globalThis.FixedLengthStream;
       else globalThis.FixedLengthStream = previous;

@@ -1,4 +1,4 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { open } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -22,6 +22,7 @@ import { contentDisposition, normalizeEtag } from "../src/server/downloads/downl
 
 const PART_BYTES = 16 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 120_000;
+const PART_REQUEST_TIMEOUT_MS = 300_000;
 const COMPLETE_RECONCILE_MS = 30_000;
 const UPLOAD_SIG_TTL_SECONDS = 180;
 const usage = "Usage: node scripts/upload-download-r2.mjs <slug> [local-zip-path] " +
@@ -74,7 +75,7 @@ const readOptions = () => {
   if (!slug || positionals.length > 2 || !values.env) throw new OperatorError(usage);
   if (overwrite && !apply) throw new OperatorError("--overwrite requires --apply.");
   if (apply && verifyOnly) throw new OperatorError("--apply and --verify-only are mutually exclusive.");
-  const concurrency = values.concurrency ? Number(values.concurrency) : 4;
+  const concurrency = values.concurrency ? Number(values.concurrency) : 2;
   if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 4) {
     throw new OperatorError("--concurrency must be an integer between 1 and 4.");
   }
@@ -250,6 +251,7 @@ const uploadParts = async ({ client, file, artifact, key, uploadId, concurrency,
               body,
               contentType: "application/octet-stream",
               signal: partsController.signal,
+              timeoutMs: PART_REQUEST_TIMEOUT_MS,
             });
           }, partsController.signal);
           if (!result?.etag) throw new OperatorError("Missing R2 part ETag.");
@@ -410,21 +412,29 @@ const main = async () => {
     process.on("SIGINT", stop);
     process.on("SIGTERM", stop);
     let uploadId = "";
+    const clientRequestId = randomUUID();
+    let startAttempted = false;
     const uploadState = { completionUncertain: false };
     try {
-      const start = await client.sendUpload({
-        method: "POST",
-        pathname: "/_upload/start",
-        contentType: "application/json",
-        body: JSON.stringify({
-          key: blobPath,
-          sha256: artifact.sha256,
-          contentType,
-          contentDisposition: contentDisposition(download.fileName),
-          ...(existing ? { ifMatch: existing.headers.get("etag") || "" } : { ifNoneMatch: "*" }),
-        }),
-        signal: controller.signal,
-      });
+      startAttempted = true;
+      const start = await retry(
+        () =>
+          client.sendUpload({
+            method: "POST",
+            pathname: "/_upload/start",
+            contentType: "application/json",
+            body: JSON.stringify({
+              key: blobPath,
+              clientRequestId,
+              sha256: artifact.sha256,
+              contentType,
+              contentDisposition: contentDisposition(download.fileName),
+              ...(existing ? { ifMatch: existing.headers.get("etag") || "" } : { ifNoneMatch: "*" }),
+            }),
+            signal: controller.signal,
+          }),
+        controller.signal,
+      );
       uploadId = String(start?.uploadId || "");
       if (!uploadId) throw new OperatorError("R2 did not return an uploadId.");
       const parts = await uploadParts({
@@ -449,14 +459,16 @@ const main = async () => {
         state: uploadState,
       });
     } catch (error) {
-      if (uploadId && !uploadState.completionUncertain) {
+      if ((uploadId || startAttempted) && !uploadState.completionUncertain) {
         try {
           await retry(() =>
             client.sendUpload({
               method: "POST",
               pathname: "/_upload/abort",
               contentType: "application/json",
-              body: JSON.stringify({ key: blobPath, uploadId }),
+              body: JSON.stringify(
+                uploadId ? { key: blobPath, uploadId } : { key: blobPath, clientRequestId },
+              ),
             }),
           );
         } catch (abortError) {

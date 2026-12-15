@@ -96,7 +96,10 @@ const createMemoryR2 = () => {
       return {
         async uploadPart(partNumber, data) {
           if (partNumber === state.failPart) throw new Error("Simulated part failure");
-          const buf = Buffer.from(data);
+          const buf =
+            data && typeof data.getReader === "function"
+              ? Buffer.from(await new Response(data).arrayBuffer())
+              : Buffer.from(data);
           const etag = createHash("md5").update(buf).digest("hex");
           session.parts.set(partNumber, { bytes: buf, etag });
           return { partNumber, etag };
@@ -204,11 +207,6 @@ beforeEach(async () => {
     const body = Buffer.concat(chunks);
     const reqUrl = new URL(req.url, workerOrigin);
     state.calls.push(`${req.method} ${reqUrl.pathname}`);
-    if (req.method === "PUT" && reqUrl.pathname === "/_upload/part" && Number(reqUrl.searchParams.get("partNumber")) === state.failPart) {
-      res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: false, error: "Part failure" }));
-      return;
-    }
     const headers = new Headers();
     for (const [key, value] of Object.entries(req.headers)) {
       if (typeof value === "string") headers.set(key, value);
@@ -223,6 +221,13 @@ beforeEach(async () => {
       DOWNLOAD_SIGNING_SECRET: downloadSecret,
       DOWNLOAD_UPLOAD_SECRET: uploadSecret,
     });
+    if (req.method === "POST" && reqUrl.pathname === "/_upload/start" && state.dropStartOnce) {
+      state.dropStartOnce = false;
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": "512" });
+      res.flushHeaders();
+      res.write('{"ok":tr', () => res.destroy());
+      return;
+    }
     if (req.method === "POST" && reqUrl.pathname === "/_upload/complete" && state.dropCompleteOnce) {
       state.dropCompleteOnce = false;
       res.writeHead(200, { "Content-Type": "application/json", "Content-Length": "512" });
@@ -255,13 +260,14 @@ test("dry run checks remote HEAD without uploading", async () => {
     existingObject: false,
   });
   expect(state.calls).toEqual(["HEAD /downloads/utilities.zip"]);
-});
+}, 20_000);
 
-test("uploads a multi-part ZIP, verifies HEAD metadata, refuses overwrite without flag, and supports --overwrite", async () => {
+test("uploads a multi-part ZIP, verifies HEAD metadata, refuses overwrite without flag, and recovers dropped start/complete", async () => {
   const bytes = singleFileZip(Buffer.alloc(16 * 1024 * 1024, 5));
   await fs.writeFile(file, bytes);
 
-  const uploaded = await run("--apply", "--concurrency", "2");
+  state.dropStartOnce = true;
+  const uploaded = await run("--apply", "--concurrency", "4");
   expect(uploaded.mode).toBe("uploaded");
   expect(uploaded.catalogIntegrity).toMatchObject({
     storageBackend: "r2",
@@ -270,6 +276,7 @@ test("uploads a multi-part ZIP, verifies HEAD metadata, refuses overwrite withou
     sha256: digest(bytes),
   });
   expect(bucket.store.get("downloads/utilities.zip").bytes).toEqual(bytes);
+  expect(state.calls.filter((call) => call === "POST /_upload/start")).toHaveLength(2);
 
   await expect(run("--verify-only")).resolves.toMatchObject({ mode: "verified", sha256: digest(bytes) });
   await expect(run("--apply")).rejects.toMatchObject({
@@ -278,15 +285,16 @@ test("uploads a multi-part ZIP, verifies HEAD metadata, refuses overwrite withou
   });
   state.dropCompleteOnce = true;
   await expect(run("--apply", "--overwrite")).resolves.toMatchObject({ mode: "uploaded", sha256: digest(bytes) });
-}, 25_000);
+}, 30_000);
 
-test("retries a failing part and aborts multipart session cleanly without leaking secrets", async () => {
+test("retries a failing part through the Worker and aborts multipart session cleanly without leaking secrets", async () => {
   await fs.writeFile(file, singleFileZip(Buffer.alloc(16 * 1024 * 1024, 2)));
   state.failPart = 2;
   await expect(run("--apply", "--concurrency", "2")).rejects.toMatchObject({
     code: 1,
     stderr: expect.not.stringMatching(/r2-script-(?:download|upload)-secret/),
   });
+  expect(state.calls.filter((call) => call === "PUT /_upload/part")).toHaveLength(5);
   expect(state.calls.at(-1)).toBe("POST /_upload/abort");
   expect([...bucket.uploads.values()][0].aborted).toBe(true);
-}, 20_000);
+}, 25_000);
