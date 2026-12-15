@@ -2309,7 +2309,7 @@ export const startPaymentSession = async ({
       };
     }
     if (provider !== "free" && refreshedStatus !== PAYMENT_STATUS_STARTED) {
-      return retryFlow.buildNotPayableStartResponse({
+      return await retryFlow.buildNotPayableStartResponse({
         client, record: refreshed, buildBrowserCompletionBody, buildPublicStatusBody, getPublicRecoveryMessage,
         buildProviderPayloadFromRecord, buildRefreshedHoldBody, issuePaymentAccessTokenForRecord,
       });
@@ -2325,7 +2325,7 @@ export const startPaymentSession = async ({
       };
     }
     if (provider === "dodo" && !checkoutCreated && trim(refreshed.providerOrderId) && refreshedStatus === PAYMENT_STATUS_STARTED) {
-      return guardDodoCheckoutReuse({
+      return await guardDodoCheckoutReuse({
         client, existing: refreshed, inspectDodoCheckout, patchRecord: patchPaymentRecord,
         buildProviderPayloadFromRecord, paymentAccessToken, getHoldById,
         shared: { bookingSummary: null, ...sharedResponse, providerOrderReady: true },

@@ -557,25 +557,25 @@ export default async function handler(req, res) {
     }
 
     if (isInternalPaymentFinalization && internalPaymentRecord.bookingId) {
-      return respondWithStoredBooking({ bookingId: internalPaymentRecord.bookingId, idempotent: true });
+      return await respondWithStoredBooking({ bookingId: internalPaymentRecord.bookingId, idempotent: true });
     }
     if (paymentProvider === "paypal" && paypalOrderId) {
       const existing = await writeClient.fetch(`*[_type == "booking" && paypalOrderId == $paypalOrderId][0]{_id}`, { paypalOrderId });
-      if (existing?._id) return respondWithStoredBooking({ bookingId: existing._id, idempotent: true });
+      if (existing?._id) return await respondWithStoredBooking({ bookingId: existing._id, idempotent: true });
     }
     if (paymentProvider === "razorpay" && razorpayPaymentId) {
       const existing = await writeClient.fetch(
         `*[_type == "booking" && razorpayPaymentId == $razorpayPaymentId && razorpayPaymentId in $paymentIds][0]{_id}`,
         { razorpayPaymentId, paymentIds: [razorpayPaymentId] }
       );
-      if (existing?._id) return respondWithStoredBooking({ bookingId: existing._id, idempotent: true });
+      if (existing?._id) return await respondWithStoredBooking({ bookingId: existing._id, idempotent: true });
     }
     if (paymentProvider === "dodo" && dodoPaymentId) {
       const existing = await writeClient.fetch(
         `*[_type == "booking" && paymentProvider == "dodo" && dodoPaymentId == $dodoPaymentId && dodoCheckoutSessionId == $dodoCheckoutSessionId][0]{_id}`,
         { dodoPaymentId, dodoCheckoutSessionId }
       );
-      if (existing?._id) return respondWithStoredBooking({ bookingId: existing._id, idempotent: true });
+      if (existing?._id) return await respondWithStoredBooking({ bookingId: existing._id, idempotent: true });
     }
 
     const utcDate = parseUtcDate(resolvedStartTimeUTC);
@@ -875,7 +875,7 @@ export default async function handler(req, res) {
       allowMissingHold: ["reconciled_after_expired_hold", "reconciled_after_missing_hold"].includes(slotReservationState),
     });
 
-    return respondWithStoredBooking({ bookingId: committed.bookingId, idempotent: committed.idempotent });
+    return await respondWithStoredBooking({ bookingId: committed.bookingId, idempotent: committed.idempotent });
   } catch (err) {
     const status = Number(err?.status) || 500;
     logSafeError("Booking creation failed", err);
