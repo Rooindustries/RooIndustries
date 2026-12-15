@@ -54,7 +54,7 @@ for (const file of files) {
       failures.push(`Unexpected browser grant in ${file}: ${statement}`);
     }
   }
-  for (const match of sql.matchAll(/(?:^|\n)\s*(alter\s+default\s+privileges\b[\s\S]*?\bgrant\b[\s\S]*?;)/gim)) {
+  for (const match of sql.matchAll(/(?:^|\n)\s*(alter\s+default\s+privileges\b[^;]*?\bgrant\b[^;]*;)/gim)) {
     const recipients = grantRecipients(match[1].trim());
     if (recipients.includes("anon") || recipients.includes("authenticated")) {
       failures.push(`Unexpected browser default-privilege grant in ${file}: ${match[1].trim()}`);
@@ -95,7 +95,7 @@ if (
 ) {
   failures.push("public.profiles revoke from public, anon, authenticated must precede authenticated grants.");
 }
-for (const match of combinedSql.matchAll(/(?:^|\n)\s*create(?:\s+or\s+replace)?\s+function\s+([^\s(]+)\s*\([\s\S]*?\bas\s+(\$[A-Za-z0-9_]*\$)[\s\S]*?\2([\s\S]*?);/gi)) {
+for (const match of combinedSql.matchAll(/(?:^|\n)\s*create(?:\s+or\s+replace)?\s+function\s+([^\s(]+)\s*\([^;]*?\bas\s+(\$[A-Za-z0-9_]*\$)[\s\S]*?\2([^;]*?);/gi)) {
   const options = `${match[0].slice(0, match[0].indexOf(match[2]))} ${match[3]}`;
   if (/\bsecurity\s+definer\b/i.test(options) && !/\bset\s+search_path\s*(?:=|to)\s*(?:''|"")/i.test(options)) {
     failures.push(`SECURITY DEFINER function lacks empty SET search_path: ${match[1]}`);

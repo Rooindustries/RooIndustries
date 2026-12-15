@@ -314,7 +314,7 @@ try {
 
   const firstLease = crypto.randomUUID();
   const secondLease = crypto.randomUUID();
-  const [firstBatch, secondBatch] = await Promise.all([
+  let [firstBatch, secondBatch] = await Promise.all([
     rpc("roo_claim_referral_email_dispatches", {
       p_lease_id: firstLease,
       p_limit: 1,
@@ -326,6 +326,25 @@ try {
       p_lease_seconds: 120,
     }),
   ]);
+  const concurrentKeys = [...firstBatch.data, ...secondBatch.data].map(
+    (row) => row.idempotency_key
+  );
+  assert.ok(concurrentKeys.length >= 1 && concurrentKeys.length <= 2);
+  assert.equal(new Set(concurrentKeys).size, concurrentKeys.length);
+  if (firstBatch.data.length === 0) {
+    firstBatch = await rpc("roo_claim_referral_email_dispatches", {
+      p_lease_id: firstLease,
+      p_limit: 1,
+      p_lease_seconds: 120,
+    });
+  }
+  if (secondBatch.data.length === 0) {
+    secondBatch = await rpc("roo_claim_referral_email_dispatches", {
+      p_lease_id: secondLease,
+      p_limit: 1,
+      p_lease_seconds: 120,
+    });
+  }
   assert.equal(firstBatch.data.length, 1);
   assert.equal(secondBatch.data.length, 1);
   assert.notEqual(

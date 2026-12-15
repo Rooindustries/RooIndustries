@@ -321,7 +321,7 @@ export const registerBookingPaidScenarios = async (ctx) => {
 
   await run("ads-unique-payment-record-guard", withMail(async () => {
     await clearEvents();
-    await seed("paypal", "booked");
+    await seed("paypal", "booked", { booking: { paymentRecordId: recordId, paymentProvider: "paypal" } });
     assert.equal(await indexExists("bookings_payment_record_id_idx"), false);
     const [index] = await sql`select indisunique, pg_get_expr(indpred, indrelid) as predicate from pg_index
       where indexrelid = 'commerce.bookings_payment_record_id_key'::regclass`;
