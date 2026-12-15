@@ -321,13 +321,20 @@ export const registerBookingPaidScenarios = async (ctx) => {
 
   await run("ads-unique-payment-record-guard", withMail(async () => {
     await clearEvents();
-    await seed("paypal", "booked", { booking: { paymentRecordId: recordId, paymentProvider: "paypal" } });
+    const seeded = await seed("paypal", "booked");
+    await commerce.patch(seeded.bookingId).set({
+      paymentRecordId: recordId,
+      paymentProvider: "paypal",
+    }).commit();
     assert.equal(await indexExists("bookings_payment_record_id_idx"), false);
     const [index] = await sql`select indisunique, pg_get_expr(indpred, indrelid) as predicate from pg_index
       where indexrelid = 'commerce.bookings_payment_record_id_key'::regclass`;
     assert.equal(index.indisunique, true);
     assert.equal(index.predicate, "(payment_record_id IS NOT NULL)");
     const [payment] = await sql`select id from commerce.payment_records where legacy_sanity_id = ${recordId}`;
+    const [booking] = await sql`select payment_record_id from commerce.bookings
+      where legacy_sanity_id = ${seeded.bookingId}`;
+    assert.equal(booking.payment_record_id, payment.id);
     await assert.rejects(sql`insert into commerce.bookings
       (id, legacy_sanity_id, status, package_title, payment_record_id)
       values (gen_random_uuid(), 'booking.ads-second', 'captured', 'Vertex Essentials', ${payment.id})`,
