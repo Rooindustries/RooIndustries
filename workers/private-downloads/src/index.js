@@ -290,12 +290,17 @@ const acquireLock = async (bucket, key, record) => {
   return replaced ? { ok: true, etag: replaced.httpEtag } : { ok: false };
 };
 
-const releaseLock = async (bucket, key, match) => {
+const releaseLock = async (bucket, key, match, knownEtag = "") => {
   const existing = await readLock(bucket, key);
   if (!existing?.data) return;
   if (match.lockToken && existing.data.lockToken !== match.lockToken) return;
   if (match.uploadId && existing.data.uploadId !== match.uploadId) return;
-  await bucket.delete(lockPathFor(key));
+  const targetEtag = knownEtag || existing.etag;
+  await bucket.put(
+    lockPathFor(key),
+    JSON.stringify({ released: true, expiresAt: 0 }),
+    { onlyIf: { etagMatches: targetEtag } },
+  );
 };
 
 const handleUploadRoute = async (request, url, env) => {
@@ -441,13 +446,21 @@ const handleUploadRoute = async (request, url, env) => {
     if (!lock?.data || lock.data.uploadId !== uploadId || Number(lock.data.expiresAt) <= Date.now()) {
       return jsonResponse(409, { ok: false, error: "Upload lock missing or expired." }, request, env);
     }
+    const fenced = await bucket.put(
+      lockPathFor(key),
+      JSON.stringify({ ...lock.data, completing: true, expiresAt: Date.now() + LOCK_TTL_MS }),
+      { onlyIf: { etagMatches: lock.etag } },
+    );
+    if (!fenced) {
+      return jsonResponse(409, { ok: false, error: "Upload lock changed during completion." }, request, env);
+    }
     const existing = await bucket.head(key);
     if (lock.data.ifNoneMatch && existing) {
-      await releaseLock(bucket, key, { uploadId });
+      await releaseLock(bucket, key, { uploadId }, fenced.httpEtag);
       return jsonResponse(412, { ok: false, error: "Object already exists." }, request, env);
     }
     if (lock.data.ifMatch && (!existing || existing.httpEtag !== lock.data.ifMatch)) {
-      await releaseLock(bucket, key, { uploadId });
+      await releaseLock(bucket, key, { uploadId }, fenced.httpEtag);
       return jsonResponse(412, { ok: false, error: "Existing ETag mismatch." }, request, env);
     }
     const upload = bucket.resumeMultipartUpload(key, uploadId);
@@ -455,7 +468,7 @@ const handleUploadRoute = async (request, url, env) => {
       parts.map((part) => ({ partNumber: part.partNumber, etag: part.etag })),
     );
     try {
-      await releaseLock(bucket, key, { uploadId });
+      await releaseLock(bucket, key, { uploadId }, fenced.httpEtag);
     } catch {
       return jsonResponse(
         200,

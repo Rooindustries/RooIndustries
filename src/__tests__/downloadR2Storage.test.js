@@ -441,6 +441,9 @@ describe("private R2 Cloudflare Worker", () => {
     expect(done.status).toBe(200);
     expect(bucket.store.has(literalKey)).toBe(true);
     expect(bucket.store.has("downloads/literal name/utilities.zip")).toBe(false);
-    expect(bucket.store.has(`_locks/${literalKey}`)).toBe(false);
+    const releasedLock = JSON.parse(bucket.store.get(`_locks/${literalKey}`).bytes.toString());
+    expect(releasedLock).toEqual({ released: true, expiresAt: 0 });
+    const postReleaseConflict = await handleRequest(signUpload("POST", "/_upload/start", {}, startBody), workerEnv);
+    expect(postReleaseConflict.status).toBe(412);
   });
 });
