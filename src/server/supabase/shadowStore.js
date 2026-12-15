@@ -80,8 +80,9 @@ const requireRpcData = ({ data, error, status }, operation) => {
       PGRST002: 503,
     };
     const httpStatus = Number(error.status || status || 0);
+    if (httpStatus >= 400) failure.upstreamStatus = httpStatus;
     failure.status =
-      statusByCode[failure.code] || (httpStatus >= 400 ? httpStatus : 500);
+      statusByCode[failure.code] || Number(error.status || 0) || 500;
     failure.statusCode = failure.status;
     throw failure;
   }

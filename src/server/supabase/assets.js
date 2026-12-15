@@ -9,10 +9,7 @@ const requireData = ({ data, error, status }, operation) => {
     const failure = new Error(`Supabase ${operation} failed.`);
     failure.code = error.code || "SUPABASE_ASSET_FAILED";
     const httpStatus = Number(error.status || status || 0);
-    if (httpStatus >= 400) {
-      failure.status = httpStatus;
-      failure.statusCode = httpStatus;
-    }
+    if (httpStatus >= 400) failure.upstreamStatus = httpStatus;
     throw failure;
   }
   return data;

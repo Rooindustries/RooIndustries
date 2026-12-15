@@ -347,12 +347,17 @@ const confirmPageRevision = async () => {
   return revision;
 };
 
-const transientRead = (error) =>
-  error.code !== "SUPABASE_DOCUMENT_RESPONSE_INVALID" &&
-  (error.status >= 500 ||
-    error.code === "57014" ||
-    (error.code === "SUPABASE_ASSET_FAILED" && !(error.status >= 400 && error.status < 500)) ||
-    /^PGRST00[0-3]$/.test(error.code));
+const transientRead = (error) => {
+  if (error.code === "SUPABASE_DOCUMENT_RESPONSE_INVALID") return false;
+  if (error.code === "57014") return true;
+  if (error.upstreamStatus >= 400 && error.upstreamStatus < 500) return false;
+  return (
+    error.upstreamStatus >= 500 ||
+    error.status >= 500 ||
+    error.code === "SUPABASE_ASSET_FAILED" ||
+    /^PGRST00[0-3]$/.test(error.code)
+  );
+};
 
 const LIST_RESOURCES = new Set(["packages-list", "faq-questions", "tools", "benchmarks", "reviews-gallery"]);
 
