@@ -204,7 +204,7 @@ const lastGoodCopy = (key) => {
 
 const loadDocuments = async ({ resource, query, params, key, revision, signal }) => {
   const cached = key && supabaseContentCache.get(key);
-  if (cached && (revision === undefined || cached.revision === revision) &&
+  if (cached && cached.revision === revision &&
       (!ASSET_DEREFERENCE_RESOURCES.has(resource) || Date.now() - cached.readAt <= SUPABASE_CONTENT_CACHE_TTL_MS)) {
     const { documents, readAt } = cached;
     const data = await enrichSupabaseContentAssets({ data: documents, signal });
@@ -385,9 +385,20 @@ const readPageEntry = (resource, revision) => {
 const publicData = (resource, data) => applyPublicPolicyOverrides(resource, visitorContent(resource, data));
 
 export const fetchPageContentEntries = async (resources, required) => {
+  let revisionFailures = 0;
+  const readRevision = async () => {
+    for (;;) {
+      try {
+        return await confirmPageRevision();
+      } catch (error) {
+        revisionFailures += 1;
+        if (!transientRead(error) || revisionFailures >= PUBLIC_CONTENT_READ_ATTEMPTS) throw error;
+      }
+    }
+  };
   const reads = new Map();
   let pending = resources;
-  let revision;
+  let revision = await readRevision();
   for (let attempt = 1; attempt <= PUBLIC_CONTENT_READ_ATTEMPTS; attempt += 1) {
     await Promise.all(pending.map(async (resource) => {
       try {
@@ -397,10 +408,7 @@ export const fetchPageContentEntries = async (resources, required) => {
         reads.set(resource, { error });
       }
     }));
-    revision = await confirmPageRevision().catch((error) => {
-      if (!transientRead(error)) throw error;
-      return confirmPageRevision();
-    });
+    revision = await readRevision();
     pending = resources.filter((resource) => {
       const { error, entry } = reads.get(resource);
       return error ? transientRead(error) : entry.revision !== revision;
