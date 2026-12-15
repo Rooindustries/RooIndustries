@@ -4,10 +4,15 @@ const MANIFEST_TTL_MS = 60 * 1000;
 const ASSET_REFERENCE_PATTERN = /^(?:image|file)-[A-Za-z0-9_.-]{1,240}$/;
 let manifestCaches = new WeakMap();
 
-const requireData = ({ data, error }, operation) => {
+const requireData = ({ data, error, status }, operation) => {
   if (error) {
     const failure = new Error(`Supabase ${operation} failed.`);
     failure.code = error.code || "SUPABASE_ASSET_FAILED";
+    const httpStatus = Number(error.status || status || 0);
+    if (httpStatus >= 400) {
+      failure.status = httpStatus;
+      failure.statusCode = httpStatus;
+    }
     throw failure;
   }
   return data;

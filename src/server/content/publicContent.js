@@ -349,7 +349,10 @@ const confirmPageRevision = async () => {
 
 const transientRead = (error) =>
   error.code !== "SUPABASE_DOCUMENT_RESPONSE_INVALID" &&
-  (error.status >= 500 || error.code === "SUPABASE_ASSET_FAILED" || /^PGRST00[0-3]$/.test(error.code));
+  (error.status >= 500 ||
+    error.code === "57014" ||
+    (error.code === "SUPABASE_ASSET_FAILED" && !(error.status >= 400 && error.status < 500)) ||
+    /^PGRST00[0-3]$/.test(error.code));
 
 const LIST_RESOURCES = new Set(["packages-list", "faq-questions", "tools", "benchmarks", "reviews-gallery"]);
 

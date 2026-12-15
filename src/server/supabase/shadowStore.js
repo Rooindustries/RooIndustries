@@ -63,7 +63,7 @@ export const normalizeShadowDocument = (document) => {
   };
 };
 
-const requireRpcData = ({ data, error }, operation) => {
+const requireRpcData = ({ data, error, status }, operation) => {
   if (error) {
     const failure = new Error(`Supabase ${operation} failed.`);
     failure.code = error.code || "SUPABASE_RPC_FAILED";
@@ -73,13 +73,15 @@ const requireRpcData = ({ data, error }, operation) => {
       [WRITE_CONFLICT_CODE]: 409,
       "55000": 503,
       "55006": 503,
+      "57014": 503,
       P0002: 404,
       PGRST000: 503,
       PGRST001: 503,
       PGRST002: 503,
     };
+    const httpStatus = Number(error.status || status || 0);
     failure.status =
-      statusByCode[failure.code] || Number(error.status || 0) || 500;
+      statusByCode[failure.code] || (httpStatus >= 400 ? httpStatus : 500);
     failure.statusCode = failure.status;
     throw failure;
   }
