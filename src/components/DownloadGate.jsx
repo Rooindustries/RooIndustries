@@ -2,6 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { requestDeadline } from "../lib/clientRequest";
 
+const INPUT_CLASS =
+  "w-full bg-surface-input border border-line-input rounded-md px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-info-text focus-visible:ring-offset-2 focus-visible:ring-offset-surface-card";
+
 const titleFromSlug = (slug) =>
   String(slug || "")
     .split("-")
@@ -23,22 +26,18 @@ const formatSpeed = (bytesPerSecond) =>
 const formatEta = (seconds) => {
   if (!Number.isFinite(seconds) || seconds < 0) return "Calculating...";
   const total = Math.ceil(seconds);
-  if (total < 60) return `${total}s left`;
-  return `${Math.floor(total / 60)}m ${total % 60}s left`;
+  return total < 60 ? `${total}s left` : `${Math.floor(total / 60)}m ${total % 60}s left`;
 };
 
 const createTimedSignal = (controllerSignal, timeoutMs) => {
   if (typeof AbortSignal !== "undefined" && typeof AbortSignal.any === "function") {
-    return {
-      signal: AbortSignal.any([controllerSignal, requestDeadline(timeoutMs)]),
-      cleanup: () => {},
-    };
+    return { signal: AbortSignal.any([controllerSignal, requestDeadline(timeoutMs)]), cleanup: null };
   }
   const combined = new AbortController();
   const abort = () => combined.abort();
   if (controllerSignal.aborted) {
     combined.abort();
-    return { signal: combined.signal, cleanup: () => {} };
+    return { signal: combined.signal, cleanup: null };
   }
   controllerSignal.addEventListener("abort", abort, { once: true });
   const timer = setTimeout(abort, timeoutMs);
@@ -91,9 +90,7 @@ export default function DownloadGate() {
   };
 
   useEffect(() => {
-    setTurboSupported(
-      typeof window !== "undefined" && typeof window.showSaveFilePicker === "function",
-    );
+    setTurboSupported(typeof window !== "undefined" && typeof window.showSaveFilePicker === "function");
     return () => {
       generationRef.current += 1;
       requestAbortRef.current?.abort();
@@ -121,43 +118,30 @@ export default function DownloadGate() {
   const validateOrder = async (requestSignal) => {
     const trimmedOrderId = orderId.trim();
     const trimmedEmail = email.trim();
-
     if (!trimmedOrderId) {
       setError("Please enter the Order ID from your confirmation email.");
       return null;
     }
-
     if (!trimmedEmail) {
       setError("Please enter the email used on the booking.");
       return null;
     }
-
     const timed = createTimedSignal(requestSignal, 15000);
     try {
       const response = await fetch("/api/downloads/validate", {
         method: "POST",
         signal: timed.signal,
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          slug,
-          orderId: trimmedOrderId,
-          email: trimmedEmail,
-        }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug, orderId: trimmedOrderId, email: trimmedEmail }),
       });
       const data = await response.json();
-
       if (!response.ok || !data.ok || !data.downloadUrl) {
-        setError(
-          data?.error ||
-            "Could not verify this order. Check the Order ID and booking email."
-        );
+        setError(data?.error || "Could not verify this order. Check the Order ID and booking email.");
         return null;
       }
       return data;
     } finally {
-      timed.cleanup();
+      timed.cleanup?.();
     }
   };
 
@@ -170,12 +154,10 @@ export default function DownloadGate() {
     requestAbortRef.current = reqController;
     setError("");
     setSuccess("");
-
     setLoading(true);
     try {
       const data = await validateOrder(reqController.signal);
       if (generationRef.current !== gen || !data) return;
-
       setSuccess("Verified. Your download is starting.");
       window.location.assign(data.downloadUrl);
     } catch (err) {
@@ -197,12 +179,7 @@ export default function DownloadGate() {
     try {
       fileHandle = await window.showSaveFilePicker({
         suggestedName: handoff.fileName || "utilities.zip",
-        types: [
-          {
-            description: "ZIP Archive",
-            accept: { "application/zip": [".zip"] },
-          },
-        ],
+        types: [{ description: "ZIP Archive", accept: { "application/zip": [".zip"] } }],
       });
     } catch (pickerError) {
       if (generationRef.current !== gen) return;
@@ -263,10 +240,7 @@ export default function DownloadGate() {
         setSuccess("Switching to standard browser download.");
         window.location.assign(handoff.url);
       } else {
-        setError(
-          downloadError?.message ||
-            "Turbo download failed. You can retry or use Verify and Download."
-        );
+        setError(downloadError?.message || "Turbo download failed. You can retry or use Verify and Download.");
       }
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
@@ -277,8 +251,7 @@ export default function DownloadGate() {
   async function handleTurboClick() {
     if (busy) return;
     if (pendingTurbo && !isHandoffExpired(pendingTurbo)) {
-      const handoff = pendingTurbo;
-      await startTurboTransfer(handoff, generationRef.current);
+      await startTurboTransfer(pendingTurbo, generationRef.current);
       return;
     }
     invalidatePending();
@@ -288,7 +261,6 @@ export default function DownloadGate() {
     setError("");
     setSuccess("");
     setTurboProgress(null);
-
     setLoading(true);
     try {
       const turboModule = import("../lib/turboDownload").catch(() => null);
@@ -305,19 +277,14 @@ export default function DownloadGate() {
           credentials: "same-origin",
           cache: "no-store",
           signal: fileTimed.signal,
-          headers: {
-            Accept: "application/json",
-            "X-Roo-Download-Mode": "turbo",
-          },
+          headers: { Accept: "application/json", "X-Roo-Download-Mode": "turbo" },
         });
         if (generationRef.current !== gen) return;
-
         if (fileResponse.status === 409) {
           setSuccess("Verified. Your download is starting.");
           window.location.assign(data.downloadUrl);
           return;
         }
-
         if (!fileResponse.ok) {
           const contentType = fileResponse.headers.get("content-type") || "";
           const message = contentType.includes("application/json")
@@ -327,17 +294,15 @@ export default function DownloadGate() {
           setError(message || "Download file is not available.");
           return;
         }
-
         handoff = await fileResponse.json();
       } finally {
-        fileTimed.cleanup();
+        fileTimed.cleanup?.();
       }
       if (generationRef.current !== gen) return;
       if (!handoff?.ok || !handoff?.url) {
         setError("Download file is not available.");
         return;
       }
-
       setLoading(false);
       await startTurboTransfer(handoff, gen);
     } catch (err) {
@@ -350,18 +315,17 @@ export default function DownloadGate() {
     }
   }
 
-  function handleCancelTurbo() {
-    abortRef.current?.abort();
-  }
+  const updateField = (setter) => (event) => {
+    invalidatePending();
+    setLoading(false);
+    setter(event.target.value);
+  };
 
   return (
     <section className="relative z-10 pt-32 pb-24 px-6 max-w-3xl mx-auto text-ink">
-      <h1 className="section-title text-center">
-        {downloadTitle}
-      </h1>
+      <h1 className="section-title text-center">{downloadTitle}</h1>
       <p className="section-lede text-center">
-        Enter the Order ID and booking email from your Roo Industries
-        confirmation email to start the download.
+        Enter the Order ID and booking email from your Roo Industries confirmation email to start the download.
       </p>
 
       <form
@@ -369,19 +333,13 @@ export default function DownloadGate() {
         className="mt-8 rounded-2xl border border-line-input bg-surface-card shadow-[var(--shadow-card-glow-info)] backdrop-blur-md p-6 sm:p-7"
       >
         <div className="mb-4">
-          <label className="block text-sm font-semibold mb-2" htmlFor="email">
-            Booking email
-          </label>
+          <label className="block text-sm font-semibold mb-2" htmlFor="email">Booking email</label>
           <input
             id="email"
             value={email}
-            onChange={(event) => {
-              invalidatePending();
-              setLoading(false);
-              setEmail(event.target.value);
-            }}
+            onChange={updateField(setEmail)}
             placeholder="Email used on the booking"
-            className="w-full bg-surface-input border border-line-input rounded-md px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-info-text focus-visible:ring-offset-2 focus-visible:ring-offset-surface-card"
+            className={INPUT_CLASS}
             type="email"
             autoComplete="email"
             disabled={turboActive || pickingFile}
@@ -389,19 +347,13 @@ export default function DownloadGate() {
         </div>
 
         <div className="mb-5">
-          <label className="block text-sm font-semibold mb-2" htmlFor="orderId">
-            Order ID
-          </label>
+          <label className="block text-sm font-semibold mb-2" htmlFor="orderId">Order ID</label>
           <input
             id="orderId"
             value={orderId}
-            onChange={(event) => {
-              invalidatePending();
-              setLoading(false);
-              setOrderId(event.target.value);
-            }}
+            onChange={updateField(setOrderId)}
             placeholder="Paste the Order ID from your confirmation email"
-            className="w-full bg-surface-input border border-line-input rounded-md px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-info-text focus-visible:ring-offset-2 focus-visible:ring-offset-surface-card"
+            className={INPUT_CLASS}
             autoComplete="off"
             disabled={turboActive || pickingFile}
           />
@@ -414,7 +366,9 @@ export default function DownloadGate() {
             </p>
             <p className="mb-4 text-sm text-ink-secondary">
               Your order ID is in your booking confirmation email. Can't find it?{" "}
-              <Link to="/contact" className="inline-flex min-h-11 items-center text-accent underline underline-offset-4">Contact us</Link>
+              <Link to="/contact" className="inline-flex min-h-11 items-center text-accent underline underline-offset-4">
+                Contact us
+              </Link>
             </p>
           </>
         )}
@@ -430,9 +384,7 @@ export default function DownloadGate() {
             <div className="flex items-center justify-between gap-3 text-xs font-semibold mb-2">
               <span>
                 {formatBytes(turboProgress.transferredBytes)}
-                {turboProgress.totalBytes > 0
-                  ? ` / ${formatBytes(turboProgress.totalBytes)}`
-                  : ""}
+                {turboProgress.totalBytes > 0 ? ` / ${formatBytes(turboProgress.totalBytes)}` : ""}
               </span>
               <span>
                 {formatSpeed(turboProgress.bytesPerSecond)} · {formatEta(turboProgress.etaSeconds)}
@@ -462,7 +414,7 @@ export default function DownloadGate() {
               ) : (
                 <button
                   type="button"
-                  onClick={handleCancelTurbo}
+                  onClick={() => abortRef.current?.abort()}
                   className="px-3 py-1.5 rounded-md border border-danger-border text-danger-text hover:bg-danger-soft font-semibold"
                 >
                   Cancel

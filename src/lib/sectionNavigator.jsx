@@ -1,12 +1,4 @@
-import React, {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { HOME_SECTION_PREFETCH_BY_HASH, prefetchHomeSectionData, readHomeSectionData } from "./homeSectionData";
 import { alignToHashTarget, getCssHeaderOffsetPx } from "./scrollCoordinator";
@@ -36,27 +28,20 @@ export const ownsTripEntry = (entry) =>
   typeof entry?.key === "string" && entry.key.startsWith(`section-${tripDocumentKey}-`);
 
 const getHeaderOffsetPx = () => getCssHeaderOffsetPx(110);
-
 const isPlainPrimaryClick = (event, link = event.currentTarget) =>
   !event.defaultPrevented &&
   !event.button &&
   !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) &&
   /^(_self)?$/.test(link.getAttribute("target") || "");
-
 const replaceBrowserUrl = (href = `${window.location.pathname}${window.location.search}`) =>
   window.history.replaceState(window.history.state, "", href);
-
 const clearTripEntry = () => {
   const { [SECTION_TRIP_ENTRY]: marker, ...state } = window.history.state || {};
   if (marker) window.history.replaceState(state, "", window.location.href);
 };
-
 const prefetchSectionData = (hash) => {
-  const requiredKeys = HOME_SECTION_PREFETCH_BY_HASH[hash] || [];
-  const missingKeys = requiredKeys.filter((key) => readHomeSectionData(key) === null);
-  if (missingKeys.length > 0) {
-    prefetchHomeSectionData(missingKeys).catch(() => {});
-  }
+  const missing = (HOME_SECTION_PREFETCH_BY_HASH[hash] || []).filter((key) => readHomeSectionData(key) === null);
+  if (missing.length > 0) prefetchHomeSectionData(missing).catch(() => {});
 };
 
 export function SectionNavigationProvider({ routeShell = "browser", children }) {
@@ -86,10 +71,8 @@ export function SectionNavigationProvider({ routeShell = "browser", children }) 
 
   const cancelAlignment = useCallback(() => {
     clickAlignedHashRef.current = "";
-    if (alignmentCleanupRef.current) {
-      alignmentCleanupRef.current();
-      alignmentCleanupRef.current = null;
-    }
+    alignmentCleanupRef.current?.();
+    alignmentCleanupRef.current = null;
   }, []);
 
   const stopAlignment = useCallback(() => {
@@ -97,23 +80,20 @@ export function SectionNavigationProvider({ routeShell = "browser", children }) 
     finishSectionTrip();
   }, [cancelAlignment, finishSectionTrip]);
 
-  const alignTo = useCallback(
-    (hash, options = {}) => {
-      cancelAlignment();
-      alignmentCleanupRef.current = alignToHashTarget({
-        hash,
-        behavior: "auto",
-        getOffsetPx: getHeaderOffsetPx,
-        stableFramesRequired: 8,
-        preAlignStableFramesRequired: 8,
-        maxWaitMs: 4200,
-        minRuntimeMs: 0,
-        observeMutations: true,
-        ...options,
-      });
-    },
-    [cancelAlignment]
-  );
+  const alignTo = useCallback((hash, options = {}) => {
+    cancelAlignment();
+    alignmentCleanupRef.current = alignToHashTarget({
+      hash,
+      behavior: "auto",
+      getOffsetPx: getHeaderOffsetPx,
+      stableFramesRequired: 8,
+      preAlignStableFramesRequired: 8,
+      maxWaitMs: 4200,
+      minRuntimeMs: 0,
+      observeMutations: true,
+      ...options,
+    });
+  }, [cancelAlignment]);
 
   const cancelSectionNavigation = useCallback((superseded = false) => {
     const trip = tripRef.current;
@@ -134,89 +114,75 @@ export function SectionNavigationProvider({ routeShell = "browser", children }) 
   }, [stopAlignment]);
 
   const supersedePendingNavigation = useCallback((hash = "") => {
-    const committedLocation = locationRef.current;
+    const committed = locationRef.current;
     cancelSectionNavigation(true);
     const entry = window.history.state?.[SECTION_TRIP_ENTRY];
     const abandonedTrip = tripRef.current || (ownsTripEntry(entry) ? entry : null);
-    const winningState = withoutSupersededSectionTrip(committedLocation.state, abandonedTrip);
-    navigate(
-      { pathname: committedLocation.pathname, search: committedLocation.search, hash },
-      { replace: true, state: winningState }
-    );
+    const winningState = withoutSupersededSectionTrip(committed.state, abandonedTrip);
+    navigate({ pathname: committed.pathname, search: committed.search, hash }, { replace: true, state: winningState });
   }, [cancelSectionNavigation, navigate]);
 
-  const goToSection = useCallback(
-    (event, hash, alignment) => {
-      if (!isPlainPrimaryClick(event)) return false;
-      const normalizedHash = normalizeSectionHash(hash);
-      if (!normalizedHash) return false;
-      event.preventDefault();
+  const goToSection = useCallback((event, hash, alignment) => {
+    if (!isPlainPrimaryClick(event)) return false;
+    const normalizedHash = normalizeSectionHash(hash);
+    if (!normalizedHash) return false;
+    event.preventDefault();
 
-      if (locationRef.current.pathname === "/" && !locationRef.current.state?.backgroundLocation) {
-        if (pendingRouteRef.current) supersedePendingNavigation(normalizedHash);
-        intentRef.current = "";
-        clearPendingSectionTarget();
-        const committedHome = locationRef.current;
-        const search = sanitizeBrowserSearch(committedHome.pathname, committedHome.search);
-        replaceBrowserUrl(`${committedHome.pathname}${search}${normalizedHash}`);
-        announceSectionTarget(normalizedHash);
-        setActiveHomeHash(normalizedHash);
-        alignTo(normalizedHash, alignment);
-        clickAlignedHashRef.current = normalizedHash;
-        return true;
-      }
-
-      intentRef.current = normalizedHash;
-      const nextHref = buildHomeSectionHref(normalizedHash);
-      const trip = tripRef.current?.superseded ? null : tripRef.current;
-      const {
-        key = `section-${tripDocumentKey}-${++nextTripKey}`,
-        via = routeShell === "memory"
-          ? "memory"
-          : window.location.pathname !== locationRef.current.pathname ? "document" : "router",
-      } = trip || {};
-      const state = { sectionTrip: key };
-      if (!trip) {
-        tripRef.current = {
-          key, via, from: window.location.href, fromKey: locationRef.current.key,
-        };
-      }
-      if (via === "memory") {
-        if (trip) {
-          replaceBrowserUrl(nextHref);
-        } else {
-          const entry = window.history.state?.[SECTION_TRIP_ENTRY];
-          const updateHistory = ownsTripEntry(entry) && entry.superseded ? "replaceState" : "pushState";
-          window.history[updateHistory]({ ...window.history.state, [SECTION_TRIP_ENTRY]: { key } }, "", nextHref);
-        }
-      }
-      writePendingSectionTarget(normalizedHash, "/", key);
-      writeRouteTransitionIntent(normalizedHash);
-      document.documentElement.classList.add("route-transition-out");
-      prefetchSectionData(normalizedHash);
-      if (via === "document") {
-        window.location.assign(nextHref);
-        return true;
-      }
-      navigate({ pathname: "/", hash: normalizedHash }, { replace: Boolean(trip), state });
+    if (locationRef.current.pathname === "/" && !locationRef.current.state?.backgroundLocation) {
+      if (pendingRouteRef.current) supersedePendingNavigation(normalizedHash);
+      intentRef.current = "";
+      clearPendingSectionTarget();
+      const home = locationRef.current;
+      replaceBrowserUrl(`${home.pathname}${sanitizeBrowserSearch(home.pathname, home.search)}${normalizedHash}`);
+      announceSectionTarget(normalizedHash);
+      setActiveHomeHash(normalizedHash);
+      alignTo(normalizedHash, alignment);
+      clickAlignedHashRef.current = normalizedHash;
       return true;
-    },
-    [alignTo, navigate, routeShell, supersedePendingNavigation]
-  );
+    }
+
+    intentRef.current = normalizedHash;
+    const nextHref = buildHomeSectionHref(normalizedHash);
+    const trip = tripRef.current?.superseded ? null : tripRef.current;
+    const {
+      key = `section-${tripDocumentKey}-${++nextTripKey}`,
+      via = routeShell === "memory"
+        ? "memory"
+        : window.location.pathname !== locationRef.current.pathname ? "document" : "router",
+    } = trip || {};
+    if (!trip) {
+      tripRef.current = { key, via, from: window.location.href, fromKey: locationRef.current.key };
+    }
+    if (via === "memory") {
+      if (trip) {
+        replaceBrowserUrl(nextHref);
+      } else {
+        const entry = window.history.state?.[SECTION_TRIP_ENTRY];
+        const method = ownsTripEntry(entry) && entry.superseded ? "replaceState" : "pushState";
+        window.history[method]({ ...window.history.state, [SECTION_TRIP_ENTRY]: { key } }, "", nextHref);
+      }
+    }
+    writePendingSectionTarget(normalizedHash, "/", key);
+    writeRouteTransitionIntent(normalizedHash);
+    document.documentElement.classList.add("route-transition-out");
+    prefetchSectionData(normalizedHash);
+    if (via === "document") {
+      window.location.assign(nextHref);
+      return true;
+    }
+    navigate({ pathname: "/", hash: normalizedHash }, { replace: Boolean(trip), state: { sectionTrip: key } });
+    return true;
+  }, [alignTo, navigate, routeShell, supersedePendingNavigation]);
 
   const isOwnSectionArrival = useCallback(
-    (target) =>
-      Boolean(tripRef.current && !tripRef.current.superseded) &&
-      target.state?.sectionTrip === tripRef.current.key,
+    (target) => Boolean(tripRef.current && !tripRef.current.superseded) && target.state?.sectionTrip === tripRef.current.key,
     []
   );
 
   useIsomorphicLayoutEffect(() => {
     const trip = tripRef.current;
     if (trip && !trip.superseded) {
-      const isTripArrival = location.state?.sectionTrip === trip.key;
-      const isTripOrigin = location.key === trip.fromKey;
-      if (isTripArrival) {
+      if (location.state?.sectionTrip === trip.key) {
         trip.arrived = true;
         let task;
         const frame = window.requestAnimationFrame(() => {
@@ -228,9 +194,8 @@ export function SectionNavigationProvider({ routeShell = "browser", children }) 
           window.cancelAnimationFrame(frame);
           window.clearTimeout(task);
         };
-      } else if (!isTripOrigin) {
-        cancelSectionNavigation();
       }
+      if (location.key !== trip.fromKey) cancelSectionNavigation();
     }
     if (location.pathname !== "/") stopAlignment();
   }, [cancelSectionNavigation, finishSectionTrip, location.key, location.pathname, location.state, stopAlignment]);
@@ -253,9 +218,7 @@ export function SectionNavigationProvider({ routeShell = "browser", children }) 
       cancelSectionNavigation();
     };
     window.addEventListener("popstate", onTraversal);
-    return () => {
-      window.removeEventListener("popstate", onTraversal);
-    };
+    return () => window.removeEventListener("popstate", onTraversal);
   }, [cancelSectionNavigation]);
 
   useIsomorphicLayoutEffect(() => {
@@ -271,8 +234,7 @@ export function SectionNavigationProvider({ routeShell = "browser", children }) 
   useEffect(() => {
     const plainLink = (event) => {
       const link = event.target instanceof Element && event.target.closest("a[href]");
-      return link && /^https?:$/.test(link.protocol) && !link.hasAttribute("download") &&
-        isPlainPrimaryClick(event, link) && link;
+      return link && /^https?:$/.test(link.protocol) && !link.hasAttribute("download") && isPlainPrimaryClick(event, link) && link;
     };
     const captureLinkIntent = (event) => {
       const link = plainLink(event);
@@ -287,8 +249,7 @@ export function SectionNavigationProvider({ routeShell = "browser", children }) 
         }
         return;
       }
-      const homeSectionLink =
-        link.origin === window.location.origin && link.pathname === "/" && isHomeSectionHash(link.hash);
+      const homeSectionLink = link.origin === window.location.origin && link.pathname === "/" && isHomeSectionHash(link.hash);
       if (locationRef.current.pathname === "/" && link.href === `${window.location.origin}/`) {
         event.preventDefault();
         supersedePendingNavigation();
@@ -318,53 +279,26 @@ export function SectionNavigationProvider({ routeShell = "browser", children }) 
   }, [cancelSectionNavigation, supersedePendingNavigation]);
 
   useIsomorphicLayoutEffect(() => {
-    if (location.pathname !== "/") return;
-    if (isSupersededSectionTrip(location.state, tripRef.current)) return;
-
+    if (location.pathname !== "/" || isSupersededSectionTrip(location.state, tripRef.current)) return;
     const intentHash = intentRef.current;
     intentRef.current = "";
     const urlHash = normalizeSectionHash(activeHomeHash);
     const pendingHash = readPendingSectionTarget();
-    const targetHash = isHomeSectionHash(intentHash)
-      ? intentHash
-      : isHomeSectionHash(urlHash)
-      ? urlHash
-      : isHomeSectionHash(pendingHash)
-      ? pendingHash
-      : "";
-
+    const targetHash = [intentHash, urlHash, pendingHash].find(isHomeSectionHash) || "";
     if (!targetHash) {
       stopAlignment();
       return;
     }
-
     const fromPending = targetHash === intentHash || targetHash === pendingHash;
-    if (fromPending) {
-      clearPendingSectionTarget();
-    }
-
-    if (window.location.hash !== targetHash) {
-      replaceBrowserUrl(`${window.location.pathname}${window.location.search}${targetHash}`);
-    }
-
-    if (targetHash !== activeHomeHash) {
-      setActiveHomeHash(targetHash);
-    }
-
+    if (fromPending) clearPendingSectionTarget();
+    if (window.location.hash !== targetHash) replaceBrowserUrl(`${window.location.pathname}${window.location.search}${targetHash}`);
+    if (targetHash !== activeHomeHash) setActiveHomeHash(targetHash);
     if (targetHash === clickAlignedHashRef.current) return;
-
-    alignTo(targetHash, {
-      minRuntimeMs: fromPending ? 60 : 420,
-      preAlignStableFramesRequired: fromPending ? 1 : 5,
-    });
+    alignTo(targetHash, { minRuntimeMs: fromPending ? 60 : 420, preAlignStableFramesRequired: fromPending ? 1 : 5 });
   }, [activeHomeHash, alignTo, location.pathname, location.state, stopAlignment]);
 
   useEffect(() => cancelSectionNavigation, [cancelSectionNavigation]);
-
-  const actions = useMemo(
-    () => ({ goToSection, isOwnSectionArrival }),
-    [goToSection, isOwnSectionArrival]
-  );
+  const actions = useMemo(() => ({ goToSection, isOwnSectionArrival }), [goToSection, isOwnSectionArrival]);
 
   return (
     <SectionNavigationContext.Provider value={actions}>
@@ -376,5 +310,4 @@ export function SectionNavigationProvider({ routeShell = "browser", children }) 
 }
 
 export const useSectionNavigation = () => useContext(SectionNavigationContext);
-
 export const useActiveHomeSection = () => useContext(ActiveHomeSectionContext);

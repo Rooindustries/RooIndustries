@@ -4,19 +4,17 @@ import { isValidNewPassword, NEW_PASSWORD_REQUIREMENT } from "../lib/passwordPol
 import { useReferralAccount } from "../lib/useReferralAccount";
 import { requestDeadline } from "../lib/clientRequest";
 
-const PASSWORD_PENDING_MESSAGE =
-  "Your password change is saving. It will finish in a moment.";
-const PASSWORD_UPDATED_MESSAGE =
-  "Password updated. Log in with your new password.";
+const PASSWORD_PENDING_MESSAGE = "Your password change is saving. It will finish in a moment.";
+const PASSWORD_UPDATED_MESSAGE = "Password updated. Log in with your new password.";
 const PASSWORD_UNCERTAIN_MESSAGE =
-  "We couldn't tell if your password changed. " +
-  "Try signing in with the new one, and change it again if that doesn't work.";
+  "We couldn't tell if your password changed. Try signing in with the new one, and change it again if that doesn't work.";
 const PASSWORD_FAILED_MESSAGE = "Password update could not be completed. Please try again.";
+const INPUT_CLASS =
+  "w-full p-4 mt-1 bg-surface-input border border-line-input rounded-xl outline-none focus:border-info-border transition text-base";
 
 export default function RefChangePassword() {
   const nav = useNavigate();
   const { referral, loading: checking, error: accountError, retry } = useReferralAccount();
-
   const [pass1, setPass1] = useState("");
   const [pass2, setPass2] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
@@ -35,14 +33,22 @@ export default function RefChangePassword() {
   }, []);
 
   if (checking) return <p role="status" className="pt-32 text-center text-ink">Checking your account...</p>;
-  if (accountError) return (
-    <section className="pt-32 px-6 max-w-xl mx-auto text-ink">
-      <h1 className="section-title section-title-compact">Change Password</h1>
-      <p role="alert" className="mt-4 text-danger-text">{accountError}</p>
-      <button onClick={retry} className="mt-6 rounded-xl bg-accent-strong px-6 py-3 font-semibold text-accent-contrast">Retry</button>
-    </section>
-  );
+  if (accountError) {
+    return (
+      <section className="pt-32 px-6 max-w-xl mx-auto text-ink">
+        <h1 className="section-title section-title-compact">Change Password</h1>
+        <p role="alert" className="mt-4 text-danger-text">{accountError}</p>
+        <button onClick={retry} className="mt-6 rounded-xl bg-accent-strong px-6 py-3 font-semibold text-accent-contrast">Retry</button>
+      </section>
+    );
+  }
   if (!referral) return null;
+
+  const updateField = (setter) => (e) => {
+    editVersionRef.current += 1;
+    setOutcome((current) => (current?.type === "error" && current.kind !== "service" ? null : current));
+    setter(e.target.value);
+  };
 
   async function update() {
     if (!currentPassword || !pass1 || !pass2) {
@@ -54,10 +60,7 @@ export default function RefChangePassword() {
       return;
     }
     if (!isValidNewPassword(pass1)) {
-      setOutcome({
-        type: "error",
-        message: NEW_PASSWORD_REQUIREMENT,
-      });
+      setOutcome({ type: "error", message: NEW_PASSWORD_REQUIREMENT });
       return;
     }
 
@@ -65,26 +68,18 @@ export default function RefChangePassword() {
     setLoading(true);
     setOutcome(null);
     let passwordUpdateSent = false;
-
     try {
       const reauthResponse = await fetch("/api/auth/reauth", {
         method: "POST",
         signal: requestDeadline(15000),
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          flow: "referral",
-          password: currentPassword,
-          purpose: "change_password",
-        }),
+        body: JSON.stringify({ flow: "referral", password: currentPassword, purpose: "change_password" }),
       });
       const reauth = await reauthResponse.json().catch(() => ({}));
       if (!reauthResponse.ok || !reauth.ok) {
         if (reauth.reason === "password_incorrect") {
           if (editVersionRef.current === version) {
-            setOutcome({
-              type: "error",
-              message: reauth.error || "Current password is incorrect.",
-            });
+            setOutcome({ type: "error", message: reauth.error || "Current password is incorrect." });
           }
         } else {
           setOutcome({
@@ -102,45 +97,31 @@ export default function RefChangePassword() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password: pass1 }),
       });
-
       const data = await res.json().catch((error) => {
         if (res.ok) throw error;
         return {};
       });
-
       if (res.status === 202 || data.status === "pending") {
-        setOutcome({
-          type: "pending",
-          message: data.message || PASSWORD_PENDING_MESSAGE,
-        });
+        setOutcome({ type: "pending", message: data.message || PASSWORD_PENDING_MESSAGE });
         return;
       }
-
       if (!res.ok || !data.ok) {
         if (res.status === 401) {
           if (mountedRef.current) nav("/referrals/login");
           return;
         }
         if (editVersionRef.current === version) {
-          setOutcome({
-            type: "error",
-            message: data.error || "Password update could not be completed.",
-          });
+          setOutcome({ type: "error", message: data.error || "Password update could not be completed." });
         }
         return;
       }
-
-      setOutcome({
-        type: "success",
-        message: data.message || PASSWORD_UPDATED_MESSAGE,
-      });
+      setOutcome({ type: "success", message: data.message || PASSWORD_UPDATED_MESSAGE });
       setCurrentPassword("");
       setPass1("");
       setPass2("");
       if (mountedRef.current) {
         navTimerRef.current = setTimeout(() => {
-          if (!mountedRef.current) return;
-          nav("/referrals/login?notice=password-updated");
+          if (mountedRef.current) nav("/referrals/login?notice=password-updated");
         }, 1500);
       }
     } catch {
@@ -155,94 +136,36 @@ export default function RefChangePassword() {
     }
   }
 
+  const fields = [
+    ["ref-change-current-password", "Current Password", "current-password", "Enter current password", currentPassword, setCurrentPassword],
+    ["ref-change-new-password", "New Password", "new-password", "Enter new password", pass1, setPass1, "ref-change-password-requirement"],
+    ["ref-change-confirm-password", "Confirm Password", "new-password", "Confirm new password", pass2, setPass2],
+  ];
+
   return (
     <section className="pt-32 px-6 min-h-screen text-ink flex flex-col items-center">
-      <h1 className="section-title text-center">
-        Change Password
-      </h1>
-
+      <h1 className="section-title text-center">Change Password</h1>
       <form
-        className="mt-10 w-full max-w-md bg-surface-card backdrop-blur-xl
-                      border border-line-input shadow-[var(--shadow-card-glow)]
-                      rounded-2xl p-8 space-y-6"
+        className="mt-10 w-full max-w-md bg-surface-card backdrop-blur-xl border border-line-input shadow-[var(--shadow-card-glow)] rounded-2xl p-8 space-y-6"
         noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          update();
-        }}
+        onSubmit={(event) => { event.preventDefault(); update(); }}
       >
-        <div>
-          <label
-            htmlFor="ref-change-current-password"
-            className="text-accent text-sm font-semibold"
-          >
-            Current Password
-          </label>
-          <input
-            id="ref-change-current-password"
-            autoComplete="current-password"
-            type="password"
-            className="w-full p-4 mt-1 bg-surface-input border border-line-input rounded-xl
-                       outline-none focus:border-info-border transition text-base"
-            placeholder="Enter current password"
-            value={currentPassword}
-            onChange={(e) => {
-              editVersionRef.current += 1;
-              setOutcome(current => current?.type === "error" && current.kind !== "service" ? null : current);
-              setCurrentPassword(e.target.value);
-            }}
-          />
-        </div>
-
-        <div>
-          <label
-            htmlFor="ref-change-new-password"
-            className="text-accent text-sm font-semibold"
-          >
-            New Password
-          </label>
-          <input
-            id="ref-change-new-password"
-            autoComplete="new-password"
-            type="password"
-            aria-describedby="ref-change-password-requirement"
-            className="w-full p-4 mt-1 bg-surface-input border border-line-input rounded-xl
-                       outline-none focus:border-info-border transition text-base"
-            placeholder="Enter new password"
-            value={pass1}
-            onChange={(e) => {
-              editVersionRef.current += 1;
-              setOutcome(current => current?.type === "error" && current.kind !== "service" ? null : current);
-              setPass1(e.target.value);
-            }}
-          />
-          <p id="ref-change-password-requirement" className="mt-2 text-xs text-ink-muted">
-            {NEW_PASSWORD_REQUIREMENT}
-          </p>
-        </div>
-
-        <div>
-          <label
-            htmlFor="ref-change-confirm-password"
-            className="text-accent text-sm font-semibold"
-          >
-            Confirm Password
-          </label>
-          <input
-            id="ref-change-confirm-password"
-            autoComplete="new-password"
-            type="password"
-            className="w-full p-4 mt-1 bg-surface-input border border-line-input rounded-xl
-                       outline-none focus:border-info-border transition text-base"
-            placeholder="Confirm new password"
-            value={pass2}
-            onChange={(e) => {
-              editVersionRef.current += 1;
-              setOutcome(current => current?.type === "error" && current.kind !== "service" ? null : current);
-              setPass2(e.target.value);
-            }}
-          />
-        </div>
+        {fields.map(([id, label, autoComplete, placeholder, value, setter, describedBy]) => (
+          <div key={id}>
+            <label htmlFor={id} className="text-accent text-sm font-semibold">{label}</label>
+            <input
+              id={id}
+              autoComplete={autoComplete}
+              type="password"
+              aria-describedby={describedBy}
+              className={INPUT_CLASS}
+              placeholder={placeholder}
+              value={value}
+              onChange={updateField(setter)}
+            />
+            {describedBy && <p id={describedBy} className="mt-2 text-xs text-ink-muted">{NEW_PASSWORD_REQUIREMENT}</p>}
+          </div>
+        ))}
 
         {outcome ? (
           <div
@@ -263,26 +186,17 @@ export default function RefChangePassword() {
         <button
           type="submit"
           disabled={loading}
-          className={`w-full py-4 rounded-xl font-bold text-lg transition-all
-            ${
-              loading
-                ? "bg-surface-input opacity-40 cursor-not-allowed"
-                : "bg-accent-strong hover:bg-accent text-accent-contrast shadow-glow-soft"
-            }
-          `}
+          className={`w-full py-4 rounded-xl font-bold text-lg transition-all ${
+            loading ? "bg-surface-input opacity-40 cursor-not-allowed" : "bg-accent-strong hover:bg-accent text-accent-contrast shadow-glow-soft"
+          }`}
         >
           {loading ? "Saving..." : "Save Password"}
         </button>
 
-        <button
-          type="button"
-          onClick={() => nav("/referrals/dashboard")}
-          className="w-full text-sm text-accent opacity-80 hover:opacity-100 mt-2"
-        >
+        <button type="button" onClick={() => nav("/referrals/dashboard")} className="w-full text-sm text-accent opacity-80 hover:opacity-100 mt-2">
           Back to Dashboard
         </button>
       </form>
-
     </section>
   );
 }

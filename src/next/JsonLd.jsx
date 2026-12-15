@@ -10,7 +10,7 @@ export default function JsonLd({ data }) {
   if (!data) return null;
   return (
     <>
-      {/* nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- JSON is escaped by serializeJsonLd and covered by jsonLdSecurity.test.jsx. */}
+      {/* nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- JSON is escaped by serializeJsonLd and covered by tests/static-contracts.test.mjs. */}
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(data) }} />
     </>
   );

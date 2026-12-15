@@ -4,33 +4,20 @@ const DEFAULT_STALL_TIMEOUT_MS = 12_000;
 const DEFAULT_MAX_RETRIES = 5;
 const SPEED_WINDOW_MS = 3_000;
 
-export const supportsTurboDownload = () =>
-  typeof window !== "undefined" && typeof window.showSaveFilePicker === "function";
-
-const normalizeEtag = (value) =>
-  String(value || "").trim().replace(/^W\//, "").replace(/^"|"$/g, "");
-
+const normalizeEtag = (value) => String(value || "").trim().replace(/^W\//, "").replace(/^"|"$/g, "");
 const extractStrongEtag = (value) => {
   const trimmed = String(value || "").trim();
-  if (!trimmed || trimmed.startsWith("W/")) return "";
-  return normalizeEtag(trimmed);
+  return trimmed && !trimmed.startsWith("W/") ? normalizeEtag(trimmed) : "";
 };
+const cancelBody = (response) => response?.body?.cancel?.().catch(() => null);
+const typedError = (code, message, extra) => Object.assign(new Error(message), { code, ...extra });
+const isRetryableStatus = (status) => status === 408 || status === 429 || (status >= 500 && status <= 599);
 
 export const parseContentRange = (headerValue) => {
   const match = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(String(headerValue || "").trim());
   if (!match) return null;
-  const start = Number(match[1]);
-  const end = Number(match[2]);
-  const total = Number(match[3]);
-  if (
-    !Number.isSafeInteger(start) ||
-    !Number.isSafeInteger(end) ||
-    !Number.isSafeInteger(total) ||
-    start < 0 ||
-    end < start ||
-    end >= total ||
-    total <= 0
-  ) {
+  const [start, end, total] = match.slice(1).map(Number);
+  if (![start, end, total].every(Number.isSafeInteger) || start < 0 || end < start || end >= total || total <= 0) {
     return null;
   }
   return { start, end, total };
@@ -44,35 +31,28 @@ export const formatBytes = (bytes) => {
   return `${Math.round(value)} B`;
 };
 
-const typedError = (code, message) => Object.assign(new Error(message), { code });
-
 const waitDelay = (ms, signal) =>
   new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(typedError("TURBO_ABORTED", "Download canceled."));
       return;
     }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
     const onAbort = () => {
       clearTimeout(timer);
       reject(typedError("TURBO_ABORTED", "Download canceled."));
     };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
     signal?.addEventListener("abort", onAbort, { once: true });
   });
-
-const isRetryableStatus = (status) =>
-  status === 408 || status === 429 || (status >= 500 && status <= 599);
 
 const readExactBytes = async ({ response, expectedLength, signal, resetStallTimer, onBytes }) => {
   const buffer = new Uint8Array(expectedLength);
   let received = 0;
   let reader = null;
-  const onAbort = () => {
-    if (reader) reader.cancel().catch(() => null);
-  };
+  const onAbort = () => reader?.cancel().catch(() => null);
   signal.addEventListener("abort", onAbort, { once: true });
   try {
     if (signal.aborted) throw typedError("TURBO_ABORTED", "Download canceled.");
@@ -96,30 +76,18 @@ const readExactBytes = async ({ response, expectedLength, signal, resetStallTime
       if (signal.aborted) throw typedError("TURBO_ABORTED", "Download canceled.");
       resetStallTimer?.();
       if (part.byteLength !== expectedLength) {
-        throw Object.assign(
-          typedError("TURBO_TRUNCATED_CHUNK", "Received incomplete chunk."),
-          { retryable: true },
-        );
+        throw typedError("TURBO_TRUNCATED_CHUNK", "Received incomplete chunk.", { retryable: true });
       }
       buffer.set(part, 0);
       received = part.byteLength;
       onBytes?.(part.byteLength);
     }
     if (received !== expectedLength) {
-      throw Object.assign(
-        typedError("TURBO_TRUNCATED_CHUNK", "Received incomplete chunk."),
-        { retryable: true },
-      );
+      throw typedError("TURBO_TRUNCATED_CHUNK", "Received incomplete chunk.", { retryable: true });
     }
     return buffer;
   } catch (error) {
-    if (reader) {
-      try {
-        await reader.cancel();
-      } catch {
-        reader = null;
-      }
-    }
+    if (reader) await reader.cancel().catch(() => { reader = null; });
     throw error;
   } finally {
     signal.removeEventListener("abort", onAbort);
@@ -145,15 +113,11 @@ export const runTurboDownload = async ({
   } catch {
     throw typedError("TURBO_INVALID_URL", "Invalid download URL.");
   }
-  if (!["https:", "http:"].includes(parsedUrl.protocol)) {
-    throw typedError("TURBO_INVALID_URL", "Invalid download URL.");
-  }
+  if (!["https:", "http:"].includes(parsedUrl.protocol)) throw typedError("TURBO_INVALID_URL", "Invalid download URL.");
   if (typeof fileHandle?.createWritable !== "function") {
     throw typedError("TURBO_UNSUPPORTED", "Direct file saving is unavailable in this browser.");
   }
-  if (callerSignal?.aborted) {
-    throw typedError("TURBO_ABORTED", "Download canceled.");
-  }
+  if (callerSignal?.aborted) throw typedError("TURBO_ABORTED", "Download canceled.");
 
   const masterController = new AbortController();
   const isCanceled = () => Boolean(callerSignal?.aborted || masterController.signal.aborted);
@@ -189,9 +153,7 @@ export const runTurboDownload = async ({
     }
 
     if (probeResponse.status !== 206) {
-      if (probeResponse.body?.cancel) {
-        await probeResponse.body.cancel().catch(() => null);
-      }
+      await cancelBody(probeResponse);
       if (probeResponse.status === 403 || probeResponse.status === 404) {
         throw typedError("TURBO_UNAUTHORIZED", "Download link expired or unavailable.");
       }
@@ -204,15 +166,11 @@ export const runTurboDownload = async ({
     const probeRange = parseContentRange(probeResponse.headers.get("content-range"));
     const probeStrongEtag = extractStrongEtag(probeResponse.headers.get("etag"));
     if (!probeRange || probeRange.start !== 0 || probeRange.end !== 0) {
-      if (probeResponse.body?.cancel) {
-        await probeResponse.body.cancel().catch(() => null);
-      }
+      await cancelBody(probeResponse);
       throw typedError("TURBO_FALLBACK_REQUIRED", "Parallel download probe returned an unexpected range.");
     }
     if (!probeStrongEtag) {
-      if (probeResponse.body?.cancel) {
-        await probeResponse.body.cancel().catch(() => null);
-      }
+      await cancelBody(probeResponse);
       throw typedError(
         "TURBO_FALLBACK_REQUIRED",
         "Parallel download requires a strong validator. Starting standard download instead.",
@@ -220,11 +178,7 @@ export const runTurboDownload = async ({
     }
 
     try {
-      await readExactBytes({
-        response: probeResponse,
-        expectedLength: 1,
-        signal: probeController.signal,
-      });
+      await readExactBytes({ response: probeResponse, expectedLength: 1, signal: probeController.signal });
     } catch (bodyError) {
       if (callerSignal?.aborted) throw typedError("TURBO_ABORTED", "Download canceled.");
       if (probeTimedOut || bodyError?.code === "TURBO_ABORTED") {
@@ -281,23 +235,16 @@ export const runTurboDownload = async ({
     if (!force && now - lastEmitAt < 100) return;
     lastEmitAt = now;
     samples.push({ t: now, bytes: transferredBytes });
-    while (samples.length > 2 && now - samples[0].t > SPEED_WINDOW_MS) {
-      samples.shift();
-    }
-    const windowMs = Math.max(1, now - samples[0].t);
-    const windowBytes = Math.max(0, transferredBytes - samples[0].bytes);
-    const bytesPerSecond = (windowBytes * 1000) / windowMs;
+    while (samples.length > 2 && now - samples[0].t > SPEED_WINDOW_MS) samples.shift();
+    const bytesPerSecond = (Math.max(0, transferredBytes - samples[0].bytes) * 1000) / Math.max(1, now - samples[0].t);
     const elapsedMs = Math.max(1, now - startedAt);
-    const averageBytesPerSecond = (transferredBytes * 1000) / elapsedMs;
-    const remainingBytes = Math.max(0, totalBytes - transferredBytes);
-    const etaSeconds = bytesPerSecond > 0 ? remainingBytes / bytesPerSecond : null;
     onProgress({
       transferredBytes,
       totalBytes,
       percent: Math.min(100, (transferredBytes / totalBytes) * 100),
       bytesPerSecond,
-      averageBytesPerSecond,
-      etaSeconds,
+      averageBytesPerSecond: (transferredBytes * 1000) / elapsedMs,
+      etaSeconds: bytesPerSecond > 0 ? Math.max(0, totalBytes - transferredBytes) / bytesPerSecond : null,
       elapsedMs,
       phase,
     });
@@ -339,37 +286,24 @@ export const runTurboDownload = async ({
       });
 
       if (response.status !== 206) {
-        if (response.body?.cancel) {
-          await response.body.cancel().catch(() => null);
-        }
+        await cancelBody(response);
         const retryable = isRetryableStatus(response.status);
-        throw Object.assign(
-          typedError(
-            retryable ? "TURBO_RETRYABLE_HTTP" : "TURBO_FATAL_HTTP",
-            `Download server returned HTTP ${response.status}.`,
-          ),
+        throw typedError(
+          retryable ? "TURBO_RETRYABLE_HTTP" : "TURBO_FATAL_HTTP",
+          `Download server returned HTTP ${response.status}.`,
           { retryable },
         );
       }
 
       const contentRange = parseContentRange(response.headers.get("content-range"));
-      if (
-        !contentRange ||
-        contentRange.start !== chunk.start ||
-        contentRange.end !== chunk.end ||
-        contentRange.total !== totalBytes
-      ) {
-        if (response.body?.cancel) {
-          await response.body.cancel().catch(() => null);
-        }
+      if (!contentRange || contentRange.start !== chunk.start || contentRange.end !== chunk.end || contentRange.total !== totalBytes) {
+        await cancelBody(response);
         throw typedError("TURBO_INTEGRITY_MISMATCH", "Chunk byte range mismatch.");
       }
 
       const responseEtag = extractStrongEtag(response.headers.get("etag"));
       if (!responseEtag || responseEtag !== pinnedEtag) {
-        if (response.body?.cancel) {
-          await response.body.cancel().catch(() => null);
-        }
+        await cancelBody(response);
         throw typedError("TURBO_INTEGRITY_MISMATCH", "File changed during download.");
       }
 
@@ -387,17 +321,10 @@ export const runTurboDownload = async ({
     } catch (error) {
       transferredBytes = Math.max(0, transferredBytes - attemptBytes);
       emitProgress();
-      if (isCanceled()) {
-        throw typedError("TURBO_ABORTED", "Download canceled.");
-      }
-      if (stalled) {
-        throw Object.assign(typedError("TURBO_STALL", "Chunk stalled."), { retryable: true });
-      }
+      if (isCanceled()) throw typedError("TURBO_ABORTED", "Download canceled.");
+      if (stalled) throw typedError("TURBO_STALL", "Chunk stalled.", { retryable: true });
       if (error?.code) throw error;
-      throw Object.assign(
-        typedError("TURBO_NETWORK_ERROR", "Temporary network interruption."),
-        { retryable: true },
-      );
+      throw typedError("TURBO_NETWORK_ERROR", "Temporary network interruption.", { retryable: true });
     } finally {
       if (stallTimer) clearTimeout(stallTimer);
       masterController.signal.removeEventListener("abort", onMasterAbort);
@@ -409,9 +336,7 @@ export const runTurboDownload = async ({
       try {
         return await fetchChunkOnce(chunk);
       } catch (error) {
-        if (!error?.retryable || attempt >= maxRetries || isCanceled()) {
-          throw error;
-        }
+        if (!error?.retryable || attempt >= maxRetries || isCanceled()) throw error;
         await waitDelay(300 * 2 ** attempt, masterController.signal);
       }
     }
@@ -439,9 +364,7 @@ export const runTurboDownload = async ({
       throw error;
     }
     await writeChain;
-    if (isCanceled()) {
-      throw typedError("TURBO_ABORTED", "Download canceled.");
-    }
+    if (isCanceled()) throw typedError("TURBO_ABORTED", "Download canceled.");
     if (writtenBytes !== totalBytes) {
       throw typedError("TURBO_INCOMPLETE", "Downloaded file size did not match expected total.");
     }
@@ -450,18 +373,11 @@ export const runTurboDownload = async ({
     completed = true;
     emitProgress(true, "complete");
     const elapsedMs = Math.max(1, Date.now() - startedAt);
-    return {
-      totalBytes,
-      elapsedMs,
-      averageBytesPerSecond: (totalBytes * 1000) / elapsedMs,
-      streams: workerCount,
-    };
+    return { totalBytes, elapsedMs, averageBytesPerSecond: (totalBytes * 1000) / elapsedMs, streams: workerCount };
   } catch (error) {
     masterController.abort(error);
     await writeChain;
-    if (!completed && typeof writable.abort === "function") {
-      await writable.abort().catch(() => null);
-    }
+    if (!completed && typeof writable.abort === "function") await writable.abort().catch(() => null);
     throw error;
   } finally {
     callerSignal?.removeEventListener("abort", forwardAbort);

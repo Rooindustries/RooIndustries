@@ -1,60 +1,44 @@
 const { applyHomePageCopyOverrides, resolveHeroCopy } = require("./homeCopy");
 const { buildPackageOffers, withCanonicalFaqEntries } = require("./packageContent");
 
+const REFUSAL_MEMORY_MS = 10 * 60 * 1000;
+const PER_REQUEST_CONTENT_WAIT_MS = 1000;
+const HOME_RESOURCES = [
+  "hero", "reviews", "about", "services", "packages-list", "packages-settings",
+  "how-it-works", "supported-games", "faq-settings", "faq-questions", "referral-box",
+];
+
 const createPublicContentFetcher = async ({ confirmed = false } = {}) => {
-  const [{ fetchPublicContent, fetchPublicContentEntry }, { resolveSupabaseRuntimePolicy }] =
-    await Promise.all([
-      import("../server/content/publicContent.js"),
-      import("../server/supabase/runtime.js"),
-    ]);
+  const [{ fetchPublicContent, fetchPublicContentEntry }, { resolveSupabaseRuntimePolicy }] = await Promise.all([
+    import("../server/content/publicContent.js"),
+    import("../server/supabase/runtime.js"),
+  ]);
   const backend = resolveSupabaseRuntimePolicy().primaryBackend;
   if (!confirmed) {
-    return (resource) =>
-      fetchPublicContent({
-        resource,
-        backend,
-        searchParams: new URLSearchParams(),
-      });
+    return (resource) => fetchPublicContent({ resource, backend, searchParams: new URLSearchParams() });
   }
   return async (resource) => {
     const entry = await fetchPublicContentEntry({ resource, searchParams: new URLSearchParams() });
     if (!entry.confirmed) {
-      throw Object.assign(new Error("Public content was not confirmed at the current revision."), { code: "PUBLIC_CONTENT_UNCONFIRMED" });
+      throw Object.assign(new Error("Public content was not confirmed at the current revision."), {
+        code: "PUBLIC_CONTENT_UNCONFIRMED",
+      });
     }
     return entry.data;
   };
 };
 
 const refusals = new Map();
-const REFUSAL_MEMORY_MS = 10 * 60 * 1000;
-const refusalMark = (key) => refusals.get(key);
 const contentConfirmed = (key, mark, value) => {
   if (refusals.get(key) === mark) refusals.delete(key);
   return value;
 };
 
-async function fetchFaqQuestions() {
-  try {
-    const fetchContent = await createPublicContentFetcher();
-    const rows = await fetchContent("faq-questions");
-
-    if (!Array.isArray(rows)) return [];
-
-    return withCanonicalFaqEntries(rows)
-      .map((item) => ({
-        question: String(item?.question || "").trim(),
-        answer: String(item?.answer || "").trim(),
-      }))
-      .filter((item) => item.question && item.answer);
-  } catch {
-    console.warn("[content] FAQ fetch failed");
-    return [];
-  }
-}
-
 const refuseContentFallback = async (key, message, error) => {
   const now = Date.now();
-  for (const [refused, entry] of refusals) if (now - entry.at > REFUSAL_MEMORY_MS) refusals.delete(refused);
+  for (const [refused, entry] of refusals) {
+    if (now - entry.at > REFUSAL_MEMORY_MS) refusals.delete(refused);
+  }
   const ongoing = refusals.size > 0;
   refusals.set(key, { at: now });
   if (!ongoing) {
@@ -75,13 +59,32 @@ const loadAtOneRevision = async (resources, required) => {
   }
   if (problems.length) {
     throw Object.assign(new Error(`Page content is unavailable (${problems.join("; ")}).`), {
-      code: "PAGE_CONTENT_UNAVAILABLE", status: 503,
+      code: "PAGE_CONTENT_UNAVAILABLE",
+      status: 503,
     });
   }
   return parts;
 };
 
-const HOME_RESOURCES = ["hero", "reviews", "about", "services", "packages-list", "packages-settings", "how-it-works", "supported-games", "faq-settings", "faq-questions", "referral-box"];
+const readRequiredParts = async (key, resources, required, message) => {
+  const mark = refusals.get(key);
+  try {
+    const parts = await loadAtOneRevision(resources, required);
+    return contentConfirmed(key, mark, parts);
+  } catch (error) {
+    await refuseContentFallback(key, message, error);
+  }
+};
+
+const readOptionalResource = async (resource, { confirmed, fallback = null, warnLabel = "" } = {}) => {
+  try {
+    const fetchContent = await createPublicContentFetcher({ confirmed });
+    return await fetchContent(resource);
+  } catch {
+    if (warnLabel) console.warn(`[content] ${warnLabel} fetch failed`);
+    return fallback;
+  }
+};
 
 const buildHomePageData = (part) => applyHomePageCopyOverrides({
   hero: resolveHeroCopy(part("hero", null)),
@@ -97,21 +100,18 @@ const buildHomePageData = (part) => applyHomePageCopyOverrides({
   referralBox: part("referral-box", null),
 });
 
-async function fetchHomePageData({
-  requireContent = false,
-  requiredResources = HOME_RESOURCES,
-  page = "/",
-} = {}) {
-  const mark = refusalMark(page);
-  const refuse = (error) => refuseContentFallback(page, page === "/" ? "Home content unavailable; keeping the previous page" : "Page content unavailable; keeping the previous page", error);
+async function fetchFaqQuestions() {
+  const rows = await readOptionalResource("faq-questions", { warnLabel: "FAQ" });
+  if (!Array.isArray(rows)) return [];
+  return withCanonicalFaqEntries(rows)
+    .map((item) => ({ question: String(item?.question || "").trim(), answer: String(item?.answer || "").trim() }))
+    .filter((item) => item.question && item.answer);
+}
+
+async function fetchHomePageData({ requireContent = false, requiredResources = HOME_RESOURCES, page = "/" } = {}) {
   if (requireContent) {
-    let parts;
-    try {
-      parts = await loadAtOneRevision(HOME_RESOURCES, requiredResources);
-    } catch (error) {
-      await refuse(error);
-    }
-    contentConfirmed(page, mark);
+    const msg = page === "/" ? "Home content unavailable; keeping the previous page" : "Page content unavailable; keeping the previous page";
+    const parts = await readRequiredParts(page, HOME_RESOURCES, requiredResources, msg);
     return buildHomePageData((resource, fallback) => (resource in parts ? parts[resource] : fallback));
   }
   let fetchContent;
@@ -121,24 +121,18 @@ async function fetchHomePageData({
     console.warn("[content] home fetch failed");
     fetchContent = async () => null;
   }
-  const safeFetch = async (resource, fallback) => {
+  const values = await Promise.all(HOME_RESOURCES.map(async (resource) => {
+    const fallback = resource === "packages-list" || resource === "faq-questions" ? [] : null;
     try {
-      const data = await fetchContent(resource);
-      return data ?? fallback;
+      return (await fetchContent(resource)) ?? fallback;
     } catch {
       console.warn("[content] home fetch failed");
       return fallback;
     }
-  };
-
-  const values = await Promise.all(HOME_RESOURCES.map((resource) =>
-    safeFetch(resource, resource === "packages-list" || resource === "faq-questions" ? [] : null)
-  ));
+  }));
   const parts = Object.fromEntries(HOME_RESOURCES.map((resource, index) => [resource, values[index]]));
   return buildHomePageData((resource) => parts[resource]);
 }
-
-const PER_REQUEST_CONTENT_WAIT_MS = 1000;
 
 async function withinRequestWait(load, label) {
   let timer;
@@ -166,64 +160,29 @@ async function fetchDiscordBanner() {
   return link ? { link } : null;
 }
 
-async function fetchHeroCopy() {
-  try {
-    const fetchContent = await createPublicContentFetcher();
-    return resolveHeroCopy(await fetchContent("hero"));
-  } catch {
-    console.warn("[content] hero fetch failed");
-    return resolveHeroCopy(null);
-  }
-}
-
-async function fetchPrivacyPolicy() {
-  try {
-    const fetchContent = await createPublicContentFetcher();
-    return await fetchContent("privacy-policy");
-  } catch {
-    return null;
-  }
-}
+const fetchHeroCopy = async () => resolveHeroCopy(await readOptionalResource("hero", { warnLabel: "hero" }));
+const fetchPrivacyPolicy = () => readOptionalResource("privacy-policy");
 
 async function fetchStaticPageContent(resource, { requireContent = false, confirmed } = {}) {
-  const mark = refusalMark(resource);
   if (requireContent) {
-    try {
-      const parts = await loadAtOneRevision([resource], [resource]);
-      return contentConfirmed(resource, mark, parts[resource]);
-    } catch (error) {
-      await refuseContentFallback(resource, "Page content unavailable; keeping the previous page", error);
-    }
+    const parts = await readRequiredParts(resource, [resource], [resource], "Page content unavailable; keeping the previous page");
+    return parts[resource];
   }
-  try {
-    const fetchContent = await createPublicContentFetcher({ confirmed });
-    return await fetchContent(resource);
-  } catch {
-    return null;
-  }
+  return readOptionalResource(resource, { confirmed });
 }
 
+const READ_ERROR = Symbol("read_error");
+
 async function fetchContentList(resource, label, { requireContent = false } = {}) {
-  const mark = refusalMark(resource);
   if (requireContent) {
-    try {
-      const parts = await loadAtOneRevision([resource], [resource]);
-      return contentConfirmed(resource, mark, parts[resource]);
-    } catch (error) {
-      await refuseContentFallback(resource, `${label} content unavailable; keeping the previous page`, error);
-    }
+    const parts = await readRequiredParts(resource, [resource], [resource], `${label} content unavailable; keeping the previous page`);
+    return parts[resource];
   }
-  try {
-    const fetchContent = await createPublicContentFetcher();
-    const rows = await fetchContent(resource);
-    return Array.isArray(rows) ? rows : [];
-  } catch {
-    return null;
-  }
+  const rows = await readOptionalResource(resource, { fallback: READ_ERROR });
+  return rows === READ_ERROR ? null : Array.isArray(rows) ? rows : [];
 }
 
 const fetchBenchmarks = (options) => fetchContentList("benchmarks", "Benchmarks", options);
-
 const fetchReviewsGallery = (options) => fetchContentList("reviews-gallery", "Reviews", options);
 
 async function fetchPackagesPageData({
@@ -231,16 +190,8 @@ async function fetchPackagesPageData({
   requiredResources = ["packages-list", "packages-settings", "reviews"],
   page = "/packages",
 } = {}) {
-  const mark = refusalMark(page);
-  const refuse = (error) => refuseContentFallback(page, "Packages content unavailable; keeping the previous page", error);
   if (requireContent) {
-    let parts;
-    try {
-      parts = await loadAtOneRevision(requiredResources, requiredResources);
-    } catch (error) {
-      await refuse(error);
-    }
-    contentConfirmed(page, mark);
+    const parts = await readRequiredParts(page, requiredResources, requiredResources, "Packages content unavailable; keeping the previous page");
     return {
       packagesList: parts["packages-list"] ?? null,
       packagesSettings: parts["packages-settings"] ?? null,
@@ -254,6 +205,7 @@ async function fetchPackagesPageData({
     return { packagesList: null, packagesSettings: null, reviews: null };
   }
   const read = async (resource) => {
+    if (!requiredResources.includes(resource)) return null;
     try {
       return await fetchContent(resource);
     } catch {
@@ -261,9 +213,9 @@ async function fetchPackagesPageData({
     }
   };
   const [packagesList, packagesSettings, reviews] = await Promise.all([
-    requiredResources.includes("packages-list") ? read("packages-list") : Promise.resolve(null),
-    requiredResources.includes("packages-settings") ? read("packages-settings") : Promise.resolve(null),
-    requiredResources.includes("reviews") ? read("reviews") : Promise.resolve(null),
+    read("packages-list"),
+    read("packages-settings"),
+    read("reviews"),
   ]);
   return { packagesList, packagesSettings, reviews };
 }

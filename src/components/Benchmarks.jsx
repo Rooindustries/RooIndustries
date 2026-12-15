@@ -1,16 +1,20 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { urlFor } from "../lib/cmsImageUrl";
 import { imageSrcSet } from "../lib/imageSizeLadder";
 import { recordedShape } from "../lib/recordedShape";
 import { reportRequestError } from "../lib/clientRequest";
 import { getPublicContent } from "../lib/publicContentClient";
-import { Link } from "react-router-dom";
 import ImageZoomModal from "../components/ImageZoomModal";
 
 const reviewImageSizes = (width) =>
   `min(${[width && `${width}px`, "calc(100vw - 64px)", "1216px"].filter(Boolean).join(", ")})`;
+const buildImageSrc = (image, width) => (image ? urlFor(image).width(width).format("webp").quality(60).url() : "");
+const FOCUS_RING =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--color-canvas-deep)]";
+const COMPARE_SIZES = "(min-width: 1280px) 576px, (min-width: 768px) calc(50vw - 64px), calc(100vw - 84px)";
 
-export default function Benchmarks({ initialData = null, setIsModalOpen = () => {} }) {
+export default function Benchmarks({ initialData = null, setIsModalOpen }) {
   const [benchmarks, setBenchmarks] = useState(() => (Array.isArray(initialData) ? initialData : []));
   const [selectedImage, setSelectedImage] = useState(null);
   const [selectedAlt, setSelectedAlt] = useState("");
@@ -19,22 +23,14 @@ export default function Benchmarks({ initialData = null, setIsModalOpen = () => 
     setSelectedImage(src);
     setSelectedAlt(altText);
   };
-
   const handleCloseZoom = () => {
     setSelectedImage(null);
     setSelectedAlt("");
   };
 
-  const buildImageSrc = (image, width) =>
-    image
-      ? urlFor(image).width(width).format("webp").quality(60).url()
-      : "";
-
   useEffect(() => {
     getPublicContent("benchmarks")
-      .then((rows) => {
-        if (Array.isArray(rows)) setBenchmarks(rows);
-      })
+      .then((rows) => { if (Array.isArray(rows)) setBenchmarks(rows); })
       .catch(reportRequestError);
   }, []);
 
@@ -49,103 +45,75 @@ export default function Benchmarks({ initialData = null, setIsModalOpen = () => 
         />
       )}
 
-      <h1 className="section-title text-center">
-        Performance Benchmarks
-      </h1>
-      <p className="section-lede text-center">
-        Real results from real tuning.
-      </p>
+      <h1 className="section-title text-center">Performance Benchmarks</h1>
+      <p className="section-lede text-center">Real results from real tuning.</p>
       <p className="section-lede mb-12 text-center">
         Want numbers like these on your own PC?{" "}
-        <Link to="/packages" className="inline-flex min-h-11 items-center text-accent underline underline-offset-4">See the packages</Link>
+        <Link to="/packages" className="inline-flex min-h-11 items-center text-accent underline underline-offset-4">
+          See the packages
+        </Link>
       </p>
 
       <div className="py-5 px-4 max-w-7xl mx-auto text-ink">
         {benchmarks.map((b, i) => {
-          const beforeDims = b.beforeImage?.dimensions;
-          const afterDims = b.afterImage?.dimensions;
           const reviewDims = b.reviewImage?.dimensions;
-          const beforeAlt = b.title
-            ? `${b.title} benchmark before optimization`
-            : "Benchmark before optimization";
-          const afterAlt = b.title
-            ? `${b.title} benchmark after optimization`
-            : "Benchmark after optimization";
-          const reviewAlt = b.title
-            ? `${b.title} client review`
-            : "Client review screenshot";
+          const reviewAlt = b.title ? `${b.title} client review` : "Client review screenshot";
+          const panels = [
+            {
+              label: "BEFORE",
+              image: b.beforeImage,
+              alt: b.title ? `${b.title} benchmark before optimization` : "Benchmark before optimization",
+              frame: "border-danger-border",
+              badge: "bg-danger",
+              imgBorder: "border-danger-border group-hover:border-danger group-hover:shadow-danger-soft",
+            },
+            {
+              label: "AFTER",
+              image: b.afterImage,
+              alt: b.title ? `${b.title} benchmark after optimization` : "Benchmark after optimization",
+              frame: "border-success-border",
+              badge: "bg-success",
+              imgBorder: "border-success-border group-hover:border-success group-hover:shadow-success-soft",
+            },
+          ];
 
           return (
             <div key={i} className="mb-12">
               <h2 className="text-3xl font-bold text-center mb-1">{b.title}</h2>
-              {b.subtitle && (
-                <p className="text-center text-ink-secondary mb-4 text-sm">
-                  {b.subtitle}
-                </p>
-              )}
+              {b.subtitle && <p className="text-center text-ink-secondary mb-4 text-sm">{b.subtitle}</p>}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="border-2 border-danger-border rounded-lg p-2">
-                  <div className="bg-danger text-black text-xs font-bold px-2 py-1 inline-block rounded mb-2">
-                    BEFORE
-                  </div>
-                  <figure className="m-0">
-                    <button
-                      type="button"
-                      aria-label={`Open ${beforeAlt}`}
-                      className="group block w-full rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--color-canvas-deep)]"
-                      onClick={() =>
-                        handleOpenZoom(urlFor(b.beforeImage).url(), beforeAlt)
-                      }
-                    >
-                      <img
-                        src={buildImageSrc(b.beforeImage, 1280)}
-                        srcSet={imageSrcSet(b.beforeImage, buildImageSrc)}
-                        alt={beforeAlt}
-                        width={beforeDims?.width}
-                        height={beforeDims?.height}
-                        style={recordedShape(beforeDims)}
-                        loading={i === 0 ? "eager" : "lazy"}
-                        fetchPriority={i === 0 ? "high" : "auto"}
-                        decoding="async"
-                        sizes="(min-width: 1280px) 576px, (min-width: 768px) calc(50vw - 64px), calc(100vw - 84px)"
-                        className="rounded box-content w-[calc(100%-2px)] cursor-pointer shadow-lg border border-danger-border group-hover:border-danger group-hover:shadow-danger-soft transition duration-300"
-                      />
-                    </button>
-                    <figcaption className="sr-only">{beforeAlt}</figcaption>
-                  </figure>
-                </div>
-
-                <div className="border-2 border-success-border rounded-lg p-2">
-                  <div className="bg-success text-black text-xs font-bold px-2 py-1 inline-block rounded mb-2">
-                    AFTER
-                  </div>
-                  <figure className="m-0">
-                    <button
-                      type="button"
-                      aria-label={`Open ${afterAlt}`}
-                      className="group block w-full rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--color-canvas-deep)]"
-                      onClick={() =>
-                        handleOpenZoom(urlFor(b.afterImage).url(), afterAlt)
-                      }
-                    >
-                      <img
-                        src={buildImageSrc(b.afterImage, 1280)}
-                        srcSet={imageSrcSet(b.afterImage, buildImageSrc)}
-                        alt={afterAlt}
-                        width={afterDims?.width}
-                        height={afterDims?.height}
-                        style={recordedShape(afterDims)}
-                        loading={i === 0 ? "eager" : "lazy"}
-                        fetchPriority={i === 0 ? "high" : "auto"}
-                        decoding="async"
-                        sizes="(min-width: 1280px) 576px, (min-width: 768px) calc(50vw - 64px), calc(100vw - 84px)"
-                        className="rounded box-content w-[calc(100%-2px)] cursor-pointer shadow-lg border border-success-border group-hover:border-success group-hover:shadow-success-soft transition duration-300"
-                      />
-                    </button>
-                    <figcaption className="sr-only">{afterAlt}</figcaption>
-                  </figure>
-                </div>
+                {panels.map(({ label, image, alt, frame, badge, imgBorder }) => {
+                  const dims = image?.dimensions;
+                  return (
+                    <div key={label} className={`border-2 ${frame} rounded-lg p-2`}>
+                      <div className={`${badge} text-black text-xs font-bold px-2 py-1 inline-block rounded mb-2`}>{label}</div>
+                      <figure className="m-0">
+                        <button
+                          type="button"
+                          aria-label={`Open ${alt}`}
+                          className={`group block w-full rounded ${FOCUS_RING}`}
+                          onClick={() => handleOpenZoom(urlFor(image).url(), alt)}
+                        >
+                          <img
+                            src={buildImageSrc(image, 1280)}
+                            srcSet={imageSrcSet(image, buildImageSrc)}
+                            alt={alt}
+                            width={dims?.width}
+                            height={dims?.height}
+                            style={recordedShape(dims)}
+                            loading={i === 0 ? "eager" : "lazy"}
+                            fetchPriority={i === 0 ? "high" : "auto"}
+                            decoding="async"
+                            sizes={COMPARE_SIZES}
+                            className={`rounded box-content w-[calc(100%-2px)] cursor-pointer shadow-lg border ${imgBorder} transition duration-300`}
+                          />
+                        </button>
+                        <figcaption className="sr-only">{alt}</figcaption>
+                      </figure>
+                    </div>
+                  );
+                })}
               </div>
 
               {b.reviewImage && (
@@ -154,10 +122,8 @@ export default function Benchmarks({ initialData = null, setIsModalOpen = () => 
                     <button
                       type="button"
                       aria-label={`Open ${reviewAlt}`}
-                      className="group inline-block max-w-full rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--color-canvas-deep)]"
-                      onClick={() =>
-                        handleOpenZoom(urlFor(b.reviewImage).url(), reviewAlt)
-                      }
+                      className={`group inline-block max-w-full rounded-lg ${FOCUS_RING}`}
+                      onClick={() => handleOpenZoom(urlFor(b.reviewImage).url(), reviewAlt)}
                     >
                       <img
                         src={buildImageSrc(b.reviewImage, 960)}
