@@ -1,7 +1,7 @@
 const DEFAULT_ALLOWED_ORIGINS = ["https://www.rooindustries.com"];
 const MAX_DOWNLOAD_TTL_SECONDS = 7 * 24 * 60 * 60 + 300;
 const MAX_UPLOAD_TTL_SECONDS = 300;
-const MAX_UPLOAD_PART_BYTES = 64 * 1024 * 1024;
+const MAX_UPLOAD_PART_BYTES = 16 * 1024 * 1024;
 const LOCK_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_CONTENT_TYPE = "application/zip";
 const RESERVED_PREFIX = /^_(?:upload|locks)(?:\/|$)/i;
@@ -221,9 +221,11 @@ const verifyUploadHeaders = async (request, url, env) => {
 
 const readBoundedBody = async (request, maxBytes) => {
   const rawLength = request.headers.get("Content-Length");
+  let declaredLength = -1;
   if (rawLength !== null) {
     if (!/^\d+$/.test(rawLength.trim())) return { invalidLength: true };
-    if (Number(rawLength) > maxBytes) return { tooLarge: true };
+    declaredLength = Number(rawLength);
+    if (declaredLength > maxBytes) return { tooLarge: true };
   }
   if (!request.body || typeof request.body.getReader !== "function") {
     const buffer = await request.arrayBuffer();
@@ -231,6 +233,22 @@ const readBoundedBody = async (request, maxBytes) => {
     return { buffer: new Uint8Array(buffer) };
   }
   const reader = request.body.getReader();
+  if (declaredLength >= 0) {
+    const combined = new Uint8Array(declaredLength);
+    let offset = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      if (offset + value.byteLength > declaredLength) {
+        await reader.cancel();
+        return { tooLarge: true };
+      }
+      combined.set(value, offset);
+      offset += value.byteLength;
+    }
+    return { buffer: offset === declaredLength ? combined : combined.subarray(0, offset) };
+  }
   const chunks = [];
   let total = 0;
   while (true) {

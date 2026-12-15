@@ -130,11 +130,60 @@ const createMemoryR2 = () => {
   };
 };
 
+const listenGuarded = async (srv, port, host) => {
+  const deadline = Date.now() + 55_000;
+  while (true) {
+    try {
+      await new Promise((resolve, reject) => {
+        const onError = (error) => {
+          srv.off("listening", onListening);
+          reject(error);
+        };
+        const onListening = () => {
+          srv.off("error", onError);
+          resolve();
+        };
+        srv.once("error", onError);
+        srv.once("listening", onListening);
+        srv.listen(port, host);
+      });
+      return;
+    } catch (error) {
+      if (error?.code !== "EADDRINUSE" || Date.now() >= deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+};
+
 const run = async (...args) => {
-  const cmd = ["scripts/upload-download-r2.mjs", "utilities", file, "--env", settings, ...args];
-  const options = { env: { PATH: process.env.PATH, NODE_ENV: "test" }, timeout: 20_000 };
-  const { stdout } = await exec(process.execPath, cmd, options);
-  return JSON.parse(stdout);
+  const guarded =
+    process.env.TOOLING_NETWORK_GUARD === "1" && process.env.BASE_URL
+      ? new URL(process.env.BASE_URL)
+      : null;
+  await listenGuarded(server, guarded ? Number(guarded.port) : 0, guarded?.hostname || "127.0.0.1");
+  try {
+    const entry = { slug: "utilities", storageBackend: "r2" };
+    await fs.writeFile(
+      settings,
+      [
+        `DOWNLOAD_CATALOG_JSON=${JSON.stringify([entry])}`,
+        `DOWNLOAD_R2_ORIGIN=${workerOrigin}`,
+        `DOWNLOAD_R2_ENDPOINT=http://${guarded?.hostname || "127.0.0.1"}:${server.address().port}`,
+        `DOWNLOAD_R2_SIGNING_SECRET=${downloadSecret}`,
+        `DOWNLOAD_R2_UPLOAD_SECRET=${uploadSecret}`,
+      ].join("\n"),
+      { mode: 0o600 },
+    );
+    const cmd = ["scripts/upload-download-r2.mjs", "utilities", file, "--env", settings, ...args];
+    const options = { env: { PATH: process.env.PATH, NODE_ENV: "test" }, timeout: 25_000 };
+    const { stdout } = await exec(process.execPath, cmd, options);
+    return JSON.parse(stdout);
+  } finally {
+    if (server?.listening) {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
 };
 
 beforeAll(async () => {
@@ -188,30 +237,13 @@ beforeEach(async () => {
     res.writeHead(workerRes.status, responseHeaders);
     res.end(req.method === "HEAD" ? undefined : Buffer.from(await workerRes.arrayBuffer()));
   });
-
-  const guarded =
-    process.env.TOOLING_NETWORK_GUARD === "1" && process.env.BASE_URL
-      ? new URL(process.env.BASE_URL)
-      : null;
-  await new Promise((resolve) =>
-    server.listen(guarded ? Number(guarded.port) : 0, guarded?.hostname || "127.0.0.1", resolve),
-  );
-  const entry = { slug: "utilities", storageBackend: "r2" };
-  await fs.writeFile(
-    settings,
-    [
-      `DOWNLOAD_CATALOG_JSON=${JSON.stringify([entry])}`,
-      `DOWNLOAD_R2_ORIGIN=${workerOrigin}`,
-      `DOWNLOAD_R2_ENDPOINT=http://${guarded?.hostname || "127.0.0.1"}:${server.address().port}`,
-      `DOWNLOAD_R2_SIGNING_SECRET=${downloadSecret}`,
-      `DOWNLOAD_R2_UPLOAD_SECRET=${uploadSecret}`,
-    ].join("\n"),
-    { mode: 0o600 },
-  );
 });
 
 afterEach(async () => {
-  await new Promise((resolve) => server.close(resolve));
+  if (server?.listening) {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
   await fs.rm(directory, { recursive: true, force: true });
 });
 
@@ -226,7 +258,7 @@ test("dry run checks remote HEAD without uploading", async () => {
 });
 
 test("uploads a multi-part ZIP, verifies HEAD metadata, refuses overwrite without flag, and supports --overwrite", async () => {
-  const bytes = singleFileZip(Buffer.alloc(16 * 1024 * 1024, 5));
+  const bytes = singleFileZip(Buffer.alloc(8 * 1024 * 1024, 5));
   await fs.writeFile(file, bytes);
 
   const uploaded = await run("--apply", "--concurrency", "2");
@@ -249,7 +281,7 @@ test("uploads a multi-part ZIP, verifies HEAD metadata, refuses overwrite withou
 }, 25_000);
 
 test("retries a failing part and aborts multipart session cleanly without leaking secrets", async () => {
-  await fs.writeFile(file, singleFileZip(Buffer.alloc(16 * 1024 * 1024, 2)));
+  await fs.writeFile(file, singleFileZip(Buffer.alloc(8 * 1024 * 1024, 2)));
   state.failPart = 2;
   await expect(run("--apply", "--concurrency", "2")).rejects.toMatchObject({
     code: 1,

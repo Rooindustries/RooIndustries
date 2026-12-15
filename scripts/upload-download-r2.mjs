@@ -20,7 +20,7 @@ import {
 } from "../src/server/downloads/downloadR2.js";
 import { contentDisposition, normalizeEtag } from "../src/server/downloads/downloadRedirect.js";
 
-const PART_BYTES = 16 * 1024 * 1024;
+const PART_BYTES = 8 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 120_000;
 const COMPLETE_RECONCILE_MS = 30_000;
 const UPLOAD_SIG_TTL_SECONDS = 180;
@@ -74,7 +74,7 @@ const readOptions = () => {
   if (!slug || positionals.length > 2 || !values.env) throw new OperatorError(usage);
   if (overwrite && !apply) throw new OperatorError("--overwrite requires --apply.");
   if (apply && verifyOnly) throw new OperatorError("--apply and --verify-only are mutually exclusive.");
-  const concurrency = values.concurrency ? Number(values.concurrency) : 4;
+  const concurrency = values.concurrency ? Number(values.concurrency) : 2;
   if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 4) {
     throw new OperatorError("--concurrency must be an integer between 1 and 4.");
   }
