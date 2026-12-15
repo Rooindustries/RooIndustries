@@ -24,27 +24,28 @@ export const PAYMENT_STATUS_ABANDONED = "abandoned";
 export const PAYMENT_HOLD_MINUTES = 20;
 export const PAYMENT_RECOVERY_MINUTES = 15;
 
-export const stableHash = (value, length = 24) =>
-  crypto
-    .createHash("sha256")
-    .update(String(value || ""))
-    .digest("hex")
-    .slice(0, Math.max(8, Number(length) || 24));
+const TERMINAL_STATUSES = new Set([
+  PAYMENT_STATUS_BOOKED, PAYMENT_STATUS_EMAIL_PARTIAL, PAYMENT_STATUS_NEEDS_RECOVERY,
+  PAYMENT_STATUS_FAILED, PAYMENT_STATUS_REFUNDED, PAYMENT_STATUS_ABANDONED,
+]);
+const PENDING_STATUSES = new Set([
+  PAYMENT_STATUS_STARTED, PAYMENT_STATUS_CAPTURED_CLIENT, PAYMENT_STATUS_CAPTURED_WEBHOOK,
+  PAYMENT_STATUS_FINALIZING, PAYMENT_STATUS_VERIFIED_SERVER,
+]);
 
-const normalizeLowerTrim = (value) => String(value || "").trim().toLowerCase();
+const trim = (value) => String(value || "").trim();
+const lower = (value) => trim(value).toLowerCase();
 const normalizeMoney = (value, currency = "USD") => {
   const decimals = currencyDecimals(currency);
   const parsed = Number(value);
-  if (!Number.isFinite(parsed)) return (0).toFixed(decimals);
-  return parsed.toFixed(decimals);
+  return (Number.isFinite(parsed) ? parsed : 0).toFixed(decimals);
 };
 
+export const stableHash = (value, length = 24) =>
+  crypto.createHash("sha256").update(String(value || "")).digest("hex").slice(0, Math.max(8, Number(length) || 24));
+
 export const stringifyJson = (value) => {
-  try {
-    return JSON.stringify(value || {});
-  } catch {
-    return "{}";
-  }
+  try { return JSON.stringify(value || {}); } catch { return "{}"; }
 };
 
 export const parseJson = (value, fallback = {}) => {
@@ -58,196 +59,101 @@ export const parseJson = (value, fallback = {}) => {
 };
 
 export const buildBookingSeedKey = ({
-  provider = "",
-  packageTitle = "",
-  originalOrderId = "",
-  startTimeUTC = "",
-  email = "",
-}) =>
-  [
-    String(provider || "").trim().toLowerCase(),
-    String(packageTitle || "").trim().toLowerCase(),
-    String(originalOrderId || "").trim(),
-    String(startTimeUTC || "").trim(),
-    String(email || "").trim().toLowerCase(),
-  ]
-    .filter(Boolean)
-    .join(":");
+  provider = "", packageTitle = "", originalOrderId = "", startTimeUTC = "", email = "",
+}) => [lower(provider), lower(packageTitle), trim(originalOrderId), trim(startTimeUTC), lower(email)].filter(Boolean).join(":");
 
 export const buildPricingFingerprint = ({
-  provider = "",
-  packageTitle = "",
-  originalOrderId = "",
-  startTimeUTC = "",
-  email = "",
-  grossAmount = 0,
-  netAmount = 0,
-  discountAmount = 0,
-  referralId = "",
-  referralCode = "",
-  couponCode = "",
-  currency = "",
+  provider = "", packageTitle = "", originalOrderId = "", startTimeUTC = "", email = "",
+  grossAmount = 0, netAmount = 0, discountAmount = 0, referralId = "", referralCode = "",
+  couponCode = "", currency = "",
 }) =>
   stringifyJson({
-    provider: normalizeLowerTrim(provider),
-    packageTitle: String(packageTitle || "").trim(),
-    originalOrderId: String(originalOrderId || "").trim(),
-    startTimeUTC: String(startTimeUTC || "").trim(),
-    email: normalizeLowerTrim(email),
+    provider: lower(provider),
+    packageTitle: trim(packageTitle),
+    originalOrderId: trim(originalOrderId),
+    startTimeUTC: trim(startTimeUTC),
+    email: lower(email),
     grossAmount: normalizeMoney(grossAmount, currency),
     netAmount: normalizeMoney(netAmount, currency),
     discountAmount: normalizeMoney(discountAmount, currency),
-    referralId: String(referralId || "").trim(),
-    referralCode: normalizeLowerTrim(referralCode),
-    couponCode: normalizeLowerTrim(couponCode),
-    currency: String(currency || "").trim().toUpperCase(),
+    referralId: trim(referralId),
+    referralCode: lower(referralCode),
+    couponCode: lower(couponCode),
+    currency: trim(currency).toUpperCase(),
   });
 
-export const buildQuoteFingerprint = ({
-  bookingPayload = {},
-  quote = {},
-  currency = "",
-  legacy = false,
-}) => {
-  const resolvedCurrency = legacy
-    ? "QUOTE"
-    : String(currency || quote.currency || "USD").trim().toUpperCase() || "USD";
+export const buildQuoteFingerprint = ({ bookingPayload = {}, quote = {}, currency = "", legacy = false }) => {
+  const isFree = lower(quote.paymentProvider) === "free";
   return stableHash(
     buildPricingFingerprint({
-      provider:
-        String(quote.paymentProvider || "").trim().toLowerCase() === "free"
-          ? "free"
-          : "paid",
+      provider: isFree ? "free" : "paid",
       packageTitle: bookingPayload.packageTitle || "",
       originalOrderId: bookingPayload.originalOrderId || "",
       startTimeUTC: bookingPayload.startTimeUTC || "",
       email: bookingPayload.email || "",
       grossAmount: Number(quote.effectiveGrossAmount || 0),
-      netAmount:
-        String(quote.paymentProvider || "").trim().toLowerCase() === "free"
-          ? 0
-          : Number(quote.effectiveNetAmount || 0),
+      netAmount: isFree ? 0 : Number(quote.effectiveNetAmount || 0),
       discountAmount: Number(quote.effectiveDiscountAmount || 0),
-      referralId: String(quote.effectiveReferralId || "").trim(),
-      referralCode: String(quote.effectiveReferralCode || "").trim(),
+      referralId: trim(quote.effectiveReferralId),
+      referralCode: trim(quote.effectiveReferralCode),
       couponCode: bookingPayload.couponCode || "",
-      currency: resolvedCurrency,
+      currency: legacy ? "QUOTE" : trim(currency || quote.currency || "USD").toUpperCase() || "USD",
     }),
     64
   );
 };
 
-export const buildPaymentSessionScope = ({
-  bookingPayload = {},
-  holdNonce = "",
-}) => {
-  const holdId = String(bookingPayload.slotHoldId || "").trim();
-  if (holdId) return `hold:${holdId}:${String(holdNonce || "").trim()}`;
-
-  const originalOrderId = String(bookingPayload.originalOrderId || "").trim();
-  if (originalOrderId) {
-    return [
-      "upgrade",
-      originalOrderId,
-      normalizeLowerTrim(bookingPayload.packageTitle),
-    ].join(":");
-  }
-
-  return [
-    "booking",
-    normalizeLowerTrim(bookingPayload.packageTitle),
-    String(bookingPayload.startTimeUTC || "").trim(),
-    normalizeLowerTrim(bookingPayload.email),
-  ].join(":");
+export const buildPaymentSessionScope = ({ bookingPayload = {}, holdNonce = "" }) => {
+  const holdId = trim(bookingPayload.slotHoldId);
+  if (holdId) return `hold:${holdId}:${trim(holdNonce)}`;
+  const originalOrderId = trim(bookingPayload.originalOrderId);
+  if (originalOrderId) return ["upgrade", originalOrderId, lower(bookingPayload.packageTitle)].join(":");
+  return ["booking", lower(bookingPayload.packageTitle), trim(bookingPayload.startTimeUTC), lower(bookingPayload.email)].join(":");
 };
 
-export const buildPaymentSessionRecordId = (scope = "") =>
-  `paymentRecord.session.${stableHash(scope, 40)}`;
+export const buildPaymentSessionRecordId = (scope = "") => `paymentRecord.session.${stableHash(scope, 40)}`;
+export const buildPaymentStartClaimId = (scope = "") => `paymentStartClaim.${stableHash(scope, 40)}`;
+export const buildPaymentUpgradeLockId = (scope = "") => `paymentUpgradeLock.${stableHash(scope, 40)}`;
 
-export const buildPaymentStartClaimId = (scope = "") =>
-  `paymentStartClaim.${stableHash(scope, 40)}`;
-
-export const buildPaymentUpgradeLockId = (scope = "") =>
-  `paymentUpgradeLock.${stableHash(scope, 40)}`;
-
-export const buildPaymentProofClaimId = ({
-  provider = "",
-  providerOrderId = "",
-  providerPaymentId = "",
-}) => {
-  const normalizedProvider = normalizeLowerTrim(provider) || "unknown";
-  const proofId =
-    ["razorpay", "dodo"].includes(normalizedProvider)
-      ? String(providerPaymentId || "").trim()
-      : String(providerOrderId || providerPaymentId || "").trim();
-  return proofId
-    ? `paymentProofClaim.${normalizedProvider}.${stableHash(proofId, 40)}`
-    : "";
+export const buildPaymentProofClaimId = ({ provider = "", providerOrderId = "", providerPaymentId = "" }) => {
+  const normalizedProvider = lower(provider) || "unknown";
+  const proofId = ["razorpay", "dodo"].includes(normalizedProvider)
+    ? trim(providerPaymentId)
+    : trim(providerOrderId || providerPaymentId);
+  return proofId ? `paymentProofClaim.${normalizedProvider}.${stableHash(proofId, 40)}` : "";
 };
 
-export const buildPaymentProviderIdempotencyKey = (paymentRecordId = "") =>
-  `roo_${stableHash(paymentRecordId, 32)}`;
+export const buildPaymentProviderIdempotencyKey = (paymentRecordId = "") => `roo_${stableHash(paymentRecordId, 32)}`;
 
-export const buildWebhookReceiptId = ({
-  provider = "",
-  eventId = "",
-  eventType = "",
-  rawBody = "",
-}) =>
-  `paymentWebhookReceipt.${normalizeLowerTrim(provider) || "unknown"}.${stableHash(
-    normalizeLowerTrim(provider) === "dodo" && eventId
-      ? String(eventId).trim()
-      : `${eventId || ""}:${eventType || ""}:${rawBody || ""}`,
-    40
-  )}`;
+export const buildWebhookReceiptId = ({ provider = "", eventId = "", eventType = "", rawBody = "" }) => {
+  const normalizedProvider = lower(provider) || "unknown";
+  const seed = normalizedProvider === "dodo" && eventId ? trim(eventId) : `${eventId || ""}:${eventType || ""}:${rawBody || ""}`;
+  return `paymentWebhookReceipt.${normalizedProvider}.${stableHash(seed, 40)}`;
+};
 
 export const getPaymentRecoveryBackoffMinutes = (attemptCount = 0) => {
   const normalized = Math.max(0, Number(attemptCount) || 0);
-  if (normalized <= 1) return 1;
-  if (normalized === 2) return 5;
-  if (normalized === 3) return 15;
-  return 60;
+  return normalized <= 1 ? 1 : normalized === 2 ? 5 : normalized === 3 ? 15 : 60;
 };
 
 export const getNextPaymentRecoveryAt = (attemptCount = 0, now = Date.now()) =>
-  new Date(
-    Number(now) + getPaymentRecoveryBackoffMinutes(attemptCount) * 60 * 1000
-  ).toISOString();
+  new Date(Number(now) + getPaymentRecoveryBackoffMinutes(attemptCount) * 60 * 1000).toISOString();
 
-export const buildPaymentRecordId = ({
-  provider = "",
-  providerOrderId = "",
-  providerPaymentId = "",
-  bookingSeedKey = "",
-}) => {
-  const normalizedProvider = String(provider || "").trim().toLowerCase() || "unknown";
-  if (normalizedProvider === "paypal" && providerOrderId) {
-    return `paymentRecord.paypal.${String(providerOrderId).trim()}`;
-  }
-  if (normalizedProvider === "razorpay" && providerPaymentId) {
-    return `paymentRecord.razorpay.payment.${String(providerPaymentId).trim()}`;
-  }
-  if (normalizedProvider === "razorpay" && providerOrderId) {
-    return `paymentRecord.razorpay.order.${String(providerOrderId).trim()}`;
-  }
-
+export const buildPaymentRecordId = ({ provider = "", providerOrderId = "", providerPaymentId = "", bookingSeedKey = "" }) => {
+  const normalizedProvider = lower(provider) || "unknown";
+  if (normalizedProvider === "paypal" && providerOrderId) return `paymentRecord.paypal.${trim(providerOrderId)}`;
+  if (normalizedProvider === "razorpay" && providerPaymentId) return `paymentRecord.razorpay.payment.${trim(providerPaymentId)}`;
+  if (normalizedProvider === "razorpay" && providerOrderId) return `paymentRecord.razorpay.order.${trim(providerOrderId)}`;
   const fallbackSeed = bookingSeedKey || `${normalizedProvider}:${providerOrderId}:${providerPaymentId}`;
   return `paymentRecord.${normalizedProvider}.${stableHash(fallbackSeed)}`;
 };
 
-export const buildPaymentRecordEvent = ({
-  status = "",
-  source = "",
-  reason = "",
-  data = null,
-}) => ({
-  _key: stableHash(
-    `${status}:${source}:${reason}:${Date.now()}:${Math.random()}`
-  ),
+export const buildPaymentRecordEvent = ({ status = "", source = "", reason = "", data = null }) => ({
+  _key: stableHash(`${status}:${source}:${reason}:${Date.now()}:${Math.random()}`),
   at: new Date().toISOString(),
-  status: String(status || "").trim(),
-  source: String(source || "").trim(),
-  reason: String(reason || "").trim(),
+  status: trim(status),
+  source: trim(source),
+  reason: trim(reason),
   dataJson: data ? stringifyJson(data) : "",
 });
 
@@ -257,114 +163,41 @@ export const mergePaymentRecordEvents = (existing = [], nextEvent = null) => {
   return list.slice(-40);
 };
 
-export const isPaymentTerminalStatus = (status = "") => {
-  const normalized = String(status || "").trim().toLowerCase();
-  return (
-    normalized === PAYMENT_STATUS_BOOKED ||
-    normalized === PAYMENT_STATUS_EMAIL_PARTIAL ||
-    normalized === PAYMENT_STATUS_NEEDS_RECOVERY ||
-    normalized === PAYMENT_STATUS_FAILED ||
-    normalized === PAYMENT_STATUS_REFUNDED ||
-    normalized === PAYMENT_STATUS_ABANDONED
-  );
-};
+export const isPaymentTerminalStatus = (status = "") => TERMINAL_STATUSES.has(lower(status));
+export const isPaymentPendingStatus = (status = "") => PENDING_STATUSES.has(lower(status));
+export const getPaymentHoldExpiryIso = (minutes = PAYMENT_HOLD_MINUTES) => new Date(Date.now() + minutes * 60 * 1000).toISOString();
 
-export const getPaymentHoldExpiryIso = (minutes = PAYMENT_HOLD_MINUTES) =>
-  new Date(Date.now() + minutes * 60 * 1000).toISOString();
-
-export const isPaymentPendingStatus = (status = "") => {
-  const normalized = String(status || "").trim().toLowerCase();
-  return (
-    normalized === PAYMENT_STATUS_STARTED ||
-    normalized === PAYMENT_STATUS_CAPTURED_CLIENT ||
-    normalized === PAYMENT_STATUS_CAPTURED_WEBHOOK ||
-    normalized === PAYMENT_STATUS_FINALIZING ||
-    normalized === PAYMENT_STATUS_VERIFIED_SERVER
-  );
-};
-
-export const getPaymentRecordById = async (client, id) => {
-  if (!id) return null;
-  return client.fetch(
-    `*[_type == $type && _id == $id][0]`,
-    { type: PAYMENT_RECORD_TYPE, id }
-  );
-};
+export const getPaymentRecordById = async (client, id) =>
+  id ? client.fetch(`*[_type == $type && _id == $id][0]`, { type: PAYMENT_RECORD_TYPE, id }) : null;
 
 const hasPaymentRecordBookingPayload = (record = {}) => {
   const payload = record?.bookingPayload;
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    return false;
-  }
-
-  return !!(
-    String(payload.packageTitle || "").trim() ||
-    String(payload.originalOrderId || "").trim() ||
-    String(payload.startTimeUTC || "").trim()
+  return Boolean(
+    payload && typeof payload === "object" && !Array.isArray(payload) &&
+    (trim(payload.packageTitle) || trim(payload.originalOrderId) || trim(payload.startTimeUTC))
   );
 };
 
 export const findPaymentRecordByProviderData = async ({
-  client,
-  provider = "",
-  providerOrderId = "",
-  providerPaymentId = "",
+  client, provider = "", providerOrderId = "", providerPaymentId = "",
 }) => {
-  const normalizedProvider = String(provider || "").trim().toLowerCase();
+  const normalizedProvider = lower(provider);
   if (!normalizedProvider) return null;
-
   let byProviderPaymentId = null;
   if (providerPaymentId) {
     const byPaymentId = await client.fetch(
       `*[_type == $type && provider == $provider && providerPaymentId == $providerPaymentId][0]`,
-      {
-        type: PAYMENT_RECORD_TYPE,
-        provider: normalizedProvider,
-        providerPaymentId,
-      }
+      { type: PAYMENT_RECORD_TYPE, provider: normalizedProvider, providerPaymentId }
     );
-    if (byPaymentId?._id && hasPaymentRecordBookingPayload(byPaymentId)) {
-      return byPaymentId;
-    }
+    if (byPaymentId?._id && hasPaymentRecordBookingPayload(byPaymentId)) return byPaymentId;
     byProviderPaymentId = byPaymentId;
   }
-
   if (providerOrderId) {
     const byOrderId = await client.fetch(
       `*[_type == $type && provider == $provider && providerOrderId == $providerOrderId][0]`,
-      {
-        type: PAYMENT_RECORD_TYPE,
-        provider: normalizedProvider,
-        providerOrderId,
-      }
+      { type: PAYMENT_RECORD_TYPE, provider: normalizedProvider, providerOrderId }
     );
     if (byOrderId?._id) return byOrderId;
   }
-
   return byProviderPaymentId || null;
-};
-
-export const findReusablePaymentRecord = async ({
-  client,
-  provider = "",
-  pricingFingerprint = "",
-  slotHoldId = "",
-}) => {
-  if (!provider || !pricingFingerprint) return null;
-  return client.fetch(
-    `*[_type == $type
-      && provider == $provider
-      && pricingFingerprint == $pricingFingerprint
-      && coalesce(holdSnapshot.slotHoldId, "") == $slotHoldId
-      && !(
-        lower(status) in ["booked", "email_partial", "needs_recovery", "failed", "refunded", "abandoned"]
-      )
-    ][0]`,
-    {
-      type: PAYMENT_RECORD_TYPE,
-      provider: String(provider || "").trim().toLowerCase(),
-      pricingFingerprint,
-      slotHoldId,
-    }
-  );
 };

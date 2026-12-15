@@ -26,10 +26,10 @@ export const NEVER_AGAIN = "9999-12-31T23:59:59.999Z";
 const SETTLED_STATUSES = [PAYMENT_STATUS_BOOKED, PAYMENT_STATUS_EMAIL_PARTIAL, PAYMENT_STATUS_REFUNDED];
 const MISMATCH_REASONS = ["dodo_payment_binding_mismatch", "dodo_session_mismatch"];
 const CAPTURE_ONLY_CHECK_REASONS = ["dodo_currency_mismatch", "dodo_amount_mismatch", "dodo_product_mismatch"];
+const lower = (value) => String(value || "").trim().toLowerCase();
 
 export const nowIso = () => new Date().toISOString();
-export const futureIso = (seconds) =>
-  new Date(Date.now() + Math.max(1, Number(seconds) || 1) * 1000).toISOString();
+export const futureIso = (seconds) => new Date(Date.now() + Math.max(1, Number(seconds) || 1) * 1000).toISOString();
 export const isConflict = (error) => Number(error?.statusCode || error?.status || 0) === 409;
 export const isFutureIso = (value) => {
   const ts = new Date(value || "").getTime();
@@ -49,25 +49,16 @@ export const paymentIdPatch = (current, providerPaymentId) => {
 export const stateObsPatch = (current, state, options = {}) =>
   state ? observedProviderState(current, state, options) : {};
 
-export const isLockedOrSettled = (record) => {
-  const status = String(record?.status || "").trim().toLowerCase();
-  return (
-    SETTLED_STATUSES.includes(status) ||
-    record?.dodoDisputeActive === true ||
-    ["refunded", "disputed"].includes(record?.providerPaymentState) ||
-    hasPreservedOwnerReview(record)
-  );
-};
+export const isLockedOrSettled = (record) =>
+  SETTLED_STATUSES.includes(lower(record?.status)) ||
+  record?.dodoDisputeActive === true ||
+  ["refunded", "disputed"].includes(record?.providerPaymentState) ||
+  hasPreservedOwnerReview(record);
 
 export const persistDodoInspectionEvidence = async ({
   client, record, inspection, patchRecord, recordState = true, stopOnConflict = false, onConflict = null,
 }) => {
-  if (
-    !record?._id ||
-    !inspection ||
-    MISMATCH_REASONS.includes(inspection.reason) ||
-    String(inspection.payment?.status || "").trim().toLowerCase() === "succeeded"
-  ) {
+  if (!record?._id || !inspection || MISMATCH_REASONS.includes(inspection.reason) || lower(inspection.payment?.status) === "succeeded") {
     return record;
   }
   const cleanId = String(inspection.providerPaymentId || inspection.payment?.payment_id || "").trim();
@@ -98,37 +89,29 @@ export const persistDodoInspectionEvidence = async ({
   return current;
 };
 
-export const escalateDodoMismatchToOwnerReview = async ({
-  client, record, reason, source = "reconcile", providerPaymentState = "", patchRecord,
-}) => {
+const escalateOwnerReview = async ({ client, record, reason, source, patchRecord, logPrefix, shouldStop, buildSet }) => {
   let current = (await getPaymentRecordById(client, record._id)) || record;
   for (let attempt = 0; attempt < 3 && current?._id; attempt += 1) {
-    if (SETTLED_STATUSES.includes(String(current.status || "").trim().toLowerCase())) return current;
-    const statePatch = providerPaymentState && !MISMATCH_REASONS.includes(reason)
-      ? observedProviderState(current, providerPaymentState) : {};
+    if (shouldStop(current)) return current;
     try {
       const escalated = await patchRecord({
         client,
         record: current,
         set: {
-          ...statePatch,
           status: PAYMENT_STATUS_NEEDS_RECOVERY,
           recoveryReason: reason,
           recoveryOwnerReviewRequired: true,
-          providerRecoveryTerminal: true,
-          providerRecoveryTerminalReason: reason,
           reconciliationRecoveryTerminal: true,
           resourceReleasePending: false,
           resourceReleaseTargetStatus: "",
           resourceReleaseReason: "",
-          nextRecoveryAt: "",
           finalizationLeaseId: "",
           finalizationLeaseExpiresAt: "",
-          dodoAttemptObserved: true,
+          ...buildSet(current),
         },
         event: buildPaymentRecordEvent({ status: PAYMENT_STATUS_NEEDS_RECOVERY, source, reason }),
       });
-      logSafeError(`Dodo mismatch escalated to owner review: ${current._id}`, Object.assign(new Error(reason), { code: reason }));
+      logSafeError(`${logPrefix}: ${current._id}`, Object.assign(new Error(reason), { code: reason }));
       return escalated;
     } catch (error) {
       if (!isConflict(error)) throw error;
@@ -138,40 +121,29 @@ export const escalateDodoMismatchToOwnerReview = async ({
   return current;
 };
 
-export const escalateExhaustedCleanupToOwnerReview = async ({
-  client, record, source = "reconcile", patchRecord,
-}) => {
-  let current = (await getPaymentRecordById(client, record._id)) || record;
-  const reason = "resource_release_exhausted_owner_review";
-  for (let attempt = 0; attempt < 3 && current?._id; attempt += 1) {
-    if (isLockedOrSettled(current) || hasKnownCaptureRecord(current)) return current;
-    try {
-      const escalated = await patchRecord({
-        client,
-        record: current,
-        set: {
-          status: PAYMENT_STATUS_NEEDS_RECOVERY,
-          recoveryReason: reason,
-          recoveryOwnerReviewRequired: true,
-          reconciliationRecoveryTerminal: true,
-          resourceReleasePending: false,
-          resourceReleaseTargetStatus: "",
-          resourceReleaseReason: "",
-          nextRecoveryAt: NEVER_AGAIN,
-          finalizationLeaseId: "",
-          finalizationLeaseExpiresAt: "",
-        },
-        event: buildPaymentRecordEvent({ status: PAYMENT_STATUS_NEEDS_RECOVERY, source, reason }),
-      });
-      logSafeError(`Exhausted cleanup escalated to owner review: ${current._id}`, Object.assign(new Error(reason), { code: reason }));
-      return escalated;
-    } catch (error) {
-      if (!isConflict(error)) throw error;
-      current = (await getPaymentRecordById(client, current._id)) || current;
-    }
-  }
-  return current;
-};
+export const escalateDodoMismatchToOwnerReview = ({
+  client, record, reason, source = "reconcile", providerPaymentState = "", patchRecord,
+}) =>
+  escalateOwnerReview({
+    client, record, reason, source, patchRecord,
+    logPrefix: "Dodo mismatch escalated to owner review",
+    shouldStop: (current) => SETTLED_STATUSES.includes(lower(current.status)),
+    buildSet: (current) => ({
+      ...(providerPaymentState && !MISMATCH_REASONS.includes(reason) ? observedProviderState(current, providerPaymentState) : {}),
+      providerRecoveryTerminal: true,
+      providerRecoveryTerminalReason: reason,
+      nextRecoveryAt: "",
+      dodoAttemptObserved: true,
+    }),
+  });
+
+export const escalateExhaustedCleanupToOwnerReview = ({ client, record, source = "reconcile", patchRecord }) =>
+  escalateOwnerReview({
+    client, record, reason: "resource_release_exhausted_owner_review", source, patchRecord,
+    logPrefix: "Exhausted cleanup escalated to owner review",
+    shouldStop: (current) => isLockedOrSettled(current) || hasKnownCaptureRecord(current),
+    buildSet: () => ({ nextRecoveryAt: NEVER_AGAIN }),
+  });
 
 export const vetoDodoPendingCleanup = async ({
   client, record, observedState = "", providerPaymentId = "", targetStatus = "",
@@ -179,12 +151,9 @@ export const vetoDodoPendingCleanup = async ({
 }) => {
   let current = (await getPaymentRecordById(client, record._id)) || record;
   for (let attempt = 0; attempt < 4 && current?._id; attempt += 1) {
-    const curStatus = String(current.status || "").trim().toLowerCase();
     if (
-      isLockedOrSettled(current) ||
-      hasKnownCaptureRecord(current) ||
-      ([PAYMENT_STATUS_FAILED, PAYMENT_STATUS_ABANDONED].includes(curStatus) &&
-        current.resourceReleasePending !== true)
+      isLockedOrSettled(current) || hasKnownCaptureRecord(current) ||
+      ([PAYMENT_STATUS_FAILED, PAYMENT_STATUS_ABANDONED].includes(lower(current.status)) && current.resourceReleasePending !== true)
     ) {
       return { ok: true, httpStatus: 200, paymentRecord: current };
     }
@@ -232,7 +201,7 @@ export const finalizeExhaustedCleanup = async ({
   if (isLockedOrSettled(current) || hasKnownCaptureRecord(current)) {
     return { ok: true, httpStatus: 200, paymentRecord: current, response: buildPublicStatusBody(current, { includeRefreshedHold }) };
   }
-  const storedState = String(current.providerPaymentState || "").trim().toLowerCase();
+  const storedState = lower(current.providerPaymentState);
   const partialCaptured = PARTIAL_CAPTURE_DODO_STATES.includes(storedState);
   if (partialCaptured || (!freshLiveTerminal && ALL_PENDING_AND_PARTIAL_DODO_STATES.has(storedState))) {
     const vetoed = await vetoDodoPendingCleanup({
@@ -240,10 +209,13 @@ export const finalizeExhaustedCleanup = async ({
       reason: partialCaptured ? "dodo_partial_capture_requires_recovery" : "dodo_payment_still_live",
       patchRecord,
     });
-    return { ok: vetoed.ok, httpStatus: vetoed.httpStatus, reason: vetoed.reason, paymentRecord: vetoed.paymentRecord, response: buildPublicStatusBody(vetoed.paymentRecord, { includeRefreshedHold }) };
+    return {
+      ok: vetoed.ok, httpStatus: vetoed.httpStatus, reason: vetoed.reason,
+      paymentRecord: vetoed.paymentRecord, response: buildPublicStatusBody(vetoed.paymentRecord, { includeRefreshedHold }),
+    };
   }
   const terminalStatus =
-    targetStatus === PAYMENT_STATUS_FAILED || String(current.status || "").trim().toLowerCase() === PAYMENT_STATUS_FAILED
+    targetStatus === PAYMENT_STATUS_FAILED || lower(current.status) === PAYMENT_STATUS_FAILED
       ? PAYMENT_STATUS_FAILED : PAYMENT_STATUS_ABANDONED;
   const watchUntil = hasActiveLateCaptureWatch(current) ? current.lateCaptureWatchUntil : futureIso(LATE_CAPTURE_WATCH_SECONDS);
   const missingFailureFields = terminalStatus === PAYMENT_STATUS_FAILED && !String(current.paymentFailureCode || "").trim() ? failureFields : {};
@@ -277,7 +249,10 @@ export const finalizeExhaustedCleanup = async ({
     if (!isConflict(error)) throw error;
     saved = (await getPaymentRecordById(client, current._id)) || current;
   }
-  return { ok: false, httpStatus: 202, reason: "resource_release_exhausted", paymentRecord: saved, response: buildPublicStatusBody(saved, { includeRefreshedHold }) };
+  return {
+    ok: false, httpStatus: 202, reason: "resource_release_exhausted",
+    paymentRecord: saved, response: buildPublicStatusBody(saved, { includeRefreshedHold }),
+  };
 };
 
 export const resumeExhaustedDodoRecord = async ({ client, record, mode, dodoEnabled = true, patchRecord }) => {
@@ -286,20 +261,15 @@ export const resumeExhaustedDodoRecord = async ({ client, record, mode, dodoEnab
     ? exhaustedLiveDodoStateNeedsResume(current, { dodoEnabled })
     : exhaustedPendingCleanupNeedsResume(current, { dodoEnabled });
   if (isLockedOrSettled(current) || hasKnownCaptureRecord(current) || !eligible) return { ok: true, record: current };
+  const baseReset = { reconciliationRecoveryTerminal: false, recoveryAttemptCount: 0, recoveryFailureCount: 0, nextRecoveryAt: nowIso() };
   const set = mode === "live"
     ? {
-        ...buildCaptureLineageUpdates(current),
-        status: PAYMENT_STATUS_NEEDS_RECOVERY,
-        reconciliationRecoveryTerminal: false,
-        resourceReleasePending: false,
-        resourceReleaseTargetStatus: "",
-        resourceReleaseReason: "",
-        recoveryAttemptCount: 0,
-        recoveryFailureCount: 0,
-        nextRecoveryAt: nowIso(),
+        ...buildCaptureLineageUpdates(current), ...baseReset,
+        status: PAYMENT_STATUS_NEEDS_RECOVERY, resourceReleasePending: false,
+        resourceReleaseTargetStatus: "", resourceReleaseReason: "",
       }
-    : { reconciliationRecoveryTerminal: false, recoveryAttemptCount: 0, recoveryFailureCount: 0, nextRecoveryAt: nowIso() };
-  const eventStatus = mode === "live" ? PAYMENT_STATUS_NEEDS_RECOVERY : String(current.status || PAYMENT_STATUS_NEEDS_RECOVERY).trim().toLowerCase();
+    : baseReset;
+  const eventStatus = mode === "live" ? PAYMENT_STATUS_NEEDS_RECOVERY : lower(current.status || PAYMENT_STATUS_NEEDS_RECOVERY);
   const reason = mode === "live" ? "exhausted_live_dodo_state_resumed" : "exhausted_cleanup_resumed";
   try {
     return {
@@ -321,21 +291,21 @@ export const resumeParkedDodoCaptureChecks = async ({ client, patchRecord, ownsR
     if (hasExplicitOwnerReview(record) || !ownsRecord(record)) continue;
     const inspection = await inspectDodoCheckout({ record });
     if (inspection.retryable === false && inspection.state !== "disabled") {
-      await escalateDodoMismatchToOwnerReview({ client, record, reason: inspection.reason,
-        providerPaymentState: inspection.providerPaymentState || "", patchRecord });
+      await escalateDodoMismatchToOwnerReview({
+        client, record, reason: inspection.reason,
+        providerPaymentState: inspection.providerPaymentState || "", patchRecord,
+      });
       continue;
     }
     if (inspection.noPaymentId !== true && !(inspection.coreValidated === true && inspection.recognizedStatus === true)) continue;
     try {
       await patchRecord({
-        client,
-        record,
-        set: {
-          ...stateObsPatch(record, inspection.settledState),
-          providerRecoveryTerminal: false, providerRecoveryTerminalReason: "", nextRecoveryAt: "",
-        },
-        event: buildPaymentRecordEvent({ status: PAYMENT_STATUS_NEEDS_RECOVERY, source: "reconcile",
-          reason: "dodo_capture_check_park_resumed", data: { previousReason: record.providerRecoveryTerminalReason } }),
+        client, record,
+        set: { ...stateObsPatch(record, inspection.settledState), providerRecoveryTerminal: false, providerRecoveryTerminalReason: "", nextRecoveryAt: "" },
+        event: buildPaymentRecordEvent({
+          status: PAYMENT_STATUS_NEEDS_RECOVERY, source: "reconcile",
+          reason: "dodo_capture_check_park_resumed", data: { previousReason: record.providerRecoveryTerminalReason },
+        }),
       });
     } catch (error) {
       if (!isConflict(error)) throw error;

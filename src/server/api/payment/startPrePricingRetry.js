@@ -25,7 +25,7 @@ export const buildQuotePayloadFromSnapshot = (record = {}) => {
   const s = record.pricingSnapshot && typeof record.pricingSnapshot === "object" ? record.pricingSnapshot : {};
   const isFree = lower(record.provider) === "free";
   let currency = "";
-  try { currency = resolvePaymentCurrency(record, { fallback: "" }); } catch {}
+  try { currency = resolvePaymentCurrency(record, { fallback: "" }); } catch { currency = ""; }
   return buildQuotePayload({
     ...s, currency, effectiveGrossAmount: s.grossAmount, effectiveDiscountAmount: s.discountAmount,
     effectiveDiscountPercent: s.discountPercent, effectiveNetAmount: isFree ? 0 : s.netAmount,
@@ -90,13 +90,10 @@ export const resolveLiveRefreshedHold = async ({ client, record }) => {
   });
   if (!valid) return null;
   return {
-    slotHoldId: String(snap.slotHoldId),
-    slotHoldToken: String(snap.slotHoldToken),
-    slotHoldExpiresAt: String(snap.slotHoldExpiresAt),
-    phase: String(snap.phase || expectedPhase),
+    slotHoldId: String(snap.slotHoldId), slotHoldToken: String(snap.slotHoldToken),
+    slotHoldExpiresAt: String(snap.slotHoldExpiresAt), phase: String(snap.phase || expectedPhase),
   };
 };
-export const resolveLiveAbandonedRefreshedHold = resolveLiveRefreshedHold;
 const completeOrUnavailable = async (run) => {
   try { return await run(); } catch (error) {
     logSafeWarn("Payment status hold lookup unavailable", error);

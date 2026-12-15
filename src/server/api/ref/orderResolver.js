@@ -1,38 +1,23 @@
 const cleanId = (value) => String(value || "").trim();
-
-const GENERIC_ID_PREFIX =
-  /^(?:(?:booking|order|pay|cks|paymentrecord|session)[._-]+)+/i;
+const GENERIC_ID_PREFIX = /^(?:(?:booking|order|pay|cks|paymentrecord|session)[._-]+)+/i;
 const MIN_PARTIAL_ID_LENGTH = 8;
 
-const identifierCore = (value) =>
-  String(value || "").toLowerCase().replace(GENERIC_ID_PREFIX, "");
+const identifierCore = (value) => String(value || "").toLowerCase().replace(GENERIC_ID_PREFIX, "");
 
 export const BOOKING_IDENTIFIER_FIELDS = [
-  "orderId",
-  "dodoCheckoutSessionId",
-  "dodoPaymentId",
-  "paypalOrderId",
-  "razorpayOrderId",
-  "razorpayPaymentId",
+  "orderId", "dodoCheckoutSessionId", "dodoPaymentId", "paypalOrderId", "razorpayOrderId", "razorpayPaymentId",
 ];
 
-export const normalizeSubmittedOrderId = (value) => {
-  let id = cleanId(value);
-  id = id.replace(
-    /^(?:your\s+)?(?:order|booking|payment|transaction)?\s*(?:id|number|no\.?)?\s*[:#]\s*/i,
-    ""
-  );
-  id = id.replace(/^order\s+id\s+/i, "");
-  id = id.replace(/^["'`\[\(<{]+|["'`\]\)>}]+$/g, "");
-  id = id.replace(/\s+/g, "");
-  id = id.replace(/[.,;:]+$/, "");
-  return id;
-};
+export const normalizeSubmittedOrderId = (value) =>
+  cleanId(value)
+    .replace(/^(?:your\s+)?(?:order|booking|payment|transaction)?\s*(?:id|number|no\.?)?\s*[:#]\s*/i, "")
+    .replace(/^order\s+id\s+/i, "")
+    .replace(/^["'`\[\(<{]+|["'`\]\)>}]+$/g, "")
+    .replace(/\s+/g, "")
+    .replace(/[.,;:]+$/, "");
 
 export const bookingIdentifierValues = (booking) =>
-  ["_id", ...BOOKING_IDENTIFIER_FIELDS]
-    .map((field) => cleanId(booking?.[field]).replace(/\s+/g, "").toLowerCase())
-    .filter(Boolean);
+  ["_id", ...BOOKING_IDENTIFIER_FIELDS].map((f) => cleanId(booking?.[f]).replace(/\s+/g, "").toLowerCase()).filter(Boolean);
 
 export const submittedOrderIdMatchesBooking = (submitted, booking) => {
   const needle = normalizeSubmittedOrderId(submitted).toLowerCase();
@@ -40,159 +25,74 @@ export const submittedOrderIdMatchesBooking = (submitted, booking) => {
   if (core.length < MIN_PARTIAL_ID_LENGTH) return false;
   return bookingIdentifierValues(booking).some((value) => {
     const valueCore = identifierCore(value);
-    return (
-      value === needle ||
-      valueCore === core ||
-      valueCore.includes(core) ||
-      (valueCore.length >= MIN_PARTIAL_ID_LENGTH && core.includes(valueCore))
-    );
+    return value === needle || valueCore === core || valueCore.includes(core) ||
+      (valueCore.length >= MIN_PARTIAL_ID_LENGTH && core.includes(valueCore));
   });
 };
 
-export const isBookingDocument = (doc) => doc?._type === "booking" && !!doc?._id;
+export const isBookingDocument = (doc) => doc?._type === "booking" && Boolean(doc?._id);
+const isPaymentRecordDocument = (doc) => doc?._type === "paymentRecord" && Boolean(doc?._id);
 
-const isPaymentRecordDocument = (doc) =>
-  doc?._type === "paymentRecord" && !!doc?._id;
-
-const fetchBookingByField = async ({ client, field, id }) => {
+const fetchByField = (client, type, field, id, insensitive = false) => {
   if (!id) return null;
-  return client.fetch(`*[_type == "booking" && ${field} == $id][0]`, { id });
-};
-
-const fetchBookingByFieldInsensitive = async ({ client, field, id }) => {
-  if (!id) return null;
-  return client.fetch(`*[_type == "booking" && lower(${field}) == $id][0]`, {
-    id: String(id).toLowerCase(),
-  });
-};
-
-const fetchPaymentRecordByFieldInsensitive = async ({ client, field, id }) => {
-  if (!id) return null;
-  return client.fetch(
-    `*[_type == "paymentRecord" && lower(${field}) == $id][0]`,
-    { id: String(id).toLowerCase() }
-  );
-};
-
-const fetchPaymentRecordByField = async ({ client, field, id }) => {
-  if (!id) return null;
-  return client.fetch(`*[_type == "paymentRecord" && ${field} == $id][0]`, {
-    id,
-  });
+  const query = insensitive ? `*[_type == "${type}" && lower(${field}) == $id][0]` : `*[_type == "${type}" && ${field} == $id][0]`;
+  return client.fetch(query, { id: insensitive ? String(id).toLowerCase() : id });
 };
 
 const resolveBookingFromPaymentRecord = async ({ record, client }) => {
   if (!isPaymentRecordDocument(record)) return null;
-
   const bookingId = cleanId(record.bookingId);
   if (bookingId) {
-    const booking = await fetchBookingByField({
-      client,
-      field: "_id",
-      id: bookingId,
-    });
+    const booking = await fetchByField(client, "booking", "_id", bookingId);
     if (isBookingDocument(booking)) return booking;
   }
-
   const provider = String(record.provider || "").trim().toLowerCase();
-  const providerOrderId = cleanId(record.providerOrderId);
-  const providerPaymentId = cleanId(record.providerPaymentId);
-
-  if (provider === "dodo" && (providerPaymentId || providerOrderId)) {
-    const booking = await fetchBookingByField({ client, field: providerPaymentId ? "dodoPaymentId" : "dodoCheckoutSessionId", id: providerPaymentId || providerOrderId });
+  const orderId = cleanId(record.providerOrderId);
+  const paymentId = cleanId(record.providerPaymentId);
+  const lookups = provider === "dodo"
+    ? (paymentId || orderId ? [[paymentId ? "dodoPaymentId" : "dodoCheckoutSessionId", paymentId || orderId]] : [])
+    : provider === "paypal" ? (orderId ? [["paypalOrderId", orderId]] : [])
+    : provider === "razorpay" ? [["razorpayPaymentId", paymentId], ["razorpayOrderId", orderId]].filter(([, v]) => v)
+    : [];
+  for (const [field, value] of lookups) {
+    const booking = await fetchByField(client, "booking", field, value);
     if (isBookingDocument(booking)) return booking;
   }
-  if (provider === "paypal" && providerOrderId) {
-    const booking = await fetchBookingByField({
-      client,
-      field: "paypalOrderId",
-      id: providerOrderId,
-    });
-    if (isBookingDocument(booking)) return booking;
-  }
-
-  if (provider === "razorpay" && providerPaymentId) {
-    const booking = await fetchBookingByField({
-      client,
-      field: "razorpayPaymentId",
-      id: providerPaymentId,
-    });
-    if (isBookingDocument(booking)) return booking;
-  }
-
-  if (provider === "razorpay" && providerOrderId) {
-    const booking = await fetchBookingByField({
-      client,
-      field: "razorpayOrderId",
-      id: providerOrderId,
-    });
-    if (isBookingDocument(booking)) return booking;
-  }
-
   return null;
 };
 
-export const resolveBookingFromSubmittedOrderId = async ({ id, client }) => {
-  const normalizedId = normalizeSubmittedOrderId(id);
+export const resolveBookingFromSubmittedOrderId = async ({ id, client, exactOnly = false }) => {
+  const normalizedId = exactOnly ? cleanId(id) : normalizeSubmittedOrderId(id);
   if (!normalizedId || !client) return null;
-
   const directDocument = await client.getDocument(normalizedId);
   if (isBookingDocument(directDocument)) return directDocument;
 
   for (const field of BOOKING_IDENTIFIER_FIELDS) {
-    const booking = await fetchBookingByField({
-      client,
-      field,
-      id: normalizedId,
-    });
+    const booking = await fetchByField(client, "booking", field, normalizedId);
     if (isBookingDocument(booking)) return booking;
   }
-
-  for (const field of [
-    "_id",
-    "providerOrderId",
-    "providerPaymentId",
-    "bookingId",
-  ]) {
-    const directPaymentRecord =
-      field === "_id" && isPaymentRecordDocument(directDocument)
-        ? directDocument
-        : null;
-    const record =
-      directPaymentRecord ||
-      (await fetchPaymentRecordByField({
-        client,
-        field,
-        id: normalizedId,
-      }));
+  for (const field of ["_id", "providerOrderId", "providerPaymentId", "bookingId"]) {
+    const record = (field === "_id" && isPaymentRecordDocument(directDocument))
+      ? directDocument
+      : await fetchByField(client, "paymentRecord", field, normalizedId);
     const booking = await resolveBookingFromPaymentRecord({ record, client });
     if (isBookingDocument(booking)) return booking;
   }
+  if (exactOnly) return null;
 
   const loweredId = normalizedId.toLowerCase();
   if (loweredId !== normalizedId) {
     const loweredDocument = await client.getDocument(loweredId);
     if (isBookingDocument(loweredDocument)) return loweredDocument;
   }
-
   for (const field of BOOKING_IDENTIFIER_FIELDS) {
-    const booking = await fetchBookingByFieldInsensitive({
-      client,
-      field,
-      id: normalizedId,
-    });
+    const booking = await fetchByField(client, "booking", field, normalizedId, true);
     if (isBookingDocument(booking)) return booking;
   }
-
   for (const field of ["providerOrderId", "providerPaymentId"]) {
-    const record = await fetchPaymentRecordByFieldInsensitive({
-      client,
-      field,
-      id: normalizedId,
-    });
+    const record = await fetchByField(client, "paymentRecord", field, normalizedId, true);
     const booking = await resolveBookingFromPaymentRecord({ record, client });
     if (isBookingDocument(booking)) return booking;
   }
-
   return null;
 };
