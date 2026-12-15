@@ -235,7 +235,7 @@ describe("identity link domain migration", () => {
 
   test("grants the domain link functions to service_role only", () => {
     for (const required of [
-      "REVOKE ALL ON FUNCTION public.roo_link_tourney_discord_identity(p_principal_id uuid, p_provider_subject text, p_provider_email text, p_metadata jsonb) FROM PUBLIC;",
+      "REVOKE ALL ON FUNCTION public.roo_link_tourney_discord_identity(p_principal_id uuid, p_provider_subject text, p_provider_email text, p_metadata jsonb) FROM PUBLIC, anon, authenticated;",
       "GRANT ALL ON FUNCTION public.roo_link_tourney_discord_identity(p_principal_id uuid, p_provider_subject text, p_provider_email text, p_metadata jsonb) TO service_role;",
       "GRANT ALL ON FUNCTION public.roo_link_domain_discord_identity(p_principal_id uuid, p_domain text, p_provider_subject text, p_provider_email text, p_metadata jsonb) TO service_role;",
     ]) {

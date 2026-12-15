@@ -63,6 +63,16 @@ if (!/create(?:\s+or\s+replace)?\s+function\s+public\.roo_migration_history\s*\(
 if (!/grant\s+(?:execute|all)\s+on\s+function\s+public\.roo_migration_history\s*\(\s*\)\s+to\s+service_role\s*;/i.test(combinedSql)) {
   failures.push("public.roo_migration_history() lacks service_role grant.");
 }
+const defaultRevokeIndex = combinedSql.search(
+  /alter\s+default\s+privileges\s+for\s+role\s+postgres\s+in\s+schema\s+public\s+revoke\s+execute\s+on\s+functions\s+from\s+public,\s*anon,\s*authenticated\s*;/i,
+);
+const firstFunctionIndex = combinedSql.search(/create(?:\s+or\s+replace)?\s+function\s+/i);
+if (defaultRevokeIndex === -1 || (firstFunctionIndex !== -1 && defaultRevokeIndex > firstFunctionIndex)) {
+  failures.push("Default public function execute privileges are not revoked before function creation.");
+}
+if (!/revoke\s+all\s+on\s+table\s+public\.profiles\s+from\s+public,\s*anon,\s*authenticated\s*;/i.test(combinedSql)) {
+  failures.push("public.profiles lacks explicit revoke from public, anon, authenticated.");
+}
 
 const hostedHistoryRaw = String(
   process.env.SUPABASE_HOSTED_MIGRATIONS_JSON || "",

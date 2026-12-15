@@ -123,7 +123,7 @@ test('the history function is service-role only, returns only version and name, 
   };
   await fixture.apply('rollback', "drop function public.roo_migration_history();\nnotify pgrst, 'reload schema';");
   await schemaReady(true);
-  assertBlocked(await run('build'), `public.roo_migration_history() is missing. Apply supabase/migrations/${historyMigration} to production first.`);
+  assertBlocked(await run('build'), `public.roo_migration_history() is missing. Create public.roo_migration_history() from supabase/migrations/${historyMigration} on production first.`);
   const restoreSql = [
     functionDefinition(historyMigration, 'public.roo_migration_history'),
     'revoke all on function public.roo_migration_history() from public, anon, authenticated;',

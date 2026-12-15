@@ -2,15 +2,43 @@ set lock_timeout = '5s';
 set statement_timeout = '120s';
 set check_function_bodies = false;
 set standard_conforming_strings = on;
+do $$
+begin
+  if to_regprocedure('public.rls_auto_enable()') is not null then
+    execute 'revoke all on function public.rls_auto_enable() from public, anon, authenticated';
+    execute 'grant execute on function public.rls_auto_enable() to service_role';
+  end if;
+end $$;
 CREATE SCHEMA IF NOT EXISTS accounts;
 CREATE SCHEMA IF NOT EXISTS cms;
 CREATE SCHEMA IF NOT EXISTS commerce;
 CREATE SCHEMA IF NOT EXISTS licensing;
 CREATE SCHEMA IF NOT EXISTS migration;
 CREATE SCHEMA IF NOT EXISTS ops;
+REVOKE ALL ON SCHEMA accounts, cms, commerce, licensing, migration, ops FROM PUBLIC, anon, authenticated;
+GRANT USAGE ON SCHEMA accounts, cms, commerce, licensing, migration, ops, public TO service_role;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA accounts REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA accounts REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA accounts REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA cms REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA cms REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA cms REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA commerce REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA commerce REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA commerce REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA licensing REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA licensing REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA licensing REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA migration REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA migration REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA migration REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA ops REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA ops REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA ops REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
 CREATE FUNCTION accounts.assign_principal_id() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 begin
   if new.user_id is null then
@@ -23,7 +51,6 @@ end;
 $$;
 CREATE FUNCTION accounts.ensure_principal_for_user(p_user_id uuid, p_source text DEFAULT 'migration'::text) RETURNS uuid
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_principal_id uuid;
@@ -55,7 +82,6 @@ end;
 $$;
 CREATE FUNCTION accounts.guard_referral_email_dispatch_terminal_state() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO ''
     AS $$
 begin
   if old.status in ('sent', 'resolved') and new is distinct from old then
@@ -67,7 +93,6 @@ end;
 $$;
 CREATE FUNCTION accounts.principal_account_json(p_principal_id uuid, p_login_user_id uuid DEFAULT NULL::uuid) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   with selected_profile as (
     select profile.*
@@ -137,7 +162,6 @@ CREATE FUNCTION accounts.principal_account_json(p_principal_id uuid, p_login_use
 $$;
 CREATE FUNCTION accounts.principal_domain(p_principal_id uuid) RETURNS text
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select case
     when exists (
@@ -157,7 +181,6 @@ CREATE FUNCTION accounts.principal_domain(p_principal_id uuid) RETURNS text
 $$;
 CREATE FUNCTION accounts.real_verified_email(p_principal_id uuid) RETURNS text
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
   with verified_email as (
     select
@@ -190,7 +213,6 @@ CREATE FUNCTION accounts.real_verified_email(p_principal_id uuid) RETURNS text
 $_$;
 CREATE FUNCTION accounts.referral_email_dispatch_source_error(p_referral_id text, p_dispatch_kind text, p_recipient_hash text, p_token_hash text, p_expires_at timestamp with time zone) RETURNS text
     LANGUAGE plpgsql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_source migration.source_documents%rowtype;
@@ -254,7 +276,6 @@ end;
 $$;
 CREATE FUNCTION accounts.reject_orphan_identity_reclaim_audit_mutation() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO ''
     AS $$
 begin
   raise exception 'Orphan identity reclaim audit rows are immutable'
@@ -263,7 +284,6 @@ end;
 $$;
 CREATE FUNCTION accounts.require_active_principal_for_user(p_user_id uuid) RETURNS uuid
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_principal_id uuid;
@@ -283,7 +303,6 @@ end;
 $$;
 CREATE FUNCTION accounts.revoke_inactive_principal_sessions() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_principal_id uuid;
@@ -326,7 +345,6 @@ end;
 $$;
 CREATE FUNCTION accounts.set_discord_assignment_pending_since() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO ''
     AS $$
 begin
   if current_setting('roo.tourney_mirror_apply',true)='1' then return new; end if;
@@ -347,7 +365,6 @@ end;
 $$;
 CREATE FUNCTION cms.sync_document_from_source(p_payload jsonb, p_content_hash text) RETURNS void
     LANGUAGE plpgsql
-    SET search_path TO ''
     AS $$
 declare
   v_id text := p_payload->>'_id';
@@ -447,7 +464,6 @@ end;
 $$;
 CREATE FUNCTION commerce.booking_confirmation_is_inactive(p_booking_id uuid) RETURNS boolean
     LANGUAGE sql STABLE
-    SET search_path TO ''
     AS $$
   select coalesce((
     select lower(btrim(coalesce(source.payload->>'status', '')))
@@ -459,14 +475,12 @@ CREATE FUNCTION commerce.booking_confirmation_is_inactive(p_booking_id uuid) RET
 $$;
 CREATE FUNCTION commerce.dodo_cleanup_allowed(p_payload jsonb, p_now timestamp with time zone, p_dodo_enabled boolean) RETURNS boolean
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
   select (coalesce(p_dodo_enabled, false) or not commerce.is_pending_or_partial_dodo_state(p_payload->>'providerPaymentState')
     or (commerce.has_active_late_capture_watch(p_payload) and commerce.safe_payload_timestamptz(p_payload, 'lateCaptureWatchUntil') <= p_now)) is true;
 $$;
 CREATE FUNCTION commerce.exhausted_cleanup_watch_active(p_status text, p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
   select (lower(coalesce(p_payload->>'provider', '')) = 'dodo' and (p_payload->'reconciliationRecoveryTerminal' = 'true'::jsonb)
     and not ((p_payload->'providerRecoveryTerminal' = 'true'::jsonb) is true) and not commerce.has_preserved_owner_review(p_status, p_payload)
@@ -474,7 +488,6 @@ CREATE FUNCTION commerce.exhausted_cleanup_watch_active(p_status text, p_payload
 $$;
 CREATE FUNCTION commerce.exhausted_late_capture_watch_needs_resume(payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
     select payload->>'provider' in ('paypal', 'razorpay', 'dodo')
       and lower(payload->>'status') = 'abandoned'
@@ -499,7 +512,6 @@ CREATE FUNCTION commerce.exhausted_late_capture_watch_needs_resume(payload jsonb
   $$;
 CREATE FUNCTION commerce.exhausted_live_dodo_state_needs_resume(p_status text, p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
   select (lower(coalesce(p_payload->>'provider', '')) = 'dodo' and (p_payload->'reconciliationRecoveryTerminal' = 'true'::jsonb)
     and not ((p_payload->'resourceReleasePending' = 'true'::jsonb) is true) and not ((p_payload->'providerRecoveryTerminal' = 'true'::jsonb) is true)
@@ -507,7 +519,6 @@ CREATE FUNCTION commerce.exhausted_live_dodo_state_needs_resume(p_status text, p
 $$;
 CREATE FUNCTION commerce.exhausted_pending_cleanup_needs_resume(p_status text, p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
   select (lower(coalesce(p_payload->>'provider', '')) = 'dodo' and (p_payload->'reconciliationRecoveryTerminal' = 'true'::jsonb)
     and (p_payload->'resourceReleasePending' = 'true'::jsonb) and not ((p_payload->'providerRecoveryTerminal' = 'true'::jsonb) is true)
@@ -515,7 +526,6 @@ CREATE FUNCTION commerce.exhausted_pending_cleanup_needs_resume(p_status text, p
 $$;
 CREATE FUNCTION commerce.exhausted_resume_is_due(p_payload jsonb, p_next_recovery_at timestamp with time zone, p_now timestamp with time zone) RETURNS boolean
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
   select (coalesce(commerce.safe_payload_timestamptz(p_payload, 'nextRecoveryAt'), p_next_recovery_at) is null
     or coalesce(commerce.safe_payload_timestamptz(p_payload, 'nextRecoveryAt'), p_next_recovery_at) <= p_now
@@ -523,7 +533,6 @@ CREATE FUNCTION commerce.exhausted_resume_is_due(p_payload jsonb, p_next_recover
 $$;
 CREATE FUNCTION commerce.expire_timed_out_reconcile_runs(p_now timestamp with time zone DEFAULT clock_timestamp()) RETURNS integer
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v_count integer := 0;
 begin
@@ -536,7 +545,6 @@ end;
 $$;
 CREATE FUNCTION commerce.guard_booking_confirmation_source() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO ''
     AS $$
 begin
   if new.document_type = 'booking' and not new.tombstoned then
@@ -549,13 +557,11 @@ end;
 $$;
 CREATE FUNCTION commerce.has_active_late_capture_watch(p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
   select commerce.safe_payload_timestamptz(p_payload, 'lateCaptureWatchUntil') is not null;
 $$;
 CREATE FUNCTION commerce.has_explicit_owner_review(p_status text, p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
   select ((p_payload->'recoveryOwnerReviewRequired' = 'true'::jsonb)
     or coalesce(p_payload->>'recoveryReason', '') in ('captured_payment_release_requires_review', 'late_capture_watch_unverified_owner_review', 'resource_release_exhausted_owner_review')
@@ -565,7 +571,6 @@ CREATE FUNCTION commerce.has_explicit_owner_review(p_status text, p_payload json
 $$;
 CREATE FUNCTION commerce.has_preserved_owner_review(p_status text, p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
   select (commerce.has_explicit_owner_review(p_status, p_payload)
     or (lower(coalesce(p_payload->>'provider', '')) = 'dodo' and (p_payload->'providerRecoveryTerminal' = 'true'::jsonb)
@@ -573,26 +578,22 @@ CREATE FUNCTION commerce.has_preserved_owner_review(p_status text, p_payload jso
 $$;
 CREATE FUNCTION commerce.has_verified_reversal(p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
   select (lower(coalesce(p_payload->>'providerPaymentState', '')) in ('refunded', 'disputed') and (p_payload->'providerReversalVerified' = 'true'::jsonb)) is true;
 $$;
 CREATE FUNCTION commerce.is_cleanup_pending(p_status text, p_resource_release_pending boolean, p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
   select (case when p_payload ? 'resourceReleasePending' then (p_payload->'resourceReleasePending' = 'true'::jsonb) is true else coalesce(p_resource_release_pending, false) end
     and not commerce.has_preserved_owner_review(p_status, p_payload)) is true;
 $$;
 CREATE FUNCTION commerce.is_pending_or_partial_dodo_state(p_state text) RETURNS boolean
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
   select lower(btrim(coalesce(p_state, ''))) in ('processing', 'requires_payment_method', 'requires_customer_action', 'requires_merchant_action', 'requires_confirmation', 'requires_capture', 'partially_captured', 'partially_captured_and_capturable');
 $$;
 CREATE FUNCTION commerce.normalize_booking_confirmation_source(p_previous jsonb, p_document jsonb) RETURNS jsonb
     LANGUAGE plpgsql
-    SET search_path TO ''
     AS $$
 declare
   v_previous jsonb := coalesce(p_previous, '{}'::jsonb);
@@ -679,7 +680,6 @@ end;
 $$;
 CREATE FUNCTION commerce.payment_protects_expired_hold(p_status text, p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
   select (commerce.has_preserved_owner_review(p_status, p_payload)
     or (lower(coalesce(p_payload->>'providerPaymentState', '')) in ('refunded', 'disputed') and not commerce.has_verified_reversal(p_payload))
@@ -695,7 +695,6 @@ CREATE FUNCTION commerce.payment_protects_expired_hold(p_status text, p_payload 
 $$;
 CREATE FUNCTION commerce.preserve_refund_payment_binding() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO ''
     AS $$
 declare
   existing_payment_id uuid;
@@ -725,7 +724,6 @@ end;
 $$;
 CREATE FUNCTION commerce.preserve_terminal_email_dispatch() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO ''
     AS $$
 begin
   if tg_op = 'UPDATE' and old.status = 'sent' and new.status <> 'sent' then
@@ -765,7 +763,6 @@ end;
 $$;
 CREATE FUNCTION commerce.safe_payload_timestamptz(p_payload jsonb, p_key text) RETURNS timestamp with time zone
     LANGUAGE plpgsql IMMUTABLE
-    SET search_path TO ''
     AS $_$
 declare v_raw text; v_ts timestamptz;
 begin
@@ -780,7 +777,6 @@ end;
 $_$;
 CREATE FUNCTION licensing.roo_activate_device_without_principal_check(p_user_id uuid, p_entitlement_id uuid, p_device_fingerprint_hmac text, p_request_id text, p_device_label text DEFAULT NULL::text, p_app_version text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_entitlement licensing.entitlements%rowtype;
@@ -964,7 +960,6 @@ end;
 $_$;
 CREATE FUNCTION licensing.roo_claim_entitlement_without_principal_check(p_user_id uuid, p_verified_email text, p_purchase_reference text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_entitlement licensing.entitlements%rowtype;
@@ -1015,7 +1010,6 @@ end;
 $$;
 CREATE FUNCTION licensing.roo_entitlement_status_without_principal_check(p_user_id uuid) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select coalesce(
     jsonb_agg(
@@ -1052,7 +1046,6 @@ CREATE FUNCTION licensing.roo_entitlement_status_without_principal_check(p_user_
 $$;
 CREATE FUNCTION licensing.roo_revoke_device_without_principal_check(p_entitlement_id uuid, p_request_id text, p_reason text, p_actor_user_id uuid DEFAULT NULL::uuid) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_activation licensing.device_activations%rowtype;
@@ -1139,7 +1132,6 @@ end;
 $$;
 CREATE FUNCTION migration.apply_cms_commerce_mutation(p_command_id text, p_mutation jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_generation integer;
@@ -1356,7 +1348,6 @@ end;
 $_$;
 CREATE FUNCTION migration.assert_commerce_start_fence(p_generation integer) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_control migration.commerce_control%rowtype;
@@ -1374,7 +1365,6 @@ end;
 $$;
 CREATE FUNCTION migration.assert_commerce_write_fence(p_generation integer) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_control migration.commerce_control%rowtype;
@@ -1395,7 +1385,6 @@ end;
 $$;
 CREATE FUNCTION migration.assert_referral_coupon_namespace(p_mutations jsonb) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v_mutation jsonb; v_document jsonb; v_code text; v_old_code text;
 begin
@@ -1412,7 +1401,6 @@ end;
 $$;
 CREATE FUNCTION migration.assert_slot_claim_integrity(p_start_time timestamp with time zone) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_booking_count integer;
@@ -1467,235 +1455,8 @@ begin
   end if;
 end;
 $$;
-CREATE FUNCTION migration.block_legacy_discord_reauth(p_apply boolean DEFAULT false) RETURNS jsonb
-    LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
-    AS $$
-declare
-  v_candidate_count integer := 0;
-  v_candidate_digest text := '';
-  v_command_id text := '';
-  v_control record;
-  v_updated_count integer := 0;
-  v_unresolved_count integer := 0;
-begin
-  select primary_backend, generation, writes_paused, hardened_active
-  into v_control
-  from tourney.cutover_metadata
-  where id = 'tourney'
-  for share;
-  if not found then
-    raise exception 'Tourney cutover controls are unavailable'
-      using errcode = '55000';
-  end if;
-  select count(*)
-  into v_unresolved_count
-  from accounts.discord_role_assignments assignment
-  where assignment.status in ('pending', 'retry', 'processing')
-    and not exists (
-      select 1
-      from accounts.identity_links projected
-      where projected.principal_id = assignment.principal_id
-        and projected.provider = 'discord'
-    )
-    and not exists (
-      select 1
-      from accounts.principal_auth_users auth_mapping
-      join auth.identities identity
-        on identity.user_id = auth_mapping.user_id
-        and identity.provider = 'discord'
-      where auth_mapping.principal_id = assignment.principal_id
-    );
-  with candidates as (
-    select assignment.principal_id, assignment.user_id,
-      assignment.discord_user_id
-    from accounts.discord_role_assignments assignment
-    join accounts.principals principal
-      on principal.id = assignment.principal_id
-      and principal.status = 'active'
-    join accounts.principal_auth_users mapping
-      on mapping.user_id = assignment.user_id
-      and mapping.principal_id = assignment.principal_id
-    join tourney.tourney_players player
-      on player.id = assignment.player_id
-      and player.principal_id = assignment.principal_id
-    where assignment.status in ('pending', 'retry', 'processing')
-      and (
-        assignment.status <> 'processing'
-        or assignment.lease_expires_at is null
-        or assignment.lease_expires_at <= now()
-      )
-      and assignment.lease_id is null
-      and assignment.tourney_role = 'tourney_player'
-      and assignment.desired_role = 'none'
-      and assignment.applied_role = 'participant'
-      and not exists (
-        select 1
-        from accounts.identity_links projected
-        where projected.principal_id = assignment.principal_id
-          and projected.provider = 'discord'
-      )
-      and not exists (
-        select 1
-        from accounts.principal_auth_users auth_mapping
-        join auth.identities identity
-          on identity.user_id = auth_mapping.user_id
-          and identity.provider = 'discord'
-        where auth_mapping.principal_id = assignment.principal_id
-      )
-      and not exists (
-        select 1
-        from tourney.external_operations operation
-        where operation.operation_kind in (
-            'discord_membership', 'discord_role_reconcile'
-          )
-          and operation.status in ('pending', 'processing', 'retry')
-          and (
-            operation.desired_state#>>'{assignment,principalId}' =
-              assignment.principal_id::text
-            or operation.desired_state#>>'{oauthProjection,principalId}' =
-              assignment.principal_id::text
-            or operation.entity_id = assignment.principal_id::text
-          )
-      )
-  )
-  select count(*), encode(extensions.digest(coalesce(string_agg(
-    principal_id::text || ':' || user_id::text || ':' || discord_user_id,
-    '|' order by principal_id
-  ), ''), 'sha256'), 'hex')
-  into v_candidate_count, v_candidate_digest
-  from candidates;
-  if p_apply and v_candidate_count <> v_unresolved_count then
-    raise exception 'Ambiguous Discord re-auth assignments require review'
-      using errcode = '21000',
-        detail = pg_catalog.format(
-          'eligible=%s unresolved=%s', v_candidate_count, v_unresolved_count
-        );
-  end if;
-  if not p_apply or v_candidate_count = 0 then
-    return jsonb_build_object(
-      'ok', true,
-      'applied', false,
-      'candidateCount', v_candidate_count,
-      'unresolvedCount', v_unresolved_count,
-      'candidateDigest', v_candidate_digest
-    );
-  end if;
-  if v_control.primary_backend is distinct from 'supabase'
-    or v_control.generation <> 1
-    or not v_control.writes_paused
-    or not v_control.hardened_active
-  then
-    raise exception 'Discord re-auth repair requires paused hardened Supabase generation 1'
-      using errcode = '55000';
-  end if;
-  v_command_id := 'discord-reauth-block:' || v_candidate_digest;
-  perform set_config('roo.tourney_backend', 'supabase', true);
-  perform set_config('roo.tourney_mirror_enabled', '1', true);
-  perform set_config('roo.tourney_generation', '1', true);
-  perform set_config('roo.tourney_mirror_apply', '0', true);
-  perform set_config('roo.tourney_command_id', v_command_id, true);
-  insert into tourney.command_receipts (
-    command_id, purpose, request_hash, status, result_status, result_body,
-    generation, committed_at, completed_at, updated_at
-  ) values (
-    v_command_id,
-    'discord:legacy-reauth-block',
-    encode(extensions.digest(v_command_id, 'sha256'), 'hex'),
-    'completed',
-    200,
-    jsonb_build_object(
-      'ok', true,
-      'blockedReauth', v_candidate_count,
-      'reason', 'discord_auth_reconnect_required'
-    ),
-    1,
-    now(),
-    now(),
-    now()
-  ) on conflict (command_id) do nothing;
-  update accounts.discord_role_assignments assignment
-  set status = 'blocked_reauth',
-    last_error = 'discord_auth_reconnect_required',
-    blocked_at = now(),
-    lease_id = null,
-    lease_expires_at = null,
-    updated_at = now()
-  where assignment.status in ('pending', 'retry', 'processing')
-    and (
-      assignment.status <> 'processing'
-      or assignment.lease_expires_at is null
-      or assignment.lease_expires_at <= now()
-    )
-    and assignment.lease_id is null
-    and assignment.tourney_role = 'tourney_player'
-    and assignment.desired_role = 'none'
-    and assignment.applied_role = 'participant'
-    and exists (
-      select 1
-      from accounts.principals principal
-      where principal.id = assignment.principal_id
-        and principal.status = 'active'
-    )
-    and exists (
-      select 1
-      from accounts.principal_auth_users mapping
-      where mapping.user_id = assignment.user_id
-        and mapping.principal_id = assignment.principal_id
-    )
-    and exists (
-      select 1
-      from tourney.tourney_players player
-      where player.id = assignment.player_id
-        and player.principal_id = assignment.principal_id
-    )
-    and not exists (
-      select 1
-      from accounts.identity_links projected
-      where projected.principal_id = assignment.principal_id
-        and projected.provider = 'discord'
-    )
-    and not exists (
-      select 1
-      from accounts.principal_auth_users auth_mapping
-      join auth.identities identity
-        on identity.user_id = auth_mapping.user_id
-        and identity.provider = 'discord'
-      where auth_mapping.principal_id = assignment.principal_id
-    )
-    and not exists (
-      select 1
-      from tourney.external_operations operation
-      where operation.operation_kind in (
-          'discord_membership', 'discord_role_reconcile'
-        )
-        and operation.status in ('pending', 'processing', 'retry')
-        and (
-          operation.desired_state#>>'{assignment,principalId}' =
-            assignment.principal_id::text
-          or operation.desired_state#>>'{oauthProjection,principalId}' =
-            assignment.principal_id::text
-          or operation.entity_id = assignment.principal_id::text
-        )
-    );
-  get diagnostics v_updated_count = row_count;
-  if v_updated_count <> v_candidate_count then
-    raise exception 'Discord re-auth repair candidate set changed'
-      using errcode = 'PT409';
-  end if;
-  return jsonb_build_object(
-    'ok', true,
-    'applied', true,
-    'candidateCount', v_candidate_count,
-    'unresolvedCount', v_unresolved_count,
-    'candidateDigest', v_candidate_digest,
-    'commandId', v_command_id
-  );
-end;
-$$;
 CREATE FUNCTION migration.booking_currency(p_payload jsonb, p_legacy_id text) RETURNS text
     LANGUAGE plpgsql STABLE
-    SET search_path TO ''
     AS $$
     declare
       currency_values jsonb := jsonb_build_array(p_payload->'currency', p_payload->'bookingPayload'->'currency');
@@ -1713,7 +1474,6 @@ CREATE FUNCTION migration.booking_currency(p_payload jsonb, p_legacy_id text) RE
     $$;
 CREATE FUNCTION migration.booking_paid_event_fields(p_payload jsonb) RETURNS TABLE(payment_record_ref text, provider text, value numeric, attribution jsonb)
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
     select
       fields.payment_record_ref,
@@ -1736,13 +1496,11 @@ CREATE FUNCTION migration.booking_paid_event_fields(p_payload jsonb) RETURNS TAB
   $$;
 CREATE FUNCTION migration.booking_paid_event_id(p_payment_record_ref text) RETURNS text
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
     select left(encode(sha256(convert_to('booking-confirmed:' || p_payment_record_ref, 'UTF8')), 'hex'), 40);
   $$;
 CREATE FUNCTION migration.canonical_business_document(p_payload jsonb) RETURNS jsonb
     LANGUAGE sql IMMUTABLE STRICT
-    SET search_path TO ''
     AS $$
   select case
     when p_payload->>'_type' = 'referral' then p_payload - array[
@@ -1766,7 +1524,6 @@ CREATE FUNCTION migration.canonical_business_document(p_payload jsonb) RETURNS j
 $$;
 CREATE FUNCTION migration.canonical_business_hash(p_payload jsonb) RETURNS text
     LANGUAGE sql IMMUTABLE STRICT
-    SET search_path TO ''
     AS $$
   select encode(
     extensions.digest(migration.canonical_business_document(p_payload)::text, 'sha256'),
@@ -1775,7 +1532,6 @@ CREATE FUNCTION migration.canonical_business_hash(p_payload jsonb) RETURNS text
 $$;
 CREATE FUNCTION migration.check_slot_claim_integrity_trigger() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 begin
   if tg_op <> 'INSERT' then
@@ -1792,7 +1548,6 @@ end;
 $$;
 CREATE FUNCTION migration.cleanup_commerce_document_ids(p_document_ids text[]) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_holds integer := 0;
@@ -1872,7 +1627,6 @@ end;
 $$;
 CREATE FUNCTION migration.cms_nested_refs(p_document jsonb) RETURNS TABLE(ref text, field_path text)
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
  with recursive nodes(value,path) as (
  select p_document,''::text
@@ -1886,7 +1640,6 @@ CREATE FUNCTION migration.cms_nested_refs(p_document jsonb) RETURNS TABLE(ref te
 $$;
 CREATE FUNCTION migration.cms_package_namespace(p_title text) RETURNS text
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $_$
  with whitespace as (select U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF' chars), normalized as (select lower(btrim(regexp_replace(btrim(coalesce(p_title,''),chars),'[(]upgrade[)]$','','i'),chars) collate pg_catalog."und-x-icu") title,chars from whitespace)
  select case when title ~ ('^(performance vertex max|xoc(['||chars||']*/['||chars||']*extreme overclocking)?)$') then 'performance vertex max' else title end from normalized;
@@ -1929,13 +1682,11 @@ CREATE TABLE cms.uploads (
 );
 CREATE FUNCTION migration.cms_upload_json(p_upload cms.uploads) RETURNS jsonb
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
  select to_jsonb(p_upload)||jsonb_build_object('uploadId',p_upload.upload_id,'kind',p_upload.kind,'fileName',p_upload.file_name,'mimeType',p_upload.declared_mime_type,'byteSize',p_upload.declared_byte_size,'sha1',p_upload.declared_sha1,'sha256',p_upload.declared_sha256,'width',p_upload.declared_width,'height',p_upload.declared_height,'bucket',p_upload.staging_bucket,'path',p_upload.staging_path,'expiresAt',p_upload.expires_at,'status',p_upload.status);
 $$;
 CREATE FUNCTION migration.cms_usable_price(p_price text) RETURNS boolean
     LANGUAGE plpgsql IMMUTABLE
-    SET search_path TO ''
     AS $_$
 declare v text:=btrim(regexp_replace(p_price,'[,$€£₹]','','g'),U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF'); n double precision;
 begin
@@ -1947,7 +1698,6 @@ end;
 $_$;
 CREATE FUNCTION migration.commerce_command_hash(p_operation text, p_payload jsonb, p_generation integer) RETURNS text
     LANGUAGE sql IMMUTABLE STRICT
-    SET search_path TO ''
     AS $$
   select encode(
     extensions.digest(
@@ -1963,7 +1713,6 @@ CREATE FUNCTION migration.commerce_command_hash(p_operation text, p_payload json
 $$;
 CREATE FUNCTION migration.commerce_document_start_times(p_document_ids text[]) RETURNS timestamp with time zone[]
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select coalesce(
     array_agg(distinct candidate.start_time_utc order by candidate.start_time_utc),
@@ -1991,13 +1740,11 @@ CREATE FUNCTION migration.commerce_document_start_times(p_document_ids text[]) R
 $$;
 CREATE FUNCTION migration.commerce_reconcilable_document_types() RETURNS text[]
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
   select array_remove(migration.commerce_shadow_document_types(), 'referral');
 $$;
 CREATE FUNCTION migration.commerce_shadow_document_types() RETURNS text[]
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
   select array[
     'bookingSettings',
@@ -2022,7 +1769,6 @@ CREATE FUNCTION migration.commerce_shadow_document_types() RETURNS text[]
 $$;
 CREATE FUNCTION migration.currency_code(p_value text) RETURNS text
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $_$
   select case
     when upper(btrim(coalesce(p_value, ''))) ~ '^[A-Z]{3}$'
@@ -2032,228 +1778,20 @@ CREATE FUNCTION migration.currency_code(p_value text) RETURNS text
 $_$;
 CREATE FUNCTION migration.document_uuid(p_kind text, p_legacy_id text) RETURNS uuid
     LANGUAGE sql IMMUTABLE STRICT
-    SET search_path TO ''
     AS $$
   select extensions.uuid_generate_v5(
     '6b18b9d2-c7f4-4d04-b02b-9f9db840c632'::uuid,
     p_kind || ':' || p_legacy_id
   );
 $$;
-CREATE FUNCTION migration.finalize_inactive_noop_discord_assignments(p_apply boolean DEFAULT false) RETURNS jsonb
-    LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
-    AS $$
-declare
-  v_candidate_count integer := 0;
-  v_candidate_digest text := '';
-  v_command_id text := '';
-  v_control record;
-  v_updated_count integer := 0;
-begin
-  select primary_backend, generation, writes_paused, hardened_active
-  into v_control
-  from tourney.cutover_metadata
-  where id = 'tourney'
-  for share;
-  if not found then
-    raise exception 'Tourney cutover controls are unavailable'
-      using errcode = '55000';
-  end if;
-  with candidates as (
-    select assignment.principal_id, assignment.user_id,
-      assignment.discord_user_id, assignment.generation
-    from accounts.discord_role_assignments assignment
-    join accounts.principals principal
-      on principal.id = assignment.principal_id
-      and principal.status = 'active'
-    join accounts.principal_auth_users mapping
-      on mapping.user_id = assignment.user_id
-      and mapping.principal_id = assignment.principal_id
-    join accounts.tourney_accounts account
-      on account.user_id = assignment.user_id
-      and account.principal_id = assignment.principal_id
-    where assignment.status in ('pending', 'retry', 'processing')
-      and (
-        assignment.status <> 'processing'
-        or assignment.lease_expires_at is null
-        or assignment.lease_expires_at <= now()
-      )
-      and assignment.lease_id is null
-      and assignment.tourney_role = 'tourney_player'
-      and assignment.desired_role = 'none'
-      and assignment.applied_role = 'none'
-      and assignment.applied_generation < assignment.generation
-      and (not account.active or account.lifecycle_status <> 'approved')
-      and exists (
-        select 1
-        from accounts.identity_links projected
-        where projected.principal_id = assignment.principal_id
-          and projected.provider = 'discord'
-      )
-      and exists (
-        select 1
-        from accounts.principal_auth_users auth_mapping
-        join auth.identities identity
-          on identity.user_id = auth_mapping.user_id
-          and identity.provider = 'discord'
-        where auth_mapping.principal_id = assignment.principal_id
-      )
-      and not exists (
-        select 1
-        from tourney.external_operations operation
-        where operation.operation_kind in (
-            'discord_membership', 'discord_role_reconcile'
-          )
-          and operation.status in ('pending', 'processing', 'retry')
-          and (
-            operation.desired_state#>>'{assignment,principalId}' =
-              assignment.principal_id::text
-            or operation.desired_state#>>'{oauthProjection,principalId}' =
-              assignment.principal_id::text
-            or operation.entity_id = assignment.principal_id::text
-          )
-      )
-  )
-  select count(*), encode(extensions.digest(coalesce(string_agg(
-    principal_id::text || ':' || user_id::text || ':' || discord_user_id ||
-      ':' || generation::text,
-    '|' order by principal_id
-  ), ''), 'sha256'), 'hex')
-  into v_candidate_count, v_candidate_digest
-  from candidates;
-  if not p_apply or v_candidate_count = 0 then
-    return jsonb_build_object(
-      'ok', true,
-      'applied', false,
-      'candidateCount', v_candidate_count,
-      'candidateDigest', v_candidate_digest
-    );
-  end if;
-  if v_control.primary_backend is distinct from 'supabase'
-    or v_control.generation <> 1
-    or not v_control.writes_paused
-    or not v_control.hardened_active
-  then
-    raise exception 'No-op Discord repair requires paused hardened Supabase generation 1'
-      using errcode = '55000';
-  end if;
-  v_command_id := 'discord-noop-finalize:' || v_candidate_digest;
-  perform set_config('roo.tourney_backend', 'supabase', true);
-  perform set_config('roo.tourney_mirror_enabled', '1', true);
-  perform set_config('roo.tourney_generation', '1', true);
-  perform set_config('roo.tourney_mirror_apply', '0', true);
-  perform set_config('roo.tourney_command_id', v_command_id, true);
-  insert into tourney.command_receipts (
-    command_id, purpose, request_hash, status, result_status, result_body,
-    generation, committed_at, completed_at, updated_at
-  ) values (
-    v_command_id,
-    'discord:inactive-noop-finalize',
-    encode(extensions.digest(v_command_id, 'sha256'), 'hex'),
-    'completed',
-    200,
-    jsonb_build_object(
-      'ok', true,
-      'finalized', v_candidate_count,
-      'reason', 'inactive_desired_state_already_applied'
-    ),
-    1,
-    now(),
-    now(),
-    now()
-  ) on conflict (command_id) do nothing;
-  update accounts.discord_role_assignments assignment
-  set status = 'applied',
-    applied_generation = assignment.generation,
-    applied_at = coalesce(assignment.applied_at, now()),
-    lease_id = null,
-    lease_expires_at = null,
-    last_error = null,
-    blocked_at = null,
-    updated_at = now()
-  where assignment.status in ('pending', 'retry', 'processing')
-    and (
-      assignment.status <> 'processing'
-      or assignment.lease_expires_at is null
-      or assignment.lease_expires_at <= now()
-    )
-    and assignment.lease_id is null
-    and assignment.tourney_role = 'tourney_player'
-    and assignment.desired_role = 'none'
-    and assignment.applied_role = 'none'
-    and assignment.applied_generation < assignment.generation
-    and exists (
-      select 1
-      from accounts.principals principal
-      where principal.id = assignment.principal_id
-        and principal.status = 'active'
-    )
-    and exists (
-      select 1
-      from accounts.principal_auth_users mapping
-      where mapping.user_id = assignment.user_id
-        and mapping.principal_id = assignment.principal_id
-    )
-    and exists (
-      select 1
-      from accounts.tourney_accounts account
-      where account.user_id = assignment.user_id
-        and account.principal_id = assignment.principal_id
-        and (not account.active or account.lifecycle_status <> 'approved')
-    )
-    and exists (
-      select 1
-      from accounts.identity_links projected
-      where projected.principal_id = assignment.principal_id
-        and projected.provider = 'discord'
-    )
-    and exists (
-      select 1
-      from accounts.principal_auth_users auth_mapping
-      join auth.identities identity
-        on identity.user_id = auth_mapping.user_id
-        and identity.provider = 'discord'
-      where auth_mapping.principal_id = assignment.principal_id
-    )
-    and not exists (
-      select 1
-      from tourney.external_operations operation
-      where operation.operation_kind in (
-          'discord_membership', 'discord_role_reconcile'
-        )
-        and operation.status in ('pending', 'processing', 'retry')
-        and (
-          operation.desired_state#>>'{assignment,principalId}' =
-            assignment.principal_id::text
-          or operation.desired_state#>>'{oauthProjection,principalId}' =
-            assignment.principal_id::text
-          or operation.entity_id = assignment.principal_id::text
-        )
-    );
-  get diagnostics v_updated_count = row_count;
-  if v_updated_count <> v_candidate_count then
-    raise exception 'No-op Discord repair candidate set changed'
-      using errcode = 'PT409';
-  end if;
-  return jsonb_build_object(
-    'ok', true,
-    'applied', true,
-    'candidateCount', v_candidate_count,
-    'candidateDigest', v_candidate_digest,
-    'commandId', v_command_id
-  );
-end;
-$$;
 CREATE FUNCTION migration.is_payment_hold_document(document_type text, tombstoned boolean, payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
   select coalesce(document_type = 'slotHold' and not tombstoned
     and pg_catalog.lower(coalesce(payload->>'phase', 'active')) in ('payment', 'payment_pending'), false);
 $$;
 CREATE FUNCTION migration.mark_cms_source_imported() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 begin
   update migration.source_documents source set cms_imported = true
@@ -2265,7 +1803,6 @@ end;
 $$;
 CREATE FUNCTION migration.money_subunits(p_value text) RETURNS bigint
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
   select greatest(
     0,
@@ -2274,7 +1811,6 @@ CREATE FUNCTION migration.money_subunits(p_value text) RETURNS bigint
 $$;
 CREATE FUNCTION migration.money_subunits(p_value text, p_currency text) RETURNS bigint
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
       select greatest(0, coalesce(round(migration.try_numeric(p_value) *
         case
@@ -2287,7 +1823,6 @@ CREATE FUNCTION migration.money_subunits(p_value text, p_currency text) RETURNS 
     $$;
 CREATE FUNCTION migration.money_subunits_exact(p_value jsonb) RETURNS bigint
     LANGUAGE plpgsql IMMUTABLE
-    SET search_path TO ''
     AS $_$
 declare
   v_text text;
@@ -2305,7 +1840,6 @@ end;
 $_$;
 CREATE FUNCTION migration.normalize_new_creator_terms_total() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO ''
     AS $$
 begin
   new.total_basis_points := greatest(
@@ -2317,7 +1851,6 @@ end;
 $$;
 CREATE FUNCTION migration.payment_currency(p_payload jsonb, p_currency jsonb DEFAULT NULL::jsonb) RETURNS text
     LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
     AS $$
       with currencies as (
         select jsonb_build_array(
@@ -2336,7 +1869,6 @@ CREATE FUNCTION migration.payment_currency(p_payload jsonb, p_currency jsonb DEF
     $$;
 CREATE FUNCTION migration.populate_commerce_mirror_delete_guards() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO ''
     AS $$
 begin
   select coalesce(jsonb_object_agg(
@@ -2356,7 +1888,6 @@ end;
 $$;
 CREATE FUNCTION migration.project_commerce_document_ids(p_document_ids text[]) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_before timestamptz[];
@@ -2382,7 +1913,6 @@ end;
 $$;
 CREATE FUNCTION migration.project_commerce_document_ids_unserialized(p_document_ids text[]) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_counts jsonb;
@@ -3634,7 +3164,6 @@ end;
 $_$;
 CREATE FUNCTION migration.project_commerce_extensions(p_document_ids text[] DEFAULT NULL::text[]) RETURNS jsonb
     LANGUAGE plpgsql
-    SET search_path TO ''
     AS $$
 declare
   v_emails integer := 0;
@@ -3642,8 +3171,6 @@ declare
   v_referrals integer := 0;
   v_refunds integer := 0;
 begin
-  -- New and changed booking delivery state. Historical-unknown rows stay inert
-  -- unless an explicit sent timestamp is later observed.
   insert into commerce.email_dispatches (
     id, booking_id, recipient_type, recipient_email_hash, idempotency_key,
     status, lease_id, lease_expires_at, provider_message_id, attempt_count,
@@ -3975,7 +3502,6 @@ end;
 $$;
 CREATE FUNCTION migration.project_commerce_recovery_fields(p_document_ids text[] DEFAULT NULL::text[]) RETURNS integer
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_updated integer := 0;
@@ -4009,7 +3535,6 @@ end;
 $$;
 CREATE FUNCTION migration.project_referral_source_change() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 begin
   if new.document_type = 'referral' then
@@ -4020,7 +3545,6 @@ end;
 $$;
 CREATE FUNCTION migration.reconcile_slot_claims_for_times(p_start_times timestamp with time zone[]) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_start_time timestamptz;
@@ -4110,7 +3634,6 @@ end;
 $$;
 CREATE FUNCTION migration.record_booking_paid_event() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   begin
     insert into ops.booking_paid_events (
@@ -4139,7 +3662,6 @@ CREATE FUNCTION migration.record_booking_paid_event() RETURNS trigger
   $$;
 CREATE FUNCTION migration.referral_accounting_patch(p_payload jsonb) RETURNS jsonb
     LANGUAGE sql IMMUTABLE STRICT
-    SET search_path TO ''
     AS $$
   select coalesce(jsonb_object_agg(field.key, field.value), '{}'::jsonb)
   from jsonb_each(p_payload) field
@@ -4162,7 +3684,6 @@ CREATE FUNCTION migration.referral_accounting_patch(p_payload jsonb) RETURNS jso
 $$;
 CREATE FUNCTION migration.referral_commerce_patch(p_payload jsonb) RETURNS jsonb
     LANGUAGE sql IMMUTABLE STRICT
-    SET search_path TO ''
     AS $$
   select coalesce(jsonb_object_agg(field.key, field.value), '{}'::jsonb)
   from jsonb_each(p_payload) field
@@ -4189,7 +3710,6 @@ CREATE FUNCTION migration.referral_commerce_patch(p_payload jsonb) RETURNS jsonb
 $$;
 CREATE FUNCTION migration.reject_creator_terms_audit_mutation() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO ''
     AS $$
 begin
   raise exception 'creator terms audit rows are immutable' using errcode = '55000';
@@ -4197,7 +3717,6 @@ end;
 $$;
 CREATE FUNCTION migration.release_credential_mirror_wait(p_operation_key text DEFAULT NULL::text) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 begin
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('cms-reference-integrity',0));
@@ -4211,7 +3730,6 @@ end;
 $$;
 CREATE FUNCTION migration.require_asset_record() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 begin
   if exists (
@@ -4238,7 +3756,6 @@ end;
 $$;
 CREATE FUNCTION migration.require_commerce_lock_for_payment_hold_document() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_key bigint := pg_catalog.hashtextextended('cms-reference-integrity', 0);
@@ -4287,7 +3804,6 @@ end;
 $$;
 CREATE FUNCTION migration.require_payment_hold_claim() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_claim commerce.slot_claims%rowtype;
@@ -4310,7 +3826,6 @@ end;
 $$;
 CREATE FUNCTION migration.resolve_currency(p_values jsonb) RETURNS text
     LANGUAGE plpgsql IMMUTABLE
-    SET search_path TO ''
     AS $_$
     declare
       value jsonb;
@@ -4337,7 +3852,6 @@ CREATE FUNCTION migration.resolve_currency(p_values jsonb) RETURNS text
     $_$;
 CREATE FUNCTION migration.restore_commerce_owners(p_document_ids text[] DEFAULT NULL::text[]) RETURNS void
     LANGUAGE plpgsql
-    SET search_path TO ''
     AS $$
 begin
   update commerce.bookings target
@@ -4429,7 +3943,6 @@ end;
 $$;
 CREATE FUNCTION migration.roo_apply_commerce_document_mutations_unbounded(p_command_id text, p_mutations jsonb, p_cutover_generation integer DEFAULT 0) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_command_id text := btrim(coalesce(p_command_id, ''));
@@ -4699,7 +4212,6 @@ end;
 $_$;
 CREATE FUNCTION migration.shadow_filter_matches(p_payload jsonb, p_filter jsonb) RETURNS boolean
     LANGUAGE plpgsql STABLE
-    SET search_path TO ''
     AS $_$
 declare
   v_path text := btrim(coalesce(p_filter->>'path', ''));
@@ -4761,7 +4273,6 @@ end;
 $_$;
 CREATE FUNCTION migration.skip_unchanged_commerce_projection() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO ''
     AS $$
   begin
     if (to_jsonb(new) - array['updated_at', 'imported_at', 'sales_attribution']) =
@@ -4773,11 +4284,9 @@ CREATE FUNCTION migration.skip_unchanged_commerce_projection() RETURNS trigger
   $$;
 CREATE FUNCTION migration.suppress_retired_sanity_outbox_insert() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO ''
     AS $$ begin return null; end; $$;
 CREATE FUNCTION migration.sync_source_document_payload_revision() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 begin
   if coalesce(new.source_revision, '') <> '' and coalesce(new.payload->>'_rev', '') is distinct from new.source_revision then
@@ -4788,7 +4297,6 @@ end;
 $$;
 CREATE FUNCTION migration.try_boolean(p_value text) RETURNS boolean
     LANGUAGE plpgsql IMMUTABLE
-    SET search_path TO ''
     AS $$
 begin
   if p_value is null or btrim(p_value) = '' then
@@ -4805,7 +4313,6 @@ end;
 $$;
 CREATE FUNCTION migration.try_numeric(p_value text) RETURNS numeric
     LANGUAGE plpgsql IMMUTABLE
-    SET search_path TO ''
     AS $$
 begin
   if p_value is null or btrim(p_value) = '' then
@@ -4818,7 +4325,6 @@ end;
 $$;
 CREATE FUNCTION migration.try_timestamptz(p_value text) RETURNS timestamp with time zone
     LANGUAGE plpgsql STABLE
-    SET search_path TO ''
     AS $$
 begin
   if p_value is null or btrim(p_value) = '' then
@@ -4831,7 +4337,6 @@ end;
 $$;
 CREATE FUNCTION ops.referral_email_failure_rows() RETURNS TABLE(email text, "orderId" text, "bookingId" uuid, "emailDispatchId" uuid, "emailType" text, "recipientType" text, "emailStatus" text, "emailFailureReason" text, "emailAttempts" integer, "providerMessageId" text, "recoveryCaseId" uuid, verdict text, "nextAttemptUTC" timestamp with time zone, "nextAttemptIST" text, "leaseExpiresUTC" timestamp with time zone, "leaseExpiresIST" text, "sentUTC" timestamp with time zone, "sentIST" text, "createdUTC" timestamp with time zone, "createdIST" text, "updatedUTC" timestamp with time zone, "updatedIST" text)
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select
     dispatch.recipient_email,
@@ -4876,7 +4381,6 @@ CREATE FUNCTION ops.referral_email_failure_rows() RETURNS TABLE(email text, "ord
 $$;
 CREATE FUNCTION public.roo_account_by_user_id(p_user_id uuid) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select accounts.principal_account_json(mapping.principal_id, p_user_id)
   from accounts.principal_auth_users mapping
@@ -4884,7 +4388,6 @@ CREATE FUNCTION public.roo_account_by_user_id(p_user_id uuid) RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_ack_booking_paid_events(p_event_ids text[]) RETURNS integer
     LANGUAGE sql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
     with acknowledged as (
       update ops.booking_paid_events paid
@@ -4897,7 +4400,6 @@ CREATE FUNCTION public.roo_ack_booking_paid_events(p_event_ids text[]) RETURNS i
   $$;
 CREATE FUNCTION public.roo_activate_device(p_user_id uuid, p_entitlement_id uuid, p_device_fingerprint_hmac text, p_request_id text, p_device_label text DEFAULT NULL::text, p_app_version text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 begin
   perform accounts.require_active_principal_for_user(p_user_id);
@@ -4913,7 +4415,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_admin_creator_terms_history(p_creator_id uuid, p_limit integer DEFAULT 20) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v_result jsonb;
 begin
@@ -4937,7 +4438,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_admin_list_creator_terms(p_search text DEFAULT ''::text, p_limit integer DEFAULT 100, p_offset integer DEFAULT 0) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_search text := lower(btrim(coalesce(p_search, '')));
@@ -4990,7 +4490,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_admin_update_creator_terms(p_command_id text, p_creator_id uuid, p_expected_version bigint, p_total_basis_points integer, p_commission_basis_points integer, p_discount_basis_points integer, p_bypass_referral_requirement boolean, p_reason text, p_cutover_generation integer DEFAULT 0) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_command_id text := btrim(coalesce(p_command_id, ''));
@@ -5156,7 +4655,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_advance_commerce_generation(p_expected_generation integer, p_primary_backend text, p_starts_paused boolean, p_reason text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_previous migration.commerce_control%rowtype;
@@ -5193,7 +4691,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_apply_cms_publish_command(p_command_id text, p_request_hash text, p_actor text, p_mutations jsonb, p_assets jsonb DEFAULT '[]'::jsonb, p_asset_links jsonb DEFAULT '[]'::jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_current migration.source_documents%rowtype;
@@ -5345,7 +4842,6 @@ begin
     if v_type='coupon' and exists(select 1 from migration.source_documents redemption where not redemption.tombstoned and redemption.document_type='couponRedemption' and redemption.payload->>'couponId'=v_id) then
       raise exception 'CMS_REFERENCED' using errcode='23503',detail=jsonb_build_object('reason','This coupon has redemption or reservation history. Keep it for accounting.')::text;
     end if;
-    -- CMS document types from the publish allowlist above, including legacy references.
     select jsonb_build_object('referencedBy',jsonb_agg(jsonb_build_object('_id',legacy_sanity_id,'_type',document_type,'title',payload->>'title'))) into v_result
     from (select source.legacy_sanity_id,source.document_type,source.payload from migration.source_documents source where not source.tombstoned and source.legacy_sanity_id<>v_id and source.document_type in ('about','benchmark','bookingSettings','contact','coupon','discordBanner','faqSection','faqSettings','footer','hero','howItWorks','meetTheTeam','package','packagesSettings','privacyPolicy','proReviewsCarousel','referralBox','review','services','siteSettings','supportedGames','terms','tool','upgradeLink') and exists(select 1 from migration.cms_nested_refs(source.payload) refs where refs.ref=v_id) order by source.legacy_sanity_id limit 20) referenced;
     if v_result->'referencedBy'<>'null'::jsonb then raise exception 'CMS_REFERENCED' using errcode='23503',detail=v_result::text; end if;
@@ -5471,7 +4967,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_apply_commerce_document_mutations(p_command_id text, p_mutations jsonb, p_cutover_generation integer DEFAULT 0) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_mutation jsonb;
@@ -5550,7 +5045,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_apply_credential_source_operation(p_operation_key text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_operation accounts.credential_operations%rowtype;
@@ -5638,7 +5132,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_apply_credential_source_operation_v2(p_operation_key text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_operation accounts.credential_operations%rowtype;
@@ -5825,7 +5318,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_apply_document_mutations(p_mutations jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_mutation jsonb;
@@ -6050,7 +5542,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_apply_referral_registration_mutations(p_mutations jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 begin
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('cms-reference-integrity', 0));
@@ -6060,7 +5551,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_asset_manifest() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select coalesce(
     jsonb_agg(
@@ -6084,7 +5574,6 @@ CREATE FUNCTION public.roo_asset_manifest() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_asset_manifest_for_refs(p_asset_ids text[] DEFAULT NULL::text[], p_source_urls text[] DEFAULT NULL::text[]) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select coalesce(jsonb_agg(jsonb_build_object(
     'legacy_sanity_asset_id', asset.legacy_sanity_asset_id,
@@ -6113,7 +5602,6 @@ CREATE FUNCTION public.roo_asset_manifest_for_refs(p_asset_ids text[] DEFAULT NU
 $$;
 CREATE FUNCTION public.roo_begin_reconcile_record_inspection(p_run_id uuid, p_payment_record_id text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v_now timestamptz; v_seq bigint;
 begin
@@ -6132,7 +5620,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_bootstrap_native_account(p_user_id uuid) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_user auth.users%rowtype;
@@ -6180,7 +5667,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_claim_booking_email_dispatch(p_booking_legacy_id text, p_dispatch_kind text, p_recipient_type text, p_lease_id text, p_lease_seconds integer DEFAULT 120) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_booking_id text := btrim(coalesce(p_booking_legacy_id, ''));
@@ -6284,7 +5770,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_claim_booking_paid_events(p_limit integer) RETURNS TABLE(event_id text, booking_id uuid, payment_record_ref text, provider text, value numeric, currency text, package_title text, attribution jsonb, created_at timestamp with time zone, claimed_until timestamp with time zone)
     LANGUAGE sql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
     with claimable as (
       select pending.event_id
@@ -6313,7 +5798,6 @@ CREATE FUNCTION public.roo_claim_booking_paid_events(p_limit integer) RETURNS TA
   $$;
 CREATE FUNCTION public.roo_claim_contact_retries(p_limit integer) RETURNS TABLE(id uuid, name text, email text, message text, attempts integer)
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   begin
     delete from ops.contact_messages as purged
@@ -6339,11 +5823,9 @@ CREATE FUNCTION public.roo_claim_contact_retries(p_limit integer) RETURNS TABLE(
   $$;
 CREATE FUNCTION public.roo_claim_document_mutation_mirror_events(p_lease_id uuid, p_limit integer DEFAULT 25, p_lease_seconds integer DEFAULT 120, p_preferred_document_ids text[] DEFAULT NULL::text[]) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$begin return '[]'::jsonb; end;$$;
 CREATE FUNCTION public.roo_claim_entitlement(p_user_id uuid, p_verified_email text, p_purchase_reference text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 begin
   perform accounts.require_active_principal_for_user(p_user_id);
@@ -6356,7 +5838,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_claim_referral_email_dispatch(p_idempotency_key text, p_lease_id uuid, p_lease_seconds integer DEFAULT 120) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_key text := btrim(coalesce(p_idempotency_key, ''));
@@ -6494,7 +5975,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_claim_referral_email_dispatches(p_lease_id uuid, p_limit integer DEFAULT 25, p_lease_seconds integer DEFAULT 120) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_rows jsonb;
@@ -6617,7 +6097,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_cleanup_commerce_metrics(p_before timestamp with time zone DEFAULT (now() - '14 days'::interval)) RETURNS integer
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_removed integer;
@@ -6630,7 +6109,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_cleanup_commerce_rate_limits(p_now timestamp with time zone DEFAULT now()) RETURNS integer
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_removed integer;
@@ -6643,7 +6121,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_cleanup_expired_supabase_holds(p_cutover_generation integer, p_limit integer DEFAULT 100, p_include_payment_holds boolean DEFAULT true) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_candidate record; v_claim_existed boolean; v_expired_holds integer := 0; v_removed_slot_claims integer := 0;
@@ -6718,7 +6195,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_cleanup_operational_shadow() RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_expired_holds integer := 0;
@@ -6827,7 +6303,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_clear_reconcile_cleanup_block(p_run_id uuid, p_payment_record_id text, p_conclusive_provider_evidence boolean DEFAULT false) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v_now timestamptz; v_started_seq bigint; v_fenced_cleared integer := 0;
 begin
@@ -6855,17 +6330,14 @@ end;
 $$;
 CREATE FUNCTION public.roo_cms_document_revision(p_revision_id uuid) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$ select document from cms.document_revisions where id=p_revision_id; $$;
 CREATE FUNCTION public.roo_cms_document_revisions(p_document_id text, p_limit integer DEFAULT 50) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
  select coalesce(jsonb_agg(jsonb_build_object('revisionId',id,'createdAt',created_at,'actor',actor,'operation',operation) order by created_at desc,id),'[]'::jsonb) from (select * from cms.document_revisions where document_id=p_document_id order by created_at desc,id limit greatest(1,least(coalesce(p_limit,50),100))) r;
 $$;
 CREATE FUNCTION public.roo_cms_image_size_records(p_after text DEFAULT NULL::text, p_limit integer DEFAULT 100) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select coalesce(jsonb_agg(to_jsonb(image) order by image.id), '[]'::jsonb)
   from (
@@ -6900,7 +6372,6 @@ CREATE FUNCTION public.roo_cms_image_size_records(p_after text DEFAULT NULL::tex
 $$;
 CREATE FUNCTION public.roo_cms_publish_command_result(p_command_id text, p_request_hash text, p_actor text) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_command migration.cms_publish_commands%rowtype;
@@ -6927,7 +6398,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_commerce_canonical_manifest() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select coalesce(jsonb_agg(jsonb_build_object(
     'id', legacy_sanity_id,
@@ -6939,7 +6409,6 @@ CREATE FUNCTION public.roo_commerce_canonical_manifest() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_commerce_canonical_manifest_for_types(p_document_types text[]) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 begin
   if p_document_types is null or exists (
@@ -6964,7 +6433,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_commerce_control() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select jsonb_build_object(
     'primary_backend', primary_backend,
@@ -6978,7 +6446,6 @@ CREATE FUNCTION public.roo_commerce_control() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_commerce_derived_count(p_kind text, p_value text) RETURNS bigint
     LANGUAGE plpgsql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 begin
   if p_kind = 'referral_success' then
@@ -7005,7 +6472,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_commerce_typed_gap_summary() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   with active as (
     select * from migration.source_documents where not tombstoned
@@ -7216,7 +6682,6 @@ CREATE FUNCTION public.roo_commerce_typed_gap_summary() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_complete_booking_email_dispatch(p_idempotency_key text, p_lease_id text, p_success boolean, p_provider_message_id text DEFAULT NULL::text, p_error_code text DEFAULT NULL::text, p_sent_at timestamp with time zone DEFAULT now(), p_next_attempt_at timestamp with time zone DEFAULT NULL::timestamp with time zone) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_key text := btrim(coalesce(p_idempotency_key, ''));
@@ -7322,7 +6787,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_complete_cms_upload(p_upload_id uuid, p_result jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v cms.uploads%rowtype;a cms.assets%rowtype;v_asset_id text:=coalesce(p_result#>>'{asset,_ref}',p_result->>'assetId',p_result->>'asset_id');
 begin
@@ -7341,7 +6805,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_complete_contact_message(p_id uuid, p_sent boolean, p_provider_message_id text, p_error_code text) RETURNS text
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   declare
     v_row ops.contact_messages%rowtype;
@@ -7385,7 +6848,6 @@ CREATE FUNCTION public.roo_complete_contact_message(p_id uuid, p_sent boolean, p
   $$;
 CREATE FUNCTION public.roo_complete_credential_migration(p_user_id uuid) RETURNS void
     LANGUAGE sql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   update accounts.credential_migrations
   set
@@ -7400,7 +6862,6 @@ CREATE FUNCTION public.roo_complete_credential_migration(p_user_id uuid) RETURNS
 $$;
 CREATE FUNCTION public.roo_complete_credential_operation(p_operation_key text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_principal_id uuid;
@@ -7474,7 +6935,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_complete_credential_operation_v2(p_operation_key text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_principal_id uuid;
@@ -7559,7 +7019,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_complete_discord_role_assignment(p_user_id uuid, p_generation bigint, p_applied_role text, p_status text, p_error text DEFAULT NULL::text, p_joined boolean DEFAULT false) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v_principal_id uuid; v_row accounts.discord_role_assignments%rowtype;
 begin
@@ -7590,11 +7049,9 @@ end;
 $$;
 CREATE FUNCTION public.roo_complete_document_mutation_mirror_event(p_event_key uuid, p_lease_id uuid, p_success boolean, p_error_code text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$begin return jsonb_build_object('event_key',p_event_key,'status','retired','idempotent',true); end;$$;
 CREATE FUNCTION public.roo_complete_incremental_commerce_sync(p_stream_name text, p_lease_id text, p_run_id uuid, p_cursor_value text, p_source_updated_at timestamp with time zone, p_counters jsonb DEFAULT '{}'::jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_stream_name text := btrim(coalesce(p_stream_name, ''));
@@ -7636,7 +7093,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_complete_reconcile_cleanup_run(p_run_id uuid) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v_now timestamptz; v_state text; v_lease timestamptz; v_remaining integer := 0; v_fenced_seq bigint;
 begin
@@ -7661,7 +7117,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_complete_referral_email_dispatch(p_idempotency_key text, p_lease_id uuid, p_success boolean, p_provider_message_id text DEFAULT NULL::text, p_error_code text DEFAULT NULL::text, p_retry_delay_seconds integer DEFAULT 300) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_key text := btrim(coalesce(p_idempotency_key, ''));
@@ -7762,7 +7217,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_consume_quote_rate_limit_and_get_pricing(p_bucket_key_hmac text, p_window_started_at timestamp with time zone, p_reset_at timestamp with time zone, p_max integer, p_package_titles text[], p_referral_id text, p_referral_code text, p_coupon_code text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_limit jsonb;
@@ -7861,7 +7315,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_consume_rate_limit(p_bucket_key_hmac text, p_window_started_at timestamp with time zone, p_reset_at timestamp with time zone, p_max integer) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_count integer;
@@ -7894,7 +7347,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_consume_reauth_grant(p_token_hash text, p_user_id uuid, p_purpose text, p_provider text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v_grant accounts.reauth_grants%rowtype;
 begin
@@ -7914,7 +7366,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_create_cms_upload(p_upload jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v cms.uploads%rowtype; v_id uuid:=(p_upload->>'uploadId')::uuid;v_actor text:=coalesce(p_upload->>'actor','admin:key');v_kind text:=p_upload->>'kind';v_mime text:=p_upload->>'mimeType';v_expiry timestamptz:=(p_upload->>'expiresAt')::timestamptz;
 begin
@@ -7928,7 +7379,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_create_oauth_intent(p_intent jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_flow text := pg_catalog.lower(pg_catalog.btrim(p_intent->>'flow'));
@@ -8084,7 +7534,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_create_reauth_grant(p_user_id uuid, p_token_hash text, p_purpose text, p_provider text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_principal_id uuid;
@@ -8118,7 +7567,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_creator_registration_conflicts(p_email text, p_referral_code text, p_user_id uuid DEFAULT NULL::uuid, p_legacy_sanity_ids text[] DEFAULT '{}'::text[]) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_email text := lower(btrim(coalesce(p_email, '')));
@@ -8195,15 +7643,12 @@ end;
 $_$;
 CREATE FUNCTION public.roo_document_mutation_mirror_backlog() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$select jsonb_build_object('pending',0,'actionable',0,'processing',0,'retry',0,'dead_letters',0,'superseded',0,'overdue',0,'expired_leases',0,'oldest_created_at',null,'oldest_age_seconds',0,'checkpoint',null,'ready',true,'retired',true);$$;
 CREATE FUNCTION public.roo_document_mutation_mirror_status_for_ids(p_document_ids text[]) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$begin return jsonb_build_object('pending',0,'actionable',0,'processing',0,'retry',0,'dead_letters',0,'superseded',0,'overdue',0,'expired_leases',0,'oldest_created_at',null,'oldest_age_seconds',0,'checkpoint',null,'ready',true,'retired',true); end;$$;
 CREATE FUNCTION public.roo_enqueue_referral_email_mutation(p_mutations jsonb, p_referral_id text, p_dispatch_kind text, p_recipient_email text, p_recipient_hash text, p_token_hash text, p_delivery_payload jsonb, p_expires_at timestamp with time zone) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_referral_id text := btrim(coalesce(p_referral_id, ''));
@@ -8399,7 +7844,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_entitlement_status(p_user_id uuid) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 begin
   perform accounts.require_active_principal_for_user(p_user_id);
@@ -8408,7 +7852,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_expired_cms_uploads(p_limit integer DEFAULT 20) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
  select coalesce(jsonb_agg(migration.cms_upload_json(u) order by expires_at,upload_id),'[]'::jsonb) from (
  select * from cms.uploads where staging_cleaned_at is null and expires_at<now()-interval '1 day' and staging_bucket='cms-upload-staging' and staging_path='uploads/'||upload_id::text order by expires_at,upload_id limit greatest(1,least(coalesce(p_limit,20),20))
@@ -8416,7 +7859,6 @@ CREATE FUNCTION public.roo_expired_cms_uploads(p_limit integer DEFAULT 20) RETUR
 $$;
 CREATE FUNCTION public.roo_fail_oauth_intent(p_intent_id uuid, p_token_hash text, p_failure_code text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_intent accounts.oauth_intents%rowtype;
@@ -8460,7 +7902,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_fail_reconcile_cleanup_run(p_run_id uuid) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v_now timestamptz; v_fenced_seq bigint;
 begin
@@ -8475,7 +7916,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_fetch_commerce_availability() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select jsonb_build_object(
     'bookings', coalesce((
@@ -8545,7 +7985,6 @@ CREATE FUNCTION public.roo_fetch_commerce_availability() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_fetch_owner_review_dodo_documents(p_run_id uuid, p_now timestamp with time zone DEFAULT NULL::timestamp with time zone, p_limit integer DEFAULT 20) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v_now timestamptz; v_limit integer := greatest(1, least(coalesce(p_limit, 20), 100)); v_due_cutoff timestamptz; v_result jsonb := '[]'::jsonb;
 begin
@@ -8595,7 +8034,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_fetch_public_content_documents(p_document_types text[] DEFAULT NULL::text[], p_ids text[] DEFAULT NULL::text[], p_filters jsonb DEFAULT '[]'::jsonb, p_limit integer DEFAULT 500) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select jsonb_build_object(
     'revision', public.roo_read_public_content_revision(),
@@ -8604,7 +8042,6 @@ CREATE FUNCTION public.roo_fetch_public_content_documents(p_document_types text[
 $$;
 CREATE FUNCTION public.roo_fetch_recovery_payment_documents(p_backend text, p_statuses text[], p_refunded_status text, p_booked_status text, p_abandoned_status text, p_now timestamp with time zone, p_limit integer DEFAULT 50, p_dodo_enabled boolean DEFAULT true, p_run_id uuid DEFAULT NULL::uuid) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v_now timestamptz; v_result jsonb := '[]'::jsonb; v_limit integer := greatest(1, least(coalesce(p_limit, 50), 100));
 begin
@@ -8659,7 +8096,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_fetch_shadow_documents(p_document_types text[] DEFAULT NULL::text[]) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select coalesce(jsonb_agg(payload order by legacy_sanity_id), '[]'::jsonb)
   from migration.source_documents
@@ -8671,7 +8107,6 @@ CREATE FUNCTION public.roo_fetch_shadow_documents(p_document_types text[] DEFAUL
 $$;
 CREATE FUNCTION public.roo_fetch_shadow_documents_targeted(p_document_types text[] DEFAULT NULL::text[], p_ids text[] DEFAULT NULL::text[], p_filters jsonb DEFAULT '[]'::jsonb, p_limit integer DEFAULT 500) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 begin
   if p_ids is not null then
@@ -8732,7 +8167,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_finalize_imported_account_metadata(p_user_id uuid, p_source_revision text, p_source_hash text, p_email_verified boolean DEFAULT false) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_email text;
@@ -8782,9 +8216,6 @@ begin
     updated_at = now()
   where user_id = p_user_id;
   if v_email is not null then
-    -- Derived after the profile updates above so a tourney account established by
-    -- roo_import_account_v2 resolves to the 'tourney' domain rather than the
-    -- column default 'referral'.
     v_domain := accounts.principal_domain(v_principal_id);
     insert into accounts.identity_links (
       user_id,
@@ -8840,7 +8271,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_finalize_oauth_intent(p_token_hash text, p_user_id uuid, p_provider text, p_guild_id text DEFAULT NULL::text, p_reauth_token_hash text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_result jsonb;
@@ -8857,7 +8287,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_finalize_oauth_intent_identity_impl(p_token_hash text, p_user_id uuid, p_provider text, p_guild_id text DEFAULT NULL::text, p_reauth_token_hash text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_intent accounts.oauth_intents%rowtype;
@@ -8953,7 +8382,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_finalize_oauth_intent_v2(p_token_hash text, p_user_id uuid, p_provider text, p_reauth_token_hash text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_result jsonb;
@@ -8976,17 +8404,14 @@ end;
 $$;
 CREATE FUNCTION public.roo_find_verified_cms_asset(p_kind text, p_sha1 text, p_sha256 text) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
  select coalesce(jsonb_agg(to_jsonb(a)),'[]'::jsonb) from (select * from cms.assets where p_kind in ('image','file') and p_sha1 ~ '^[0-9a-f]{40}$' and p_sha256 ~ '^[0-9a-f]{64}$' and legacy_sanity_asset_id like p_kind||'-'||p_sha1||'-%' and sha256=p_sha256 and migration_status='verified' and verified_at is not null order by legacy_sanity_asset_id limit 20) a;
 $_$;
 CREATE FUNCTION public.roo_get_cms_upload(p_upload_id uuid) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$ select migration.cms_upload_json(u) from cms.uploads u where upload_id=p_upload_id; $$;
 CREATE FUNCTION public.roo_get_credential_operation(p_operation_key text) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select jsonb_build_object(
     'operation_key', operation.operation_key,
@@ -9014,7 +8439,6 @@ CREATE FUNCTION public.roo_get_credential_operation(p_operation_key text) RETURN
 $$;
 CREATE FUNCTION public.roo_get_credential_operation_v2(p_operation_key text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 begin
  perform migration.release_credential_mirror_wait(p_operation_key);
@@ -9051,7 +8475,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_grant_account_role(p_user_id uuid, p_role text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v_principal_id uuid;
 begin
@@ -9063,7 +8486,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_import_account(p_account jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_user_id uuid := (p_account->>'user_id')::uuid;
@@ -9305,7 +8727,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_import_account_v2(p_account jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v_result jsonb; v_user_id uuid := (p_account->>'user_id')::uuid; v_active boolean;
 begin
@@ -9323,8 +8744,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_import_and_project_commerce_shadow_batch(p_documents jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
-    SET statement_timeout TO '20s'
     AS $$
 declare
   v_import jsonb;
@@ -9340,7 +8759,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_import_commerce_shadow_batch(p_documents jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_item jsonb;
@@ -9366,7 +8784,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_import_shadow_batch(p_documents jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_item jsonb;
@@ -9485,7 +8902,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_import_tourney_player_account(p_account jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_user_id uuid := (p_account->>'user_id')::uuid;
@@ -9506,9 +8922,6 @@ begin
     raise exception 'tourney player account is invalid'
       using errcode = '22023';
   end if;
-  -- Only the generated eight-hex-digit suffix is stripped. A username without one
-  -- yields itself, so the alias insert below collapses into the same row rather
-  -- than duplicating it.
   v_base_username := lower(btrim(regexp_replace(v_username, '-[0-9a-f]{8}$', '')));
   if v_base_username = '' or char_length(v_base_username) > 254 then
     v_base_username := null;
@@ -9567,10 +8980,6 @@ begin
     backend_owner = 'sanity',
     updated_at = now()
   where accounts.login_aliases.user_id = excluded.user_id;
-  -- Claimed separately from the pair above so a collision cannot abort the import:
-  -- the `where` clause on that ON CONFLICT leaves a row owned by another user
-  -- unchanged, and a zero-row update there would be indistinguishable from success.
-  -- Here the base alias is genuinely optional, so skipping it must be silent.
   if v_base_username is not null and v_base_username <> v_username then
     insert into accounts.login_aliases (
       user_id,
@@ -9663,7 +9072,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_import_tourney_player_account_v2(p_account jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_result jsonb;
@@ -9733,7 +9141,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_link_domain_discord_identity(p_principal_id uuid, p_domain text, p_provider_subject text, p_provider_email text DEFAULT NULL::text, p_metadata jsonb DEFAULT '{}'::jsonb) RETURNS jsonb
     LANGUAGE sql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select public.roo_link_domain_social_identity(
     p_principal_id, p_domain, 'discord', p_provider_subject,
@@ -9742,7 +9149,6 @@ CREATE FUNCTION public.roo_link_domain_discord_identity(p_principal_id uuid, p_d
 $$;
 CREATE FUNCTION public.roo_link_domain_social_identity(p_principal_id uuid, p_domain text, p_provider text, p_provider_subject text, p_provider_email text DEFAULT NULL::text, p_metadata jsonb DEFAULT '{}'::jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_domain text := lower(btrim(coalesce(p_domain, '')));
@@ -9776,10 +9182,6 @@ begin
     raise exception 'Account was not found in the % domain', v_domain
       using errcode = 'P0002';
   end if;
-  -- Scoped to this provider. A principal holding a Discord link in this domain
-  -- must still be able to add a Google one; only a second account of the SAME
-  -- provider is refused, which is what identity_links_one_social_provider_per_*
-  -- enforces at the index level.
   if exists (
     select 1 from accounts.identity_links link
     where link.principal_id = p_principal_id
@@ -9837,7 +9239,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_link_tourney_discord_identity(p_principal_id uuid, p_provider_subject text, p_provider_email text DEFAULT NULL::text, p_metadata jsonb DEFAULT '{}'::jsonb) RETURNS jsonb
     LANGUAGE sql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select public.roo_link_domain_social_identity(
     p_principal_id, 'tourney', 'discord', p_provider_subject,
@@ -9846,7 +9247,6 @@ CREATE FUNCTION public.roo_link_tourney_discord_identity(p_principal_id uuid, p_
 $$;
 CREATE FUNCTION public.roo_list_credential_recovery(p_limit integer DEFAULT 10) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_result jsonb;
@@ -9917,7 +9317,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_list_credential_recovery_v2(p_limit integer DEFAULT 10) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_result jsonb;
@@ -10029,7 +9428,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_list_email_dispatch_recovery_bookings(p_dispatch_kind text, p_now timestamp with time zone DEFAULT now(), p_limit integer DEFAULT 20) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select coalesce(jsonb_agg(candidate.legacy_sanity_id order by candidate.updated_at), '[]'::jsonb)
   from (
@@ -10084,7 +9482,6 @@ CREATE FUNCTION public.roo_list_email_dispatch_recovery_bookings(p_dispatch_kind
 $$;
 CREATE FUNCTION public.roo_mark_cms_upload_staging_cleaned(p_upload_id uuid) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v cms.uploads%rowtype;
 begin
@@ -10095,7 +9492,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_mark_credential_operation(p_operation_key text, p_status text, p_error_code text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_principal_id uuid;
@@ -10229,7 +9625,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_mark_credential_operation_v2(p_operation_key text, p_status text, p_error_code text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_principal_id uuid;
@@ -10378,7 +9773,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_mark_credential_source_applied(p_operation_key text, p_source_revision text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_operation accounts.credential_operations%rowtype;
@@ -10430,7 +9824,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_mark_credential_source_applied_v2(p_operation_key text, p_source_revision text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_operation accounts.credential_operations%rowtype;
@@ -10522,7 +9915,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_merge_account_principals(p_primary_grant_hash text, p_secondary_grant_hash text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_primary accounts.reauth_grants%rowtype;
@@ -10617,7 +10009,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_migration_history() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select coalesce(jsonb_agg(jsonb_build_object(
     'version', history.version,
@@ -10627,7 +10018,6 @@ CREATE FUNCTION public.roo_migration_history() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_prepare_credential_operation(p_operation_key text, p_user_id uuid, p_password_hash text, p_source_revision text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare v_principal_id uuid; v_row accounts.credential_operations%rowtype;
 begin
@@ -10650,7 +10040,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_prepare_credential_operation_v2(p_operation_key text, p_user_id uuid, p_password_hash text, p_source_backend text, p_source_document_id text, p_source_expected_revision text, p_source_preconditions jsonb, p_source_mutation jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_principal_id uuid;
@@ -10822,7 +10211,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_project_operational_shadow() RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_counts jsonb;
@@ -12037,7 +11425,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_project_referral_account_shadow(p_legacy_sanity_ids text[] DEFAULT NULL::text[]) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_profiles integer := 0;
@@ -12239,7 +11626,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_read_oauth_intent(p_intent_id uuid, p_token_hash text) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select jsonb_build_object(
     'id', intent.id,
@@ -12259,7 +11645,6 @@ CREATE FUNCTION public.roo_read_oauth_intent(p_intent_id uuid, p_token_hash text
 $$;
 CREATE FUNCTION public.roo_read_public_content_revision() RETURNS bigint
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select count(*)
   from migration.cms_publish_commands
@@ -12267,7 +11652,6 @@ CREATE FUNCTION public.roo_read_public_content_revision() RETURNS bigint
 $$;
 CREATE FUNCTION public.roo_read_reauth_grant(p_token_hash text, p_user_id uuid, p_purpose text) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select pg_catalog.jsonb_build_object(
     'id', grant_row.id,
@@ -12288,7 +11672,6 @@ CREATE FUNCTION public.roo_read_reauth_grant(p_token_hash text, p_user_id uuid, 
 $$;
 CREATE FUNCTION public.roo_reclaim_referral_orphan_identity(p_token_hash text, p_orphan_user_id uuid, p_provider text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_intent accounts.oauth_intents%rowtype;
@@ -12681,7 +12064,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_reconcile_account_security(p_guild_id text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare v_user record; v_reconciled integer := 0; v_failed integer := 0; v_expired integer := 0; v_purged integer := 0;
 begin
@@ -12712,8 +12094,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_reconcile_and_project_commerce_shadow_sources_since(p_source_ids text[], p_document_types text[], p_snapshot_started_at timestamp with time zone) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
-    SET statement_timeout TO '20s'
     AS $$
 declare
   v_reconciliation jsonb;
@@ -12733,13 +12113,11 @@ end;
 $$;
 CREATE FUNCTION public.roo_reconcile_auth_identity_links(p_user_id uuid) RETURNS jsonb
     LANGUAGE sql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select public.roo_reconcile_auth_identity_links(p_user_id, null::text);
 $$;
 CREATE FUNCTION public.roo_reconcile_auth_identity_links(p_user_id uuid, p_domain text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_principal_id uuid;
@@ -12881,7 +12259,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_reconcile_commerce_shadow_sources_since(p_source_ids text[], p_document_types text[], p_snapshot_started_at timestamp with time zone) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_tombstoned integer := 0;
@@ -12942,7 +12319,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_record_cms_image_sizes(p_asset_id text, p_sizes jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_width integer;
@@ -13001,7 +12377,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_record_cms_upload_failure(p_upload_id uuid, p_error_code text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare v cms.uploads%rowtype;
 begin
@@ -13014,7 +12389,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_record_commerce_metric(p_route text, p_backend text, p_cutover_generation integer, p_duration_ms integer, p_status_code integer, p_response_bytes integer DEFAULT 0) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 begin
   insert into migration.commerce_request_metrics (
@@ -13031,7 +12405,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_record_contact_message(p_name text, p_email text, p_message text, p_client_hash text, p_status text) RETURNS uuid
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   declare
     v_id uuid;
@@ -13054,7 +12427,6 @@ CREATE FUNCTION public.roo_record_contact_message(p_name text, p_email text, p_m
   $$;
 CREATE FUNCTION public.roo_record_credential_recovery_error(p_operation_key text, p_expected_status text, p_error_code text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_row accounts.credential_operations%rowtype;
@@ -13100,7 +12472,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_record_credential_recovery_failure(p_operation_key text, p_expected_status text, p_error_code text, p_error_message text DEFAULT NULL::text, p_error_class text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_row accounts.credential_operations%rowtype;
@@ -13269,7 +12640,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_record_reconciliation_checkpoint(p_counters jsonb DEFAULT '{}'::jsonb, p_parity jsonb DEFAULT '{}'::jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v_run_id uuid; v_cursor text := to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
 begin
@@ -13294,7 +12664,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_referral_accounting_loss_candidates() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   with historical as materialized (
     select
@@ -13438,7 +12807,6 @@ CREATE FUNCTION public.roo_referral_accounting_loss_candidates() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_referral_earnings_summary(p_referral_legacy_id text, p_referral_code text) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
   with terms as (
     select booking.package_title, booking.booking_payload,
@@ -13483,7 +12851,6 @@ CREATE FUNCTION public.roo_referral_earnings_summary(p_referral_legacy_id text, 
 $_$;
 CREATE FUNCTION public.roo_referral_email_readiness() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   with metrics as (
     select
@@ -13546,7 +12913,6 @@ CREATE FUNCTION public.roo_referral_email_readiness() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_referral_mirror_domain_state(p_referral_ids text[] DEFAULT NULL::text[]) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_ids text[];
@@ -13611,7 +12977,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_referral_recovery_snapshot(p_referral_id text, p_domain text, p_sequence_no bigint) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_referral_id text := btrim(coalesce(p_referral_id, ''));
@@ -13682,7 +13047,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_refresh_discord_role_assignment(p_user_id uuid, p_guild_id text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_principal_id uuid;
@@ -13854,7 +13218,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_refresh_operational_shadow() RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_projection jsonb;
@@ -13877,7 +13240,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_refuse_cms_upload(p_upload_id uuid, p_error_code text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare v cms.uploads%rowtype;
 begin
@@ -13890,7 +13252,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_register_verified_cms_asset(p_asset jsonb, p_asset_document jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare a cms.assets%rowtype; v_id text:=p_asset->>'legacy_sanity_asset_id';v_sha1 text:=p_asset_document->>'sha1hash';v_kind text; v_extension text:=p_asset_document->>'extension';v_result jsonb;
 begin
@@ -13926,7 +13287,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_requeue_referral_email_dispatch(p_referral_id text, p_dispatch_kind text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_referral_id text := btrim(coalesce(p_referral_id, ''));
@@ -14058,7 +13418,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_resolve_account_alias(p_identifier text) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select accounts.principal_account_json(alias.principal_id, alias.user_id)
     || jsonb_build_object('legacy_sanity_id', creator.legacy_sanity_id)
@@ -14072,7 +13431,6 @@ CREATE FUNCTION public.roo_resolve_account_alias(p_identifier text) RETURNS json
 $$;
 CREATE FUNCTION public.roo_resolve_referral_email_dispatch(p_idempotency_key text, p_resolution_code text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_key text := btrim(coalesce(p_idempotency_key, ''));
@@ -14156,7 +13514,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_resolve_tourney_account_alias(p_identifier text) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_needle text := lower(btrim(coalesce(p_identifier, '')));
@@ -14182,16 +13539,9 @@ begin
   if v_result is not null then
     return v_result;
   end if;
-  -- The roster table is created by the application (ensureTourneyPlayerSchema),
-  -- not by a migration, so tolerate its absence instead of failing the lookup.
   if to_regclass('tourney.tourney_players') is null then
     return null;
   end if;
-  -- Withdrawn, denied and removed registrations are excluded so a departed
-  -- player's name cannot shadow a live one. Any failure reading the roster
-  -- degrades to "the display name did not resolve" rather than propagating: this
-  -- runs inside sign-in, where an exception would take out username and email
-  -- sign-in too.
   begin
     select count(*), min(player.id)
       into v_matches, v_player_id
@@ -14204,9 +13554,6 @@ begin
   if v_matches <> 1 or v_player_id is null then
     return null;
   end if;
-  -- legacy_sanity_id carries the roster row id through the account import, so it
-  -- is the mapping that does not depend on principal_id having been backfilled
-  -- onto the player row.
   select accounts.principal_account_json(tourney.principal_id, tourney.user_id)
       || jsonb_build_object('legacy_sanity_id', tourney.legacy_sanity_id)
     into v_result
@@ -14218,7 +13565,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_resume_prepared_credential_operation(p_operation_key text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v_operation accounts.credential_operations%rowtype; v_principal uuid; v_auth_hash text; v_checkpoint jsonb;
 begin
@@ -14239,7 +13585,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_revoke_device(p_entitlement_id uuid, p_request_id text, p_reason text, p_actor_user_id uuid DEFAULT NULL::uuid) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 begin
   if p_actor_user_id is not null then
@@ -14255,7 +13600,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_rotate_principal_sessions(p_principal_id uuid) RETURNS bigint
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v_version bigint;
 begin
@@ -14273,7 +13617,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_set_commerce_starts_paused(p_expected_generation integer, p_paused boolean, p_reason text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_previous migration.commerce_control%rowtype;
@@ -14306,7 +13649,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_shadow_summary() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select jsonb_build_object(
     'source_documents', (select count(*) from migration.source_documents where not tombstoned),
@@ -14323,7 +13665,6 @@ CREATE FUNCTION public.roo_shadow_summary() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_start_reconcile_cleanup_run(p_lease_seconds integer DEFAULT 180) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare v_now timestamptz; v_lease timestamptz; v_run_id uuid;
 begin
@@ -14337,8 +13678,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_tombstone_and_project_commerce_shadow_ids(p_ids text[], p_deleted_at timestamp with time zone DEFAULT now()) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
-    SET statement_timeout TO '20s'
     AS $$
 declare
   v_tombstones jsonb;
@@ -14376,7 +13715,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_tombstone_shadow_ids(p_ids text[], p_deleted_at timestamp with time zone DEFAULT now()) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $$
 declare
   v_deleted_at timestamptz := coalesce(p_deleted_at, now());
@@ -14483,7 +13821,6 @@ end;
 $$;
 CREATE FUNCTION public.roo_upgrade_booking_chain(p_root_legacy_id text, p_after_id text DEFAULT NULL::text, p_limit integer DEFAULT 250) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select coalesce(jsonb_agg(
     booking.booking_payload || jsonb_build_object(
@@ -14509,7 +13846,6 @@ CREATE FUNCTION public.roo_upgrade_booking_chain(p_root_legacy_id text, p_after_
 $$;
 CREATE FUNCTION public.roo_upsert_asset(p_asset jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_id text := btrim(p_asset->>'legacy_sanity_asset_id');
@@ -14603,7 +13939,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_upsert_native_creator_account(p_account jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO ''
     AS $_$
 declare
   v_user_id uuid := (p_account->>'user_id')::uuid;
@@ -14836,8 +14171,6 @@ begin
     source_hash = excluded.source_hash,
     backend_owner = 'supabase',
     updated_at = now();
-  -- Resolved after accounts.creator_profiles is written above, so a brand-new
-  -- creator resolves to 'referral' rather than relying on the column default.
   select accounts.principal_domain(profile.principal_id)
   into v_domain
   from public.profiles profile
@@ -14886,7 +14219,6 @@ end;
 $_$;
 CREATE FUNCTION public.roo_validate_referral_session(p_creator_legacy_id text, p_session_version bigint DEFAULT 1) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO ''
     AS $$
   select accounts.principal_account_json(creator.principal_id, creator.user_id)
   from accounts.creator_profiles creator
@@ -17158,404 +16490,431 @@ ALTER TABLE ops.contact_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 CREATE POLICY profiles_select_own ON public.profiles FOR SELECT TO authenticated USING ((( SELECT auth.uid() AS uid) = user_id));
 CREATE POLICY profiles_update_own ON public.profiles FOR UPDATE TO authenticated USING ((( SELECT auth.uid() AS uid) = user_id)) WITH CHECK ((( SELECT auth.uid() AS uid) = user_id));
-GRANT USAGE ON SCHEMA accounts TO service_role;
-GRANT USAGE ON SCHEMA cms TO service_role;
-GRANT USAGE ON SCHEMA commerce TO service_role;
-GRANT USAGE ON SCHEMA licensing TO service_role;
-GRANT USAGE ON SCHEMA migration TO service_role;
-GRANT USAGE ON SCHEMA ops TO service_role;
-GRANT USAGE ON SCHEMA public TO service_role;
-REVOKE ALL ON FUNCTION accounts.assign_principal_id() FROM PUBLIC;
-REVOKE ALL ON FUNCTION accounts.ensure_principal_for_user(p_user_id uuid, p_source text) FROM PUBLIC;
+set check_function_bodies = true;
+REVOKE ALL ON FUNCTION accounts.assign_principal_id() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION accounts.ensure_principal_for_user(p_user_id uuid, p_source text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION accounts.ensure_principal_for_user(p_user_id uuid, p_source text) TO service_role;
-REVOKE ALL ON FUNCTION accounts.guard_referral_email_dispatch_terminal_state() FROM PUBLIC;
-REVOKE ALL ON FUNCTION accounts.principal_account_json(p_principal_id uuid, p_login_user_id uuid) FROM PUBLIC;
-REVOKE ALL ON FUNCTION accounts.principal_domain(p_principal_id uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION accounts.guard_referral_email_dispatch_terminal_state() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION accounts.principal_account_json(p_principal_id uuid, p_login_user_id uuid) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION accounts.principal_domain(p_principal_id uuid) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION accounts.principal_domain(p_principal_id uuid) TO service_role;
-REVOKE ALL ON FUNCTION accounts.real_verified_email(p_principal_id uuid) FROM PUBLIC;
-REVOKE ALL ON FUNCTION accounts.referral_email_dispatch_source_error(p_referral_id text, p_dispatch_kind text, p_recipient_hash text, p_token_hash text, p_expires_at timestamp with time zone) FROM PUBLIC;
-REVOKE ALL ON FUNCTION accounts.reject_orphan_identity_reclaim_audit_mutation() FROM PUBLIC;
-REVOKE ALL ON FUNCTION accounts.require_active_principal_for_user(p_user_id uuid) FROM PUBLIC;
-REVOKE ALL ON FUNCTION accounts.revoke_inactive_principal_sessions() FROM PUBLIC;
-REVOKE ALL ON FUNCTION accounts.set_discord_assignment_pending_since() FROM PUBLIC;
-REVOKE ALL ON FUNCTION commerce.booking_confirmation_is_inactive(p_booking_id uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION accounts.real_verified_email(p_principal_id uuid) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION accounts.referral_email_dispatch_source_error(p_referral_id text, p_dispatch_kind text, p_recipient_hash text, p_token_hash text, p_expires_at timestamp with time zone) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION accounts.reject_orphan_identity_reclaim_audit_mutation() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION accounts.require_active_principal_for_user(p_user_id uuid) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION accounts.revoke_inactive_principal_sessions() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION accounts.set_discord_assignment_pending_since() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION cms.sync_document_from_source(p_payload jsonb, p_content_hash text) FROM PUBLIC, anon, authenticated;
+GRANT ALL ON FUNCTION cms.sync_document_from_source(p_payload jsonb, p_content_hash text) TO service_role;
+REVOKE ALL ON FUNCTION commerce.booking_confirmation_is_inactive(p_booking_id uuid) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION commerce.booking_confirmation_is_inactive(p_booking_id uuid) TO service_role;
-REVOKE ALL ON FUNCTION commerce.dodo_cleanup_allowed(p_payload jsonb, p_now timestamp with time zone, p_dodo_enabled boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION commerce.dodo_cleanup_allowed(p_payload jsonb, p_now timestamp with time zone, p_dodo_enabled boolean) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION commerce.dodo_cleanup_allowed(p_payload jsonb, p_now timestamp with time zone, p_dodo_enabled boolean) TO service_role;
-REVOKE ALL ON FUNCTION commerce.exhausted_cleanup_watch_active(p_status text, p_payload jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION commerce.exhausted_cleanup_watch_active(p_status text, p_payload jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION commerce.exhausted_cleanup_watch_active(p_status text, p_payload jsonb) TO service_role;
-REVOKE ALL ON FUNCTION commerce.exhausted_late_capture_watch_needs_resume(payload jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION commerce.exhausted_late_capture_watch_needs_resume(payload jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION commerce.exhausted_late_capture_watch_needs_resume(payload jsonb) TO service_role;
-REVOKE ALL ON FUNCTION commerce.exhausted_live_dodo_state_needs_resume(p_status text, p_payload jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION commerce.exhausted_live_dodo_state_needs_resume(p_status text, p_payload jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION commerce.exhausted_live_dodo_state_needs_resume(p_status text, p_payload jsonb) TO service_role;
-REVOKE ALL ON FUNCTION commerce.exhausted_pending_cleanup_needs_resume(p_status text, p_payload jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION commerce.exhausted_pending_cleanup_needs_resume(p_status text, p_payload jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION commerce.exhausted_pending_cleanup_needs_resume(p_status text, p_payload jsonb) TO service_role;
-REVOKE ALL ON FUNCTION commerce.exhausted_resume_is_due(p_payload jsonb, p_next_recovery_at timestamp with time zone, p_now timestamp with time zone) FROM PUBLIC;
+REVOKE ALL ON FUNCTION commerce.exhausted_resume_is_due(p_payload jsonb, p_next_recovery_at timestamp with time zone, p_now timestamp with time zone) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION commerce.exhausted_resume_is_due(p_payload jsonb, p_next_recovery_at timestamp with time zone, p_now timestamp with time zone) TO service_role;
-REVOKE ALL ON FUNCTION commerce.expire_timed_out_reconcile_runs(p_now timestamp with time zone) FROM PUBLIC;
+REVOKE ALL ON FUNCTION commerce.expire_timed_out_reconcile_runs(p_now timestamp with time zone) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION commerce.expire_timed_out_reconcile_runs(p_now timestamp with time zone) TO service_role;
-REVOKE ALL ON FUNCTION commerce.guard_booking_confirmation_source() FROM PUBLIC;
-REVOKE ALL ON FUNCTION commerce.has_active_late_capture_watch(p_payload jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION commerce.guard_booking_confirmation_source() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION commerce.has_active_late_capture_watch(p_payload jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION commerce.has_active_late_capture_watch(p_payload jsonb) TO service_role;
-REVOKE ALL ON FUNCTION commerce.has_explicit_owner_review(p_status text, p_payload jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION commerce.has_explicit_owner_review(p_status text, p_payload jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION commerce.has_explicit_owner_review(p_status text, p_payload jsonb) TO service_role;
-REVOKE ALL ON FUNCTION commerce.has_preserved_owner_review(p_status text, p_payload jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION commerce.has_preserved_owner_review(p_status text, p_payload jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION commerce.has_preserved_owner_review(p_status text, p_payload jsonb) TO service_role;
-REVOKE ALL ON FUNCTION commerce.has_verified_reversal(p_payload jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION commerce.has_verified_reversal(p_payload jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION commerce.has_verified_reversal(p_payload jsonb) TO service_role;
-REVOKE ALL ON FUNCTION commerce.is_cleanup_pending(p_status text, p_resource_release_pending boolean, p_payload jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION commerce.is_cleanup_pending(p_status text, p_resource_release_pending boolean, p_payload jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION commerce.is_cleanup_pending(p_status text, p_resource_release_pending boolean, p_payload jsonb) TO service_role;
-REVOKE ALL ON FUNCTION commerce.is_pending_or_partial_dodo_state(p_state text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION commerce.is_pending_or_partial_dodo_state(p_state text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION commerce.is_pending_or_partial_dodo_state(p_state text) TO service_role;
-REVOKE ALL ON FUNCTION commerce.normalize_booking_confirmation_source(p_previous jsonb, p_document jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION commerce.normalize_booking_confirmation_source(p_previous jsonb, p_document jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION commerce.normalize_booking_confirmation_source(p_previous jsonb, p_document jsonb) TO service_role;
-REVOKE ALL ON FUNCTION commerce.payment_protects_expired_hold(p_status text, p_payload jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION commerce.payment_protects_expired_hold(p_status text, p_payload jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION commerce.payment_protects_expired_hold(p_status text, p_payload jsonb) TO service_role;
-REVOKE ALL ON FUNCTION commerce.preserve_refund_payment_binding() FROM PUBLIC;
-REVOKE ALL ON FUNCTION commerce.preserve_terminal_email_dispatch() FROM PUBLIC;
-REVOKE ALL ON FUNCTION commerce.safe_payload_timestamptz(p_payload jsonb, p_key text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION commerce.preserve_refund_payment_binding() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION commerce.preserve_terminal_email_dispatch() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION commerce.safe_payload_timestamptz(p_payload jsonb, p_key text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION commerce.safe_payload_timestamptz(p_payload jsonb, p_key text) TO service_role;
-REVOKE ALL ON FUNCTION licensing.roo_activate_device_without_principal_check(p_user_id uuid, p_entitlement_id uuid, p_device_fingerprint_hmac text, p_request_id text, p_device_label text, p_app_version text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION licensing.roo_claim_entitlement_without_principal_check(p_user_id uuid, p_verified_email text, p_purchase_reference text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION licensing.roo_entitlement_status_without_principal_check(p_user_id uuid) FROM PUBLIC;
-REVOKE ALL ON FUNCTION licensing.roo_revoke_device_without_principal_check(p_entitlement_id uuid, p_request_id text, p_reason text, p_actor_user_id uuid) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.apply_cms_commerce_mutation(p_command_id text, p_mutation jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.assert_commerce_start_fence(p_generation integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION licensing.roo_activate_device_without_principal_check(p_user_id uuid, p_entitlement_id uuid, p_device_fingerprint_hmac text, p_request_id text, p_device_label text, p_app_version text) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION licensing.roo_claim_entitlement_without_principal_check(p_user_id uuid, p_verified_email text, p_purchase_reference text) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION licensing.roo_entitlement_status_without_principal_check(p_user_id uuid) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION licensing.roo_revoke_device_without_principal_check(p_entitlement_id uuid, p_request_id text, p_reason text, p_actor_user_id uuid) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.apply_cms_commerce_mutation(p_command_id text, p_mutation jsonb) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.assert_commerce_start_fence(p_generation integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION migration.assert_commerce_start_fence(p_generation integer) TO service_role;
-REVOKE ALL ON FUNCTION migration.assert_commerce_write_fence(p_generation integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION migration.assert_commerce_write_fence(p_generation integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION migration.assert_commerce_write_fence(p_generation integer) TO service_role;
-REVOKE ALL ON FUNCTION migration.assert_referral_coupon_namespace(p_mutations jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.assert_slot_claim_integrity(p_start_time timestamp with time zone) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.block_legacy_discord_reauth(p_apply boolean) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.booking_currency(p_payload jsonb, p_legacy_id text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION migration.assert_referral_coupon_namespace(p_mutations jsonb) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.assert_slot_claim_integrity(p_start_time timestamp with time zone) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.booking_currency(p_payload jsonb, p_legacy_id text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION migration.booking_currency(p_payload jsonb, p_legacy_id text) TO service_role;
-REVOKE ALL ON FUNCTION migration.booking_paid_event_fields(p_payload jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.booking_paid_event_id(p_payment_record_ref text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.canonical_business_document(p_payload jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION migration.booking_paid_event_fields(p_payload jsonb) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.booking_paid_event_id(p_payment_record_ref text) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.canonical_business_document(p_payload jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION migration.canonical_business_document(p_payload jsonb) TO service_role;
-REVOKE ALL ON FUNCTION migration.check_slot_claim_integrity_trigger() FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.cleanup_commerce_document_ids(p_document_ids text[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION migration.canonical_business_hash(p_payload jsonb) FROM PUBLIC, anon, authenticated;
+GRANT ALL ON FUNCTION migration.canonical_business_hash(p_payload jsonb) TO service_role;
+REVOKE ALL ON FUNCTION migration.check_slot_claim_integrity_trigger() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.cleanup_commerce_document_ids(p_document_ids text[]) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION migration.cleanup_commerce_document_ids(p_document_ids text[]) TO service_role;
-REVOKE ALL ON FUNCTION migration.cms_nested_refs(p_document jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.cms_package_namespace(p_title text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.cms_upload_json(p_upload cms.uploads) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.cms_usable_price(p_price text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.commerce_command_hash(p_operation text, p_payload jsonb, p_generation integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION migration.cms_nested_refs(p_document jsonb) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.cms_package_namespace(p_title text) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.cms_upload_json(p_upload cms.uploads) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.cms_usable_price(p_price text) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.commerce_command_hash(p_operation text, p_payload jsonb, p_generation integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION migration.commerce_command_hash(p_operation text, p_payload jsonb, p_generation integer) TO service_role;
-REVOKE ALL ON FUNCTION migration.commerce_document_start_times(p_document_ids text[]) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.commerce_reconcilable_document_types() FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.commerce_shadow_document_types() FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.finalize_inactive_noop_discord_assignments(p_apply boolean) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.money_subunits(p_value text, p_currency text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION migration.commerce_document_start_times(p_document_ids text[]) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.commerce_reconcilable_document_types() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.commerce_shadow_document_types() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.currency_code(p_value text) FROM PUBLIC, anon, authenticated;
+GRANT ALL ON FUNCTION migration.currency_code(p_value text) TO service_role;
+REVOKE ALL ON FUNCTION migration.document_uuid(p_kind text, p_legacy_id text) FROM PUBLIC, anon, authenticated;
+GRANT ALL ON FUNCTION migration.document_uuid(p_kind text, p_legacy_id text) TO service_role;
+REVOKE ALL ON FUNCTION migration.is_payment_hold_document(document_type text, tombstoned boolean, payload jsonb) FROM PUBLIC, anon, authenticated;
+GRANT ALL ON FUNCTION migration.is_payment_hold_document(document_type text, tombstoned boolean, payload jsonb) TO service_role;
+REVOKE ALL ON FUNCTION migration.mark_cms_source_imported() FROM PUBLIC, anon, authenticated;
+GRANT ALL ON FUNCTION migration.mark_cms_source_imported() TO service_role;
+REVOKE ALL ON FUNCTION migration.money_subunits(p_value text) FROM PUBLIC, anon, authenticated;
+GRANT ALL ON FUNCTION migration.money_subunits(p_value text) TO service_role;
+REVOKE ALL ON FUNCTION migration.money_subunits(p_value text, p_currency text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION migration.money_subunits(p_value text, p_currency text) TO service_role;
-REVOKE ALL ON FUNCTION migration.normalize_new_creator_terms_total() FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.payment_currency(p_payload jsonb, p_currency jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION migration.money_subunits_exact(p_value jsonb) FROM PUBLIC, anon, authenticated;
+GRANT ALL ON FUNCTION migration.money_subunits_exact(p_value jsonb) TO service_role;
+REVOKE ALL ON FUNCTION migration.normalize_new_creator_terms_total() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.payment_currency(p_payload jsonb, p_currency jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION migration.payment_currency(p_payload jsonb, p_currency jsonb) TO service_role;
-REVOKE ALL ON FUNCTION migration.populate_commerce_mirror_delete_guards() FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.project_commerce_document_ids(p_document_ids text[]) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.project_commerce_document_ids_unserialized(p_document_ids text[]) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.project_commerce_recovery_fields(p_document_ids text[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION migration.populate_commerce_mirror_delete_guards() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.project_commerce_document_ids(p_document_ids text[]) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.project_commerce_document_ids_unserialized(p_document_ids text[]) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.project_commerce_extensions(p_document_ids text[]) FROM PUBLIC, anon, authenticated;
+GRANT ALL ON FUNCTION migration.project_commerce_extensions(p_document_ids text[]) TO service_role;
+REVOKE ALL ON FUNCTION migration.project_commerce_recovery_fields(p_document_ids text[]) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION migration.project_commerce_recovery_fields(p_document_ids text[]) TO service_role;
-REVOKE ALL ON FUNCTION migration.reconcile_slot_claims_for_times(p_start_times timestamp with time zone[]) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.record_booking_paid_event() FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.referral_accounting_patch(p_payload jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.reject_creator_terms_audit_mutation() FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.release_credential_mirror_wait(p_operation_key text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.require_asset_record() FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.require_commerce_lock_for_payment_hold_document() FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.require_payment_hold_claim() FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.resolve_currency(p_values jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION migration.project_referral_source_change() FROM PUBLIC, anon, authenticated;
+GRANT ALL ON FUNCTION migration.project_referral_source_change() TO service_role;
+REVOKE ALL ON FUNCTION migration.reconcile_slot_claims_for_times(p_start_times timestamp with time zone[]) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.record_booking_paid_event() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.referral_accounting_patch(p_payload jsonb) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.referral_commerce_patch(p_payload jsonb) FROM PUBLIC, anon, authenticated;
+GRANT ALL ON FUNCTION migration.referral_commerce_patch(p_payload jsonb) TO service_role;
+REVOKE ALL ON FUNCTION migration.reject_creator_terms_audit_mutation() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.release_credential_mirror_wait(p_operation_key text) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.require_asset_record() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.require_commerce_lock_for_payment_hold_document() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.require_payment_hold_claim() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.resolve_currency(p_values jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION migration.resolve_currency(p_values jsonb) TO service_role;
-REVOKE ALL ON FUNCTION migration.roo_apply_commerce_document_mutations_unbounded(p_command_id text, p_mutations jsonb, p_cutover_generation integer) FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.skip_unchanged_commerce_projection() FROM PUBLIC;
+REVOKE ALL ON FUNCTION migration.restore_commerce_owners(p_document_ids text[]) FROM PUBLIC, anon, authenticated;
+GRANT ALL ON FUNCTION migration.restore_commerce_owners(p_document_ids text[]) TO service_role;
+REVOKE ALL ON FUNCTION migration.roo_apply_commerce_document_mutations_unbounded(p_command_id text, p_mutations jsonb, p_cutover_generation integer) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.shadow_filter_matches(p_payload jsonb, p_filter jsonb) FROM PUBLIC, anon, authenticated;
+GRANT ALL ON FUNCTION migration.shadow_filter_matches(p_payload jsonb, p_filter jsonb) TO service_role;
+REVOKE ALL ON FUNCTION migration.skip_unchanged_commerce_projection() FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION migration.skip_unchanged_commerce_projection() TO service_role;
-REVOKE ALL ON FUNCTION migration.suppress_retired_sanity_outbox_insert() FROM PUBLIC;
-REVOKE ALL ON FUNCTION migration.sync_source_document_payload_revision() FROM PUBLIC;
-REVOKE ALL ON FUNCTION ops.referral_email_failure_rows() FROM PUBLIC;
+REVOKE ALL ON FUNCTION migration.suppress_retired_sanity_outbox_insert() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.sync_source_document_payload_revision() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION migration.try_boolean(p_value text) FROM PUBLIC, anon, authenticated;
+GRANT ALL ON FUNCTION migration.try_boolean(p_value text) TO service_role;
+REVOKE ALL ON FUNCTION migration.try_numeric(p_value text) FROM PUBLIC, anon, authenticated;
+GRANT ALL ON FUNCTION migration.try_numeric(p_value text) TO service_role;
+REVOKE ALL ON FUNCTION migration.try_timestamptz(p_value text) FROM PUBLIC, anon, authenticated;
+GRANT ALL ON FUNCTION migration.try_timestamptz(p_value text) TO service_role;
+REVOKE ALL ON FUNCTION ops.referral_email_failure_rows() FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION ops.referral_email_failure_rows() TO service_role;
-REVOKE ALL ON FUNCTION public.roo_account_by_user_id(p_user_id uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_account_by_user_id(p_user_id uuid) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_account_by_user_id(p_user_id uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_ack_booking_paid_events(p_event_ids text[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_ack_booking_paid_events(p_event_ids text[]) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_ack_booking_paid_events(p_event_ids text[]) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_activate_device(p_user_id uuid, p_entitlement_id uuid, p_device_fingerprint_hmac text, p_request_id text, p_device_label text, p_app_version text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_activate_device(p_user_id uuid, p_entitlement_id uuid, p_device_fingerprint_hmac text, p_request_id text, p_device_label text, p_app_version text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_activate_device(p_user_id uuid, p_entitlement_id uuid, p_device_fingerprint_hmac text, p_request_id text, p_device_label text, p_app_version text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_admin_creator_terms_history(p_creator_id uuid, p_limit integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_admin_creator_terms_history(p_creator_id uuid, p_limit integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_admin_creator_terms_history(p_creator_id uuid, p_limit integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_admin_list_creator_terms(p_search text, p_limit integer, p_offset integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_admin_list_creator_terms(p_search text, p_limit integer, p_offset integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_admin_list_creator_terms(p_search text, p_limit integer, p_offset integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_admin_update_creator_terms(p_command_id text, p_creator_id uuid, p_expected_version bigint, p_total_basis_points integer, p_commission_basis_points integer, p_discount_basis_points integer, p_bypass_referral_requirement boolean, p_reason text, p_cutover_generation integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_admin_update_creator_terms(p_command_id text, p_creator_id uuid, p_expected_version bigint, p_total_basis_points integer, p_commission_basis_points integer, p_discount_basis_points integer, p_bypass_referral_requirement boolean, p_reason text, p_cutover_generation integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_admin_update_creator_terms(p_command_id text, p_creator_id uuid, p_expected_version bigint, p_total_basis_points integer, p_commission_basis_points integer, p_discount_basis_points integer, p_bypass_referral_requirement boolean, p_reason text, p_cutover_generation integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_advance_commerce_generation(p_expected_generation integer, p_primary_backend text, p_starts_paused boolean, p_reason text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_advance_commerce_generation(p_expected_generation integer, p_primary_backend text, p_starts_paused boolean, p_reason text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_advance_commerce_generation(p_expected_generation integer, p_primary_backend text, p_starts_paused boolean, p_reason text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_apply_cms_publish_command(p_command_id text, p_request_hash text, p_actor text, p_mutations jsonb, p_assets jsonb, p_asset_links jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_apply_cms_publish_command(p_command_id text, p_request_hash text, p_actor text, p_mutations jsonb, p_assets jsonb, p_asset_links jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_apply_cms_publish_command(p_command_id text, p_request_hash text, p_actor text, p_mutations jsonb, p_assets jsonb, p_asset_links jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_apply_commerce_document_mutations(p_command_id text, p_mutations jsonb, p_cutover_generation integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_apply_commerce_document_mutations(p_command_id text, p_mutations jsonb, p_cutover_generation integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_apply_commerce_document_mutations(p_command_id text, p_mutations jsonb, p_cutover_generation integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_apply_credential_source_operation(p_operation_key text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_apply_credential_source_operation(p_operation_key text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_apply_credential_source_operation(p_operation_key text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_apply_credential_source_operation_v2(p_operation_key text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_apply_credential_source_operation_v2(p_operation_key text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_apply_credential_source_operation_v2(p_operation_key text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_apply_document_mutations(p_mutations jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_apply_document_mutations(p_mutations jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_apply_document_mutations(p_mutations jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_apply_referral_registration_mutations(p_mutations jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_apply_referral_registration_mutations(p_mutations jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_apply_referral_registration_mutations(p_mutations jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_asset_manifest() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_asset_manifest() FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_asset_manifest() TO service_role;
-REVOKE ALL ON FUNCTION public.roo_asset_manifest_for_refs(p_asset_ids text[], p_source_urls text[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_asset_manifest_for_refs(p_asset_ids text[], p_source_urls text[]) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_asset_manifest_for_refs(p_asset_ids text[], p_source_urls text[]) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_begin_reconcile_record_inspection(p_run_id uuid, p_payment_record_id text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_begin_reconcile_record_inspection(p_run_id uuid, p_payment_record_id text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_begin_reconcile_record_inspection(p_run_id uuid, p_payment_record_id text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_bootstrap_native_account(p_user_id uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_bootstrap_native_account(p_user_id uuid) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_bootstrap_native_account(p_user_id uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_claim_booking_email_dispatch(p_booking_legacy_id text, p_dispatch_kind text, p_recipient_type text, p_lease_id text, p_lease_seconds integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_claim_booking_email_dispatch(p_booking_legacy_id text, p_dispatch_kind text, p_recipient_type text, p_lease_id text, p_lease_seconds integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_claim_booking_email_dispatch(p_booking_legacy_id text, p_dispatch_kind text, p_recipient_type text, p_lease_id text, p_lease_seconds integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_claim_booking_paid_events(p_limit integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_claim_booking_paid_events(p_limit integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_claim_booking_paid_events(p_limit integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_claim_contact_retries(p_limit integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_claim_contact_retries(p_limit integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_claim_contact_retries(p_limit integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_claim_document_mutation_mirror_events(p_lease_id uuid, p_limit integer, p_lease_seconds integer, p_preferred_document_ids text[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_claim_document_mutation_mirror_events(p_lease_id uuid, p_limit integer, p_lease_seconds integer, p_preferred_document_ids text[]) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_claim_document_mutation_mirror_events(p_lease_id uuid, p_limit integer, p_lease_seconds integer, p_preferred_document_ids text[]) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_claim_entitlement(p_user_id uuid, p_verified_email text, p_purchase_reference text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_claim_entitlement(p_user_id uuid, p_verified_email text, p_purchase_reference text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_claim_entitlement(p_user_id uuid, p_verified_email text, p_purchase_reference text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_claim_referral_email_dispatch(p_idempotency_key text, p_lease_id uuid, p_lease_seconds integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_claim_referral_email_dispatch(p_idempotency_key text, p_lease_id uuid, p_lease_seconds integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_claim_referral_email_dispatch(p_idempotency_key text, p_lease_id uuid, p_lease_seconds integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_claim_referral_email_dispatches(p_lease_id uuid, p_limit integer, p_lease_seconds integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_claim_referral_email_dispatches(p_lease_id uuid, p_limit integer, p_lease_seconds integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_claim_referral_email_dispatches(p_lease_id uuid, p_limit integer, p_lease_seconds integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_cleanup_commerce_metrics(p_before timestamp with time zone) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_cleanup_commerce_metrics(p_before timestamp with time zone) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_cleanup_commerce_metrics(p_before timestamp with time zone) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_cleanup_commerce_rate_limits(p_now timestamp with time zone) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_cleanup_commerce_rate_limits(p_now timestamp with time zone) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_cleanup_commerce_rate_limits(p_now timestamp with time zone) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_cleanup_expired_supabase_holds(p_cutover_generation integer, p_limit integer, p_include_payment_holds boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_cleanup_expired_supabase_holds(p_cutover_generation integer, p_limit integer, p_include_payment_holds boolean) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_cleanup_expired_supabase_holds(p_cutover_generation integer, p_limit integer, p_include_payment_holds boolean) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_cleanup_operational_shadow() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_cleanup_operational_shadow() FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_cleanup_operational_shadow() TO service_role;
-REVOKE ALL ON FUNCTION public.roo_clear_reconcile_cleanup_block(p_run_id uuid, p_payment_record_id text, p_conclusive_provider_evidence boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_clear_reconcile_cleanup_block(p_run_id uuid, p_payment_record_id text, p_conclusive_provider_evidence boolean) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_clear_reconcile_cleanup_block(p_run_id uuid, p_payment_record_id text, p_conclusive_provider_evidence boolean) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_cms_document_revision(p_revision_id uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_cms_document_revision(p_revision_id uuid) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_cms_document_revision(p_revision_id uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_cms_document_revisions(p_document_id text, p_limit integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_cms_document_revisions(p_document_id text, p_limit integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_cms_document_revisions(p_document_id text, p_limit integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_cms_image_size_records(p_after text, p_limit integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_cms_image_size_records(p_after text, p_limit integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_cms_image_size_records(p_after text, p_limit integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_cms_publish_command_result(p_command_id text, p_request_hash text, p_actor text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_cms_publish_command_result(p_command_id text, p_request_hash text, p_actor text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_cms_publish_command_result(p_command_id text, p_request_hash text, p_actor text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_commerce_canonical_manifest() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_commerce_canonical_manifest() FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_commerce_canonical_manifest() TO service_role;
-REVOKE ALL ON FUNCTION public.roo_commerce_canonical_manifest_for_types(p_document_types text[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_commerce_canonical_manifest_for_types(p_document_types text[]) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_commerce_canonical_manifest_for_types(p_document_types text[]) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_commerce_control() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_commerce_control() FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_commerce_control() TO service_role;
-REVOKE ALL ON FUNCTION public.roo_commerce_derived_count(p_kind text, p_value text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_commerce_derived_count(p_kind text, p_value text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_commerce_derived_count(p_kind text, p_value text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_commerce_typed_gap_summary() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_commerce_typed_gap_summary() FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_commerce_typed_gap_summary() TO service_role;
-REVOKE ALL ON FUNCTION public.roo_complete_booking_email_dispatch(p_idempotency_key text, p_lease_id text, p_success boolean, p_provider_message_id text, p_error_code text, p_sent_at timestamp with time zone, p_next_attempt_at timestamp with time zone) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_complete_booking_email_dispatch(p_idempotency_key text, p_lease_id text, p_success boolean, p_provider_message_id text, p_error_code text, p_sent_at timestamp with time zone, p_next_attempt_at timestamp with time zone) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_complete_booking_email_dispatch(p_idempotency_key text, p_lease_id text, p_success boolean, p_provider_message_id text, p_error_code text, p_sent_at timestamp with time zone, p_next_attempt_at timestamp with time zone) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_complete_cms_upload(p_upload_id uuid, p_result jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_complete_cms_upload(p_upload_id uuid, p_result jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_complete_cms_upload(p_upload_id uuid, p_result jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_complete_contact_message(p_id uuid, p_sent boolean, p_provider_message_id text, p_error_code text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_complete_contact_message(p_id uuid, p_sent boolean, p_provider_message_id text, p_error_code text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_complete_contact_message(p_id uuid, p_sent boolean, p_provider_message_id text, p_error_code text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_complete_credential_migration(p_user_id uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_complete_credential_migration(p_user_id uuid) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_complete_credential_migration(p_user_id uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_complete_credential_operation(p_operation_key text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_complete_credential_operation(p_operation_key text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_complete_credential_operation(p_operation_key text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_complete_credential_operation_v2(p_operation_key text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_complete_credential_operation_v2(p_operation_key text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_complete_credential_operation_v2(p_operation_key text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_complete_discord_role_assignment(p_user_id uuid, p_generation bigint, p_applied_role text, p_status text, p_error text, p_joined boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_complete_discord_role_assignment(p_user_id uuid, p_generation bigint, p_applied_role text, p_status text, p_error text, p_joined boolean) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_complete_discord_role_assignment(p_user_id uuid, p_generation bigint, p_applied_role text, p_status text, p_error text, p_joined boolean) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_complete_document_mutation_mirror_event(p_event_key uuid, p_lease_id uuid, p_success boolean, p_error_code text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_complete_document_mutation_mirror_event(p_event_key uuid, p_lease_id uuid, p_success boolean, p_error_code text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_complete_document_mutation_mirror_event(p_event_key uuid, p_lease_id uuid, p_success boolean, p_error_code text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_complete_incremental_commerce_sync(p_stream_name text, p_lease_id text, p_run_id uuid, p_cursor_value text, p_source_updated_at timestamp with time zone, p_counters jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_complete_incremental_commerce_sync(p_stream_name text, p_lease_id text, p_run_id uuid, p_cursor_value text, p_source_updated_at timestamp with time zone, p_counters jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_complete_incremental_commerce_sync(p_stream_name text, p_lease_id text, p_run_id uuid, p_cursor_value text, p_source_updated_at timestamp with time zone, p_counters jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_complete_reconcile_cleanup_run(p_run_id uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_complete_reconcile_cleanup_run(p_run_id uuid) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_complete_reconcile_cleanup_run(p_run_id uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_complete_referral_email_dispatch(p_idempotency_key text, p_lease_id uuid, p_success boolean, p_provider_message_id text, p_error_code text, p_retry_delay_seconds integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_complete_referral_email_dispatch(p_idempotency_key text, p_lease_id uuid, p_success boolean, p_provider_message_id text, p_error_code text, p_retry_delay_seconds integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_complete_referral_email_dispatch(p_idempotency_key text, p_lease_id uuid, p_success boolean, p_provider_message_id text, p_error_code text, p_retry_delay_seconds integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_consume_quote_rate_limit_and_get_pricing(p_bucket_key_hmac text, p_window_started_at timestamp with time zone, p_reset_at timestamp with time zone, p_max integer, p_package_titles text[], p_referral_id text, p_referral_code text, p_coupon_code text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_consume_quote_rate_limit_and_get_pricing(p_bucket_key_hmac text, p_window_started_at timestamp with time zone, p_reset_at timestamp with time zone, p_max integer, p_package_titles text[], p_referral_id text, p_referral_code text, p_coupon_code text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_consume_quote_rate_limit_and_get_pricing(p_bucket_key_hmac text, p_window_started_at timestamp with time zone, p_reset_at timestamp with time zone, p_max integer, p_package_titles text[], p_referral_id text, p_referral_code text, p_coupon_code text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_consume_rate_limit(p_bucket_key_hmac text, p_window_started_at timestamp with time zone, p_reset_at timestamp with time zone, p_max integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_consume_rate_limit(p_bucket_key_hmac text, p_window_started_at timestamp with time zone, p_reset_at timestamp with time zone, p_max integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_consume_rate_limit(p_bucket_key_hmac text, p_window_started_at timestamp with time zone, p_reset_at timestamp with time zone, p_max integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_consume_reauth_grant(p_token_hash text, p_user_id uuid, p_purpose text, p_provider text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_consume_reauth_grant(p_token_hash text, p_user_id uuid, p_purpose text, p_provider text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_consume_reauth_grant(p_token_hash text, p_user_id uuid, p_purpose text, p_provider text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_create_cms_upload(p_upload jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_create_cms_upload(p_upload jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_create_cms_upload(p_upload jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_create_oauth_intent(p_intent jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_create_oauth_intent(p_intent jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_create_oauth_intent(p_intent jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_create_reauth_grant(p_user_id uuid, p_token_hash text, p_purpose text, p_provider text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_create_reauth_grant(p_user_id uuid, p_token_hash text, p_purpose text, p_provider text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_create_reauth_grant(p_user_id uuid, p_token_hash text, p_purpose text, p_provider text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_creator_registration_conflicts(p_email text, p_referral_code text, p_user_id uuid, p_legacy_sanity_ids text[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_creator_registration_conflicts(p_email text, p_referral_code text, p_user_id uuid, p_legacy_sanity_ids text[]) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_creator_registration_conflicts(p_email text, p_referral_code text, p_user_id uuid, p_legacy_sanity_ids text[]) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_document_mutation_mirror_backlog() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_document_mutation_mirror_backlog() FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_document_mutation_mirror_backlog() TO service_role;
-REVOKE ALL ON FUNCTION public.roo_document_mutation_mirror_status_for_ids(p_document_ids text[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_document_mutation_mirror_status_for_ids(p_document_ids text[]) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_document_mutation_mirror_status_for_ids(p_document_ids text[]) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_enqueue_referral_email_mutation(p_mutations jsonb, p_referral_id text, p_dispatch_kind text, p_recipient_email text, p_recipient_hash text, p_token_hash text, p_delivery_payload jsonb, p_expires_at timestamp with time zone) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_enqueue_referral_email_mutation(p_mutations jsonb, p_referral_id text, p_dispatch_kind text, p_recipient_email text, p_recipient_hash text, p_token_hash text, p_delivery_payload jsonb, p_expires_at timestamp with time zone) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_enqueue_referral_email_mutation(p_mutations jsonb, p_referral_id text, p_dispatch_kind text, p_recipient_email text, p_recipient_hash text, p_token_hash text, p_delivery_payload jsonb, p_expires_at timestamp with time zone) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_entitlement_status(p_user_id uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_entitlement_status(p_user_id uuid) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_entitlement_status(p_user_id uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_expired_cms_uploads(p_limit integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_expired_cms_uploads(p_limit integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_expired_cms_uploads(p_limit integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_fail_oauth_intent(p_intent_id uuid, p_token_hash text, p_failure_code text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_fail_oauth_intent(p_intent_id uuid, p_token_hash text, p_failure_code text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_fail_oauth_intent(p_intent_id uuid, p_token_hash text, p_failure_code text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_fail_reconcile_cleanup_run(p_run_id uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_fail_reconcile_cleanup_run(p_run_id uuid) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_fail_reconcile_cleanup_run(p_run_id uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_fetch_commerce_availability() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_fetch_commerce_availability() FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_fetch_commerce_availability() TO service_role;
-REVOKE ALL ON FUNCTION public.roo_fetch_owner_review_dodo_documents(p_run_id uuid, p_now timestamp with time zone, p_limit integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_fetch_owner_review_dodo_documents(p_run_id uuid, p_now timestamp with time zone, p_limit integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_fetch_owner_review_dodo_documents(p_run_id uuid, p_now timestamp with time zone, p_limit integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_fetch_public_content_documents(p_document_types text[], p_ids text[], p_filters jsonb, p_limit integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_fetch_public_content_documents(p_document_types text[], p_ids text[], p_filters jsonb, p_limit integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_fetch_public_content_documents(p_document_types text[], p_ids text[], p_filters jsonb, p_limit integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_fetch_recovery_payment_documents(p_backend text, p_statuses text[], p_refunded_status text, p_booked_status text, p_abandoned_status text, p_now timestamp with time zone, p_limit integer, p_dodo_enabled boolean, p_run_id uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_fetch_recovery_payment_documents(p_backend text, p_statuses text[], p_refunded_status text, p_booked_status text, p_abandoned_status text, p_now timestamp with time zone, p_limit integer, p_dodo_enabled boolean, p_run_id uuid) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_fetch_recovery_payment_documents(p_backend text, p_statuses text[], p_refunded_status text, p_booked_status text, p_abandoned_status text, p_now timestamp with time zone, p_limit integer, p_dodo_enabled boolean, p_run_id uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_fetch_shadow_documents(p_document_types text[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_fetch_shadow_documents(p_document_types text[]) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_fetch_shadow_documents(p_document_types text[]) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_fetch_shadow_documents_targeted(p_document_types text[], p_ids text[], p_filters jsonb, p_limit integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_fetch_shadow_documents_targeted(p_document_types text[], p_ids text[], p_filters jsonb, p_limit integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_fetch_shadow_documents_targeted(p_document_types text[], p_ids text[], p_filters jsonb, p_limit integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_finalize_imported_account_metadata(p_user_id uuid, p_source_revision text, p_source_hash text, p_email_verified boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_finalize_imported_account_metadata(p_user_id uuid, p_source_revision text, p_source_hash text, p_email_verified boolean) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_finalize_imported_account_metadata(p_user_id uuid, p_source_revision text, p_source_hash text, p_email_verified boolean) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_finalize_oauth_intent(p_token_hash text, p_user_id uuid, p_provider text, p_guild_id text, p_reauth_token_hash text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_finalize_oauth_intent(p_token_hash text, p_user_id uuid, p_provider text, p_guild_id text, p_reauth_token_hash text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_finalize_oauth_intent(p_token_hash text, p_user_id uuid, p_provider text, p_guild_id text, p_reauth_token_hash text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_finalize_oauth_intent_identity_impl(p_token_hash text, p_user_id uuid, p_provider text, p_guild_id text, p_reauth_token_hash text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.roo_finalize_oauth_intent_v2(p_token_hash text, p_user_id uuid, p_provider text, p_reauth_token_hash text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_finalize_oauth_intent_identity_impl(p_token_hash text, p_user_id uuid, p_provider text, p_guild_id text, p_reauth_token_hash text) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.roo_finalize_oauth_intent_v2(p_token_hash text, p_user_id uuid, p_provider text, p_reauth_token_hash text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_finalize_oauth_intent_v2(p_token_hash text, p_user_id uuid, p_provider text, p_reauth_token_hash text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_find_verified_cms_asset(p_kind text, p_sha1 text, p_sha256 text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_find_verified_cms_asset(p_kind text, p_sha1 text, p_sha256 text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_find_verified_cms_asset(p_kind text, p_sha1 text, p_sha256 text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_get_cms_upload(p_upload_id uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_get_cms_upload(p_upload_id uuid) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_get_cms_upload(p_upload_id uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_get_credential_operation(p_operation_key text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_get_credential_operation(p_operation_key text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_get_credential_operation(p_operation_key text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_get_credential_operation_v2(p_operation_key text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_get_credential_operation_v2(p_operation_key text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_get_credential_operation_v2(p_operation_key text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_grant_account_role(p_user_id uuid, p_role text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_grant_account_role(p_user_id uuid, p_role text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_grant_account_role(p_user_id uuid, p_role text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_import_account(p_account jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_import_account(p_account jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_import_account(p_account jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_import_account_v2(p_account jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_import_account_v2(p_account jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_import_account_v2(p_account jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_import_and_project_commerce_shadow_batch(p_documents jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_import_and_project_commerce_shadow_batch(p_documents jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_import_and_project_commerce_shadow_batch(p_documents jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_import_commerce_shadow_batch(p_documents jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_import_commerce_shadow_batch(p_documents jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_import_commerce_shadow_batch(p_documents jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_import_shadow_batch(p_documents jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_import_shadow_batch(p_documents jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_import_shadow_batch(p_documents jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_import_tourney_player_account(p_account jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.roo_import_tourney_player_account_v2(p_account jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_import_tourney_player_account(p_account jsonb) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.roo_import_tourney_player_account_v2(p_account jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_import_tourney_player_account_v2(p_account jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_link_domain_discord_identity(p_principal_id uuid, p_domain text, p_provider_subject text, p_provider_email text, p_metadata jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_link_domain_discord_identity(p_principal_id uuid, p_domain text, p_provider_subject text, p_provider_email text, p_metadata jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_link_domain_discord_identity(p_principal_id uuid, p_domain text, p_provider_subject text, p_provider_email text, p_metadata jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_link_domain_social_identity(p_principal_id uuid, p_domain text, p_provider text, p_provider_subject text, p_provider_email text, p_metadata jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_link_domain_social_identity(p_principal_id uuid, p_domain text, p_provider text, p_provider_subject text, p_provider_email text, p_metadata jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_link_domain_social_identity(p_principal_id uuid, p_domain text, p_provider text, p_provider_subject text, p_provider_email text, p_metadata jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_link_tourney_discord_identity(p_principal_id uuid, p_provider_subject text, p_provider_email text, p_metadata jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_link_tourney_discord_identity(p_principal_id uuid, p_provider_subject text, p_provider_email text, p_metadata jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_link_tourney_discord_identity(p_principal_id uuid, p_provider_subject text, p_provider_email text, p_metadata jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_list_credential_recovery(p_limit integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_list_credential_recovery(p_limit integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_list_credential_recovery(p_limit integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_list_credential_recovery_v2(p_limit integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_list_credential_recovery_v2(p_limit integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_list_credential_recovery_v2(p_limit integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_list_email_dispatch_recovery_bookings(p_dispatch_kind text, p_now timestamp with time zone, p_limit integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_list_email_dispatch_recovery_bookings(p_dispatch_kind text, p_now timestamp with time zone, p_limit integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_list_email_dispatch_recovery_bookings(p_dispatch_kind text, p_now timestamp with time zone, p_limit integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_mark_cms_upload_staging_cleaned(p_upload_id uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_mark_cms_upload_staging_cleaned(p_upload_id uuid) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_mark_cms_upload_staging_cleaned(p_upload_id uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_mark_credential_operation(p_operation_key text, p_status text, p_error_code text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_mark_credential_operation(p_operation_key text, p_status text, p_error_code text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_mark_credential_operation(p_operation_key text, p_status text, p_error_code text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_mark_credential_operation_v2(p_operation_key text, p_status text, p_error_code text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_mark_credential_operation_v2(p_operation_key text, p_status text, p_error_code text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_mark_credential_operation_v2(p_operation_key text, p_status text, p_error_code text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_mark_credential_source_applied(p_operation_key text, p_source_revision text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_mark_credential_source_applied(p_operation_key text, p_source_revision text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_mark_credential_source_applied(p_operation_key text, p_source_revision text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_mark_credential_source_applied_v2(p_operation_key text, p_source_revision text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_mark_credential_source_applied_v2(p_operation_key text, p_source_revision text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_mark_credential_source_applied_v2(p_operation_key text, p_source_revision text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_merge_account_principals(p_primary_grant_hash text, p_secondary_grant_hash text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_merge_account_principals(p_primary_grant_hash text, p_secondary_grant_hash text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_merge_account_principals(p_primary_grant_hash text, p_secondary_grant_hash text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_migration_history() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_migration_history() FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_migration_history() TO service_role;
-REVOKE ALL ON FUNCTION public.roo_prepare_credential_operation(p_operation_key text, p_user_id uuid, p_password_hash text, p_source_revision text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_prepare_credential_operation(p_operation_key text, p_user_id uuid, p_password_hash text, p_source_revision text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_prepare_credential_operation(p_operation_key text, p_user_id uuid, p_password_hash text, p_source_revision text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_prepare_credential_operation_v2(p_operation_key text, p_user_id uuid, p_password_hash text, p_source_backend text, p_source_document_id text, p_source_expected_revision text, p_source_preconditions jsonb, p_source_mutation jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_prepare_credential_operation_v2(p_operation_key text, p_user_id uuid, p_password_hash text, p_source_backend text, p_source_document_id text, p_source_expected_revision text, p_source_preconditions jsonb, p_source_mutation jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_prepare_credential_operation_v2(p_operation_key text, p_user_id uuid, p_password_hash text, p_source_backend text, p_source_document_id text, p_source_expected_revision text, p_source_preconditions jsonb, p_source_mutation jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_project_operational_shadow() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_project_operational_shadow() FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_project_operational_shadow() TO service_role;
-REVOKE ALL ON FUNCTION public.roo_project_referral_account_shadow(p_legacy_sanity_ids text[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_project_referral_account_shadow(p_legacy_sanity_ids text[]) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_project_referral_account_shadow(p_legacy_sanity_ids text[]) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_read_oauth_intent(p_intent_id uuid, p_token_hash text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_read_oauth_intent(p_intent_id uuid, p_token_hash text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_read_oauth_intent(p_intent_id uuid, p_token_hash text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_read_public_content_revision() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_read_public_content_revision() FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_read_public_content_revision() TO service_role;
-REVOKE ALL ON FUNCTION public.roo_read_reauth_grant(p_token_hash text, p_user_id uuid, p_purpose text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_read_reauth_grant(p_token_hash text, p_user_id uuid, p_purpose text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_read_reauth_grant(p_token_hash text, p_user_id uuid, p_purpose text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_reclaim_referral_orphan_identity(p_token_hash text, p_orphan_user_id uuid, p_provider text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_reclaim_referral_orphan_identity(p_token_hash text, p_orphan_user_id uuid, p_provider text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_reclaim_referral_orphan_identity(p_token_hash text, p_orphan_user_id uuid, p_provider text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_reconcile_account_security(p_guild_id text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_reconcile_account_security(p_guild_id text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_reconcile_account_security(p_guild_id text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_reconcile_and_project_commerce_shadow_sources_since(p_source_ids text[], p_document_types text[], p_snapshot_started_at timestamp with time zone) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_reconcile_and_project_commerce_shadow_sources_since(p_source_ids text[], p_document_types text[], p_snapshot_started_at timestamp with time zone) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_reconcile_and_project_commerce_shadow_sources_since(p_source_ids text[], p_document_types text[], p_snapshot_started_at timestamp with time zone) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_reconcile_auth_identity_links(p_user_id uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_reconcile_auth_identity_links(p_user_id uuid) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_reconcile_auth_identity_links(p_user_id uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_reconcile_auth_identity_links(p_user_id uuid, p_domain text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_reconcile_auth_identity_links(p_user_id uuid, p_domain text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_reconcile_auth_identity_links(p_user_id uuid, p_domain text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_reconcile_commerce_shadow_sources_since(p_source_ids text[], p_document_types text[], p_snapshot_started_at timestamp with time zone) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_reconcile_commerce_shadow_sources_since(p_source_ids text[], p_document_types text[], p_snapshot_started_at timestamp with time zone) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_reconcile_commerce_shadow_sources_since(p_source_ids text[], p_document_types text[], p_snapshot_started_at timestamp with time zone) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_record_cms_image_sizes(p_asset_id text, p_sizes jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_record_cms_image_sizes(p_asset_id text, p_sizes jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_record_cms_image_sizes(p_asset_id text, p_sizes jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_record_cms_upload_failure(p_upload_id uuid, p_error_code text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_record_cms_upload_failure(p_upload_id uuid, p_error_code text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_record_cms_upload_failure(p_upload_id uuid, p_error_code text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_record_commerce_metric(p_route text, p_backend text, p_cutover_generation integer, p_duration_ms integer, p_status_code integer, p_response_bytes integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_record_commerce_metric(p_route text, p_backend text, p_cutover_generation integer, p_duration_ms integer, p_status_code integer, p_response_bytes integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_record_commerce_metric(p_route text, p_backend text, p_cutover_generation integer, p_duration_ms integer, p_status_code integer, p_response_bytes integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_record_contact_message(p_name text, p_email text, p_message text, p_client_hash text, p_status text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_record_contact_message(p_name text, p_email text, p_message text, p_client_hash text, p_status text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_record_contact_message(p_name text, p_email text, p_message text, p_client_hash text, p_status text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_record_credential_recovery_error(p_operation_key text, p_expected_status text, p_error_code text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_record_credential_recovery_error(p_operation_key text, p_expected_status text, p_error_code text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_record_credential_recovery_error(p_operation_key text, p_expected_status text, p_error_code text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_record_credential_recovery_failure(p_operation_key text, p_expected_status text, p_error_code text, p_error_message text, p_error_class text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_record_credential_recovery_failure(p_operation_key text, p_expected_status text, p_error_code text, p_error_message text, p_error_class text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_record_credential_recovery_failure(p_operation_key text, p_expected_status text, p_error_code text, p_error_message text, p_error_class text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_record_reconciliation_checkpoint(p_counters jsonb, p_parity jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_record_reconciliation_checkpoint(p_counters jsonb, p_parity jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_record_reconciliation_checkpoint(p_counters jsonb, p_parity jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_referral_accounting_loss_candidates() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_referral_accounting_loss_candidates() FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_referral_accounting_loss_candidates() TO service_role;
-REVOKE ALL ON FUNCTION public.roo_referral_earnings_summary(p_referral_legacy_id text, p_referral_code text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_referral_earnings_summary(p_referral_legacy_id text, p_referral_code text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_referral_earnings_summary(p_referral_legacy_id text, p_referral_code text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_referral_email_readiness() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_referral_email_readiness() FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_referral_email_readiness() TO service_role;
-REVOKE ALL ON FUNCTION public.roo_referral_mirror_domain_state(p_referral_ids text[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_referral_mirror_domain_state(p_referral_ids text[]) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_referral_mirror_domain_state(p_referral_ids text[]) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_referral_recovery_snapshot(p_referral_id text, p_domain text, p_sequence_no bigint) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_referral_recovery_snapshot(p_referral_id text, p_domain text, p_sequence_no bigint) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_referral_recovery_snapshot(p_referral_id text, p_domain text, p_sequence_no bigint) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_refresh_discord_role_assignment(p_user_id uuid, p_guild_id text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_refresh_discord_role_assignment(p_user_id uuid, p_guild_id text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_refresh_discord_role_assignment(p_user_id uuid, p_guild_id text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_refresh_operational_shadow() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_refresh_operational_shadow() FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_refresh_operational_shadow() TO service_role;
-REVOKE ALL ON FUNCTION public.roo_refuse_cms_upload(p_upload_id uuid, p_error_code text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_refuse_cms_upload(p_upload_id uuid, p_error_code text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_refuse_cms_upload(p_upload_id uuid, p_error_code text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_register_verified_cms_asset(p_asset jsonb, p_asset_document jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_register_verified_cms_asset(p_asset jsonb, p_asset_document jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_register_verified_cms_asset(p_asset jsonb, p_asset_document jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_requeue_referral_email_dispatch(p_referral_id text, p_dispatch_kind text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_requeue_referral_email_dispatch(p_referral_id text, p_dispatch_kind text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_requeue_referral_email_dispatch(p_referral_id text, p_dispatch_kind text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_resolve_account_alias(p_identifier text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_resolve_account_alias(p_identifier text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_resolve_account_alias(p_identifier text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_resolve_referral_email_dispatch(p_idempotency_key text, p_resolution_code text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_resolve_referral_email_dispatch(p_idempotency_key text, p_resolution_code text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_resolve_referral_email_dispatch(p_idempotency_key text, p_resolution_code text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_resolve_tourney_account_alias(p_identifier text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_resolve_tourney_account_alias(p_identifier text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_resolve_tourney_account_alias(p_identifier text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_resume_prepared_credential_operation(p_operation_key text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_resume_prepared_credential_operation(p_operation_key text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_resume_prepared_credential_operation(p_operation_key text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_revoke_device(p_entitlement_id uuid, p_request_id text, p_reason text, p_actor_user_id uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_revoke_device(p_entitlement_id uuid, p_request_id text, p_reason text, p_actor_user_id uuid) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_revoke_device(p_entitlement_id uuid, p_request_id text, p_reason text, p_actor_user_id uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_rotate_principal_sessions(p_principal_id uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_rotate_principal_sessions(p_principal_id uuid) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_rotate_principal_sessions(p_principal_id uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_set_commerce_starts_paused(p_expected_generation integer, p_paused boolean, p_reason text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_set_commerce_starts_paused(p_expected_generation integer, p_paused boolean, p_reason text) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_set_commerce_starts_paused(p_expected_generation integer, p_paused boolean, p_reason text) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_shadow_summary() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_shadow_summary() FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_shadow_summary() TO service_role;
-REVOKE ALL ON FUNCTION public.roo_start_reconcile_cleanup_run(p_lease_seconds integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_start_reconcile_cleanup_run(p_lease_seconds integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_start_reconcile_cleanup_run(p_lease_seconds integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_tombstone_and_project_commerce_shadow_ids(p_ids text[], p_deleted_at timestamp with time zone) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_tombstone_and_project_commerce_shadow_ids(p_ids text[], p_deleted_at timestamp with time zone) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_tombstone_and_project_commerce_shadow_ids(p_ids text[], p_deleted_at timestamp with time zone) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_tombstone_shadow_ids(p_ids text[], p_deleted_at timestamp with time zone) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_tombstone_shadow_ids(p_ids text[], p_deleted_at timestamp with time zone) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_tombstone_shadow_ids(p_ids text[], p_deleted_at timestamp with time zone) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_upgrade_booking_chain(p_root_legacy_id text, p_after_id text, p_limit integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_upgrade_booking_chain(p_root_legacy_id text, p_after_id text, p_limit integer) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_upgrade_booking_chain(p_root_legacy_id text, p_after_id text, p_limit integer) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_upsert_asset(p_asset jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.roo_upsert_native_creator_account(p_account jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_upsert_asset(p_asset jsonb) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.roo_upsert_native_creator_account(p_account jsonb) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_upsert_native_creator_account(p_account jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.roo_validate_referral_session(p_creator_legacy_id text, p_session_version bigint) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roo_validate_referral_session(p_creator_legacy_id text, p_session_version bigint) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON FUNCTION public.roo_validate_referral_session(p_creator_legacy_id text, p_session_version bigint) TO service_role;
+REVOKE ALL ON ALL TABLES IN SCHEMA accounts, cms, commerce, licensing, migration, ops FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA accounts, cms, commerce, licensing, migration, ops FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.profiles FROM PUBLIC, anon, authenticated;
 GRANT ALL ON TABLE accounts.account_roles TO service_role;
 GRANT ALL ON TABLE accounts.creator_profiles TO service_role;
 GRANT ALL ON TABLE accounts.credential_migrations TO service_role;
@@ -17644,23 +17003,6 @@ ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA migration GRANT SELECT,USAG
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA migration GRANT ALL ON FUNCTIONS TO service_role;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA migration GRANT ALL ON TABLES TO service_role;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON FUNCTIONS TO service_role;
-set check_function_bodies = true;
-REVOKE ALL ON TABLE accounts.creator_fallback_authorities FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON TABLE accounts.creator_terms_audit FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON TABLE accounts.referral_email_dispatch_actions FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON SEQUENCE accounts.referral_email_dispatch_actions_id_seq FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON TABLE accounts.referral_email_dispatches FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON TABLE cms.document_revisions FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON TABLE cms.uploads FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON TABLE migration.cms_publish_commands FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON TABLE migration.document_mutation_mirror_actions FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON SEQUENCE migration.document_mutation_mirror_actions_id_seq FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON TABLE migration.document_mutation_mirror_outbox FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON SEQUENCE migration.document_mutation_mirror_outbox_sequence_no_seq FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON TABLE migration.sanity_outbox_retirement FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON TABLE ops.booking_paid_events FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON TABLE ops.contact_messages FROM PUBLIC, anon, authenticated, service_role;
-alter default privileges for role postgres revoke execute on functions from public, anon, authenticated;
 insert into licensing.products (sku, name, status, default_max_devices, metadata) values ('optimization-app', 'Roo Industries Optimization App', 'active', 1, '{"reset_policy": "manual-administrator-reset", "licensing_policy": "one-active-pc-per-purchase"}'::jsonb) on conflict (sku) do nothing;
 insert into migration.commerce_control (singleton, primary_backend, generation, starts_paused, change_reason) values (true, 'supabase', 0, true, 'integrity_repair_rollout') on conflict (singleton) do nothing;
 insert into migration.commerce_mirror_state (singleton) values (true) on conflict (singleton) do nothing;

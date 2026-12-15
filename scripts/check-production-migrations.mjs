@@ -31,7 +31,7 @@ if (error) {
     block(`Supabase could not be reached (${cause || error.message}).`);
   }
   if (error.code === "PGRST202") {
-    block(`public.roo_migration_history() is missing. Apply supabase/migrations/20261128000000_expose_migration_history_to_service_role.sql to production first.`);
+    block(`public.roo_migration_history() is missing. Create public.roo_migration_history() from supabase/migrations/20261128000000_expose_migration_history_to_service_role.sql on production first.`);
   }
   if (status === 401 || status === 403) block(`Supabase refused the service key (HTTP ${status}: ${error.message}).`);
   block(`production's migration history could not be read (HTTP ${status} ${error.code}: ${error.message}).`);
