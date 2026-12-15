@@ -23,7 +23,7 @@ import { contentDisposition, normalizeEtag } from "../src/server/downloads/downl
 const PART_BYTES = 16 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 120_000;
 const PART_REQUEST_TIMEOUT_MS = 300_000;
-const COMPLETE_RECONCILE_MS = 30_000;
+const COMPLETE_RECONCILE_MS = 50_000;
 const UPLOAD_SIG_TTL_SECONDS = 180;
 const usage = "Usage: node scripts/upload-download-r2.mjs <slug> [local-zip-path] " +
   "--env <private-file> [--apply] [--overwrite] [--verify-only] [--concurrency <1-4>]";
@@ -427,10 +427,8 @@ const main = async () => {
     process.on("SIGTERM", stop);
     let uploadId = "";
     const clientRequestId = randomUUID();
-    let startAttempted = false;
     const uploadState = { completionUncertain: false };
     try {
-      startAttempted = true;
       const start = await retry(
         () =>
           client.sendUpload({
@@ -474,7 +472,7 @@ const main = async () => {
         state: uploadState,
       });
     } catch (error) {
-      if ((uploadId || startAttempted) && !uploadState.completionUncertain) {
+      if (!uploadState.completionUncertain) {
         try {
           await retry(() =>
             client.sendUpload({

@@ -258,6 +258,17 @@ describe("download file route", () => {
     expect(localFallback.status).toBe(409);
     expect(localFallback.headers.get("set-cookie")).toBeNull();
     await expect(localFallback.json()).resolves.toMatchObject({ ok: false, fallback: true });
+
+    mockGetStorageBackend.mockReturnValue("blob");
+    const blobFallback = await GET(
+      request("download_access=temporary-cookie-token", {
+        "x-roo-download-mode": "turbo",
+        "sec-fetch-site": "same-origin",
+      }),
+    );
+    expect(blobFallback.status).toBe(409);
+    expect(blobFallback.headers.get("set-cookie")).toBeNull();
+    expect(mockCreateSignedBlobUrl).not.toHaveBeenCalled();
     expect(mockStreamDownload).not.toHaveBeenCalled();
   });
 

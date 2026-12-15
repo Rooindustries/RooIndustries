@@ -275,7 +275,7 @@ export const runTurboDownload = async ({
     return next;
   };
 
-  const emitProgress = (force = false) => {
+  const emitProgress = (force = false, phase = "downloading") => {
     if (typeof onProgress !== "function") return;
     const now = Date.now();
     if (!force && now - lastEmitAt < 100) return;
@@ -299,6 +299,7 @@ export const runTurboDownload = async ({
       averageBytesPerSecond,
       etaSeconds,
       elapsedMs,
+      phase,
     });
   };
 
@@ -444,9 +445,10 @@ export const runTurboDownload = async ({
     if (writtenBytes !== totalBytes) {
       throw typedError("TURBO_INCOMPLETE", "Downloaded file size did not match expected total.");
     }
+    emitProgress(true, "saving");
     await writable.close();
     completed = true;
-    emitProgress(true);
+    emitProgress(true, "complete");
     const elapsedMs = Math.max(1, Date.now() - startedAt);
     return {
       totalBytes,

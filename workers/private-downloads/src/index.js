@@ -572,6 +572,7 @@ const handleUploadRoute = async (request, url, env) => {
       return jsonResponse(409, { ok: false, error: "Another upload is already in progress." }, request, env);
     }
 
+    let createdUpload = null;
     try {
       const existing = await bucket.head(key);
       if (ifNoneMatch && existing) {
@@ -590,6 +591,7 @@ const handleUploadRoute = async (request, url, env) => {
         },
         customMetadata: { sha256, uploadToken: lockToken },
       });
+      createdUpload = upload;
       const updated = await bucket.put(
         lockPathFor(key),
         JSON.stringify({ ...initialLock, uploadId: upload.uploadId, expiresAt: Date.now() + LOCK_TTL_MS }),
@@ -597,10 +599,22 @@ const handleUploadRoute = async (request, url, env) => {
       );
       if (!updated) {
         await upload.abort();
+        createdUpload = null;
         return jsonResponse(409, { ok: false, error: "Upload lock lost." }, request, env);
       }
       return jsonResponse(200, { ok: true, key: upload.key, uploadId: upload.uploadId }, request, env);
     } catch (error) {
+      if (createdUpload) {
+        try {
+          const currentLock = await readLock(bucket, key);
+          if (currentLock?.data?.uploadId === createdUpload.uploadId) {
+            return jsonResponse(200, { ok: true, key: createdUpload.key, uploadId: createdUpload.uploadId }, request, env);
+          }
+          await createdUpload.abort();
+        } catch {
+          return statusResponse(500, request, env);
+        }
+      }
       try {
         await releaseLock(bucket, key, { lockToken });
       } catch {
@@ -692,7 +706,7 @@ const handleUploadRoute = async (request, url, env) => {
       }
       throw error;
     }
-    if (wasStaleTakeover && matchesUploadCommit(existing, lock.data)) {
+    if (matchesUploadCommit(existing, lock.data)) {
       const recovered = { key: existing.key, size: existing.size, etag: existing.httpEtag };
       await finalizeCompletedLock(bucket, key, uploadId, fenced.etag, recovered);
       return jsonResponse(200, { ok: true, ...recovered }, request, env);
@@ -748,8 +762,12 @@ const handleUploadRoute = async (request, url, env) => {
     if (uploadId) {
       const upload = bucket.resumeMultipartUpload(key, uploadId);
       await upload.abort();
-      await releaseLock(bucket, key, { uploadId });
-      return jsonResponse(200, { ok: true }, request, env);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (await releaseLock(bucket, key, { uploadId })) {
+          return jsonResponse(200, { ok: true }, request, env);
+        }
+      }
+      return jsonResponse(409, { ok: false, error: "Upload lock changed during abort." }, request, env);
     }
     for (let attempt = 0; attempt < 3; attempt++) {
       const lock = await readLock(bucket, key);

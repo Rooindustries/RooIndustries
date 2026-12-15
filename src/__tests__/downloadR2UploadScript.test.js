@@ -134,7 +134,7 @@ const createMemoryR2 = () => {
 };
 
 const listenGuarded = async (srv, port, host) => {
-  const deadline = Date.now() + 25_000;
+  const deadline = Date.now() + 55_000;
   while (true) {
     try {
       await new Promise((resolve, reject) => {
@@ -159,35 +159,10 @@ const listenGuarded = async (srv, port, host) => {
 };
 
 const run = async (...args) => {
-  const guarded =
-    process.env.TOOLING_NETWORK_GUARD === "1" && process.env.BASE_URL
-      ? new URL(process.env.BASE_URL)
-      : null;
-  await listenGuarded(server, guarded ? Number(guarded.port) : 0, guarded?.hostname || "127.0.0.1");
-  try {
-    const entry = { slug: "utilities", storageBackend: "r2" };
-    await fs.writeFile(
-      settings,
-      [
-        `DOWNLOAD_CATALOG_JSON=${JSON.stringify([entry])}`,
-        `DOWNLOAD_R2_ORIGIN=${workerOrigin}`,
-        `DOWNLOAD_R2_ENDPOINT=http://${guarded?.hostname || "127.0.0.1"}:${server.address().port}`,
-        `DOWNLOAD_R2_PART_BYTES=65536`,
-        `DOWNLOAD_R2_SIGNING_SECRET=${downloadSecret}`,
-        `DOWNLOAD_R2_UPLOAD_SECRET=${uploadSecret}`,
-      ].join("\n"),
-      { mode: 0o600 },
-    );
-    const cmd = ["scripts/upload-download-r2.mjs", "utilities", file, "--env", settings, ...args];
-    const options = { env: { PATH: process.env.PATH, NODE_ENV: "test" }, timeout: 25_000 };
-    const { stdout } = await exec(process.execPath, cmd, options);
-    return JSON.parse(stdout);
-  } finally {
-    if (server?.listening) {
-      server.closeAllConnections?.();
-      await new Promise((resolve) => server.close(resolve));
-    }
-  }
+  const cmd = ["scripts/upload-download-r2.mjs", "utilities", file, "--env", settings, ...args];
+  const options = { env: { PATH: process.env.PATH, NODE_ENV: "test" }, timeout: 25_000 };
+  const { stdout } = await exec(process.execPath, cmd, options);
+  return JSON.parse(stdout);
 };
 
 beforeAll(async () => {
@@ -243,7 +218,25 @@ beforeEach(async () => {
     res.writeHead(workerRes.status, responseHeaders);
     res.end(req.method === "HEAD" ? undefined : Buffer.from(await workerRes.arrayBuffer()));
   });
-});
+  const guarded =
+    process.env.TOOLING_NETWORK_GUARD === "1" && process.env.BASE_URL
+      ? new URL(process.env.BASE_URL)
+      : null;
+  await listenGuarded(server, guarded ? Number(guarded.port) : 0, guarded?.hostname || "127.0.0.1");
+  const entry = { slug: "utilities", storageBackend: "r2" };
+  await fs.writeFile(
+    settings,
+    [
+      `DOWNLOAD_CATALOG_JSON=${JSON.stringify([entry])}`,
+      `DOWNLOAD_R2_ORIGIN=${workerOrigin}`,
+      `DOWNLOAD_R2_ENDPOINT=http://${guarded?.hostname || "127.0.0.1"}:${server.address().port}`,
+      `DOWNLOAD_R2_PART_BYTES=65536`,
+      `DOWNLOAD_R2_SIGNING_SECRET=${downloadSecret}`,
+      `DOWNLOAD_R2_UPLOAD_SECRET=${uploadSecret}`,
+    ].join("\n"),
+    { mode: 0o600 },
+  );
+}, 60_000);
 
 afterEach(async () => {
   if (server?.listening) {

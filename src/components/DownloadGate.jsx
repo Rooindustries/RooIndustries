@@ -51,6 +51,18 @@ const createTimedSignal = (controllerSignal, timeoutMs) => {
   };
 };
 
+const isHandoffExpired = (handoff) => {
+  if (!handoff?.url) return true;
+  try {
+    const parsed = new URL(handoff.url);
+    const rawExp = parsed.searchParams.get("exp") || parsed.searchParams.get("Expires");
+    if (!rawExp || !/^\d{1,12}$/.test(rawExp)) return false;
+    return Date.now() >= (Number(rawExp) - 60) * 1000;
+  } catch {
+    return true;
+  }
+};
+
 export default function DownloadGate() {
   const { slug } = useParams();
   const [orderId, setOrderId] = useState("");
@@ -72,7 +84,10 @@ export default function DownloadGate() {
     generationRef.current += 1;
     requestAbortRef.current?.abort();
     requestAbortRef.current = null;
-    setPendingTurbo(null);
+    if (pendingTurbo) {
+      setPendingTurbo(null);
+      setSuccess("");
+    }
   };
 
   useEffect(() => {
@@ -220,6 +235,7 @@ export default function DownloadGate() {
       percent: 0,
       bytesPerSecond: 0,
       etaSeconds: null,
+      phase: "downloading",
     });
 
     try {
@@ -260,7 +276,7 @@ export default function DownloadGate() {
 
   async function handleTurboClick() {
     if (busy) return;
-    if (pendingTurbo) {
+    if (pendingTurbo && !isHandoffExpired(pendingTurbo)) {
       const handoff = pendingTurbo;
       await startTurboTransfer(handoff, generationRef.current);
       return;
@@ -436,14 +452,22 @@ export default function DownloadGate() {
               />
             </div>
             <div className="mt-3 flex items-center justify-between text-xs text-ink-secondary">
-              <span>{turboProgress.percent.toFixed(1)}% · Multi-stream direct to disk</span>
-              <button
-                type="button"
-                onClick={handleCancelTurbo}
-                className="px-3 py-1.5 rounded-md border border-danger-border text-danger-text hover:bg-danger-soft font-semibold"
-              >
-                Cancel
-              </button>
+              <span>
+                {turboProgress.phase === "saving"
+                  ? "100.0% · Saving file to disk..."
+                  : `${turboProgress.percent.toFixed(1)}% · Multi-stream direct to disk`}
+              </span>
+              {turboProgress.phase === "saving" ? (
+                <span className="px-3 py-1.5 font-semibold text-ink-secondary">Saving...</span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleCancelTurbo}
+                  className="px-3 py-1.5 rounded-md border border-danger-border text-danger-text hover:bg-danger-soft font-semibold"
+                >
+                  Cancel
+                </button>
+              )}
             </div>
           </div>
         )}
