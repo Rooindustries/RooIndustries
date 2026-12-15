@@ -5,7 +5,7 @@ import { join, matchesGlob } from "node:path";
 const config = JSON.parse(readFileSync("vercel.json", "utf8"));
 const { functions } = config;
 assert.deepEqual(config.regions, ["dub1"], "Default function region must be dub1");
-assert.deepEqual(functions["app/api/downloads/file/route.js"]?.regions, ["iad1"], "File download region must be iad1");
+assert.deepEqual(functions["app/api/downloads/file/route.js"]?.regions, ["dub1"], "File download region must be dub1");
 for (const pattern of [
   "app/api/admin/content/**/*",
   "app/api/admin/referral-creators/route.js",

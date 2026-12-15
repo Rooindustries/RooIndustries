@@ -1,5 +1,3 @@
-import envValue from "../supabase/envValue.cjs";
-const { readFirstOutsideEnvValue, readOutsideEnvValue } = envValue;
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import crypto from "node:crypto";
@@ -8,14 +6,22 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
-  hasMatchingDownloadBasename,
   getDownloadRootDir,
+  hasMatchingDownloadBasename as canRedirectToSignedBlobDownload,
   resolveDownloadFilePath,
 } from "./downloadCatalog.js";
+import { normalizeEtag, signedDownloadTtlSeconds, unavailableDownloadError } from "./downloadRedirect.js";
+import { isCloudFrontDownloadAvailable } from "./downloadCloudFront.js";
 import { logSafeError } from "../safeErrorLog.js";
 import { createSupabaseAdminClient } from "../supabase/adminClient.js";
+import envValue from "../supabase/envValue.cjs";
+
+const { readFirstOutsideEnvValue, readOutsideEnvValue } = envValue;
+export { canRedirectToSignedBlobDownload, isCloudFrontDownloadAvailable };
+export { createSignedCloudFrontDownloadUrl, verifyCloudFrontDownloadMetadata } from "./downloadCloudFront.js";
 
 export const DOWNLOAD_STORAGE_BLOB = "blob";
+export const DOWNLOAD_STORAGE_CLOUDFRONT = "cloudfront";
 export const DOWNLOAD_STORAGE_LOCAL = "local";
 export const DOWNLOAD_STORAGE_SUPABASE = "supabase";
 
@@ -24,30 +30,7 @@ export const DEFAULT_SUPABASE_DOWNLOAD_BUCKET =
 
 const normalizeValue = (value) => String(value || "").trim();
 
-const SIGNED_DOWNLOAD_TTL_SECONDS = 24 * 60 * 60;
-const MIN_SIGNED_DOWNLOAD_TTL_SECONDS = SIGNED_DOWNLOAD_TTL_SECONDS;
-const MAX_SIGNED_DOWNLOAD_TTL_SECONDS = 7 * 24 * 60 * 60;
-
 const loadBlobSdk = async () => import("@vercel/blob");
-
-const signedDownloadTtlSeconds = (env = process.env) => {
-  const configuredValue = normalizeValue(env.DOWNLOAD_SIGNED_URL_TTL_SECONDS);
-  if (!configuredValue) return SIGNED_DOWNLOAD_TTL_SECONDS;
-
-  const configured = Number(configuredValue);
-  if (!Number.isFinite(configured)) return SIGNED_DOWNLOAD_TTL_SECONDS;
-  return Math.min(
-    MAX_SIGNED_DOWNLOAD_TTL_SECONDS,
-    Math.max(MIN_SIGNED_DOWNLOAD_TTL_SECONDS, Math.trunc(configured))
-  );
-};
-
-const unavailableDownloadError = (code = "DOWNLOAD_FILE_UNAVAILABLE") => {
-  const error = new Error("Download file is not available.");
-  error.status = 503;
-  error.code = code;
-  return error;
-};
 
 export const hasBlobCredentials = (env = process.env) =>
   !!(
@@ -69,15 +52,13 @@ export const getDownloadStorageBackend = (download = {}, env = process.env) => {
   ).toLowerCase();
 
   if (configured === DOWNLOAD_STORAGE_BLOB) return DOWNLOAD_STORAGE_BLOB;
+  if (configured === DOWNLOAD_STORAGE_CLOUDFRONT) return DOWNLOAD_STORAGE_CLOUDFRONT;
   if (configured === DOWNLOAD_STORAGE_LOCAL) return DOWNLOAD_STORAGE_LOCAL;
   if (configured === DOWNLOAD_STORAGE_SUPABASE) {
     return DOWNLOAD_STORAGE_SUPABASE;
   }
   return hasBlobCredentials(env) ? DOWNLOAD_STORAGE_BLOB : DOWNLOAD_STORAGE_LOCAL;
 };
-
-export const canRedirectToSignedBlobDownload = (download = {}) =>
-  hasMatchingDownloadBasename(download);
 
 export const verifyBlobDownloadMetadata = async (
   download,
@@ -130,9 +111,6 @@ export const verifyBlobDownloadMetadata = async (
 
   return metadata;
 };
-
-const normalizeEtag = (value) =>
-  normalizeValue(value).replace(/^W\//, "").replace(/^"|"$/g, "");
 
 export const verifySupabaseDownloadMetadata = async (
   download,
@@ -245,6 +223,9 @@ export const isDownloadAvailable = async (download, env = process.env) => {
   if (backend === DOWNLOAD_STORAGE_BLOB) {
     return isBlobDownloadAvailable(download, env);
   }
+  if (backend === DOWNLOAD_STORAGE_CLOUDFRONT) {
+    return isCloudFrontDownloadAvailable(download, env);
+  }
   if (backend === DOWNLOAD_STORAGE_SUPABASE) {
     return isSupabaseDownloadAvailable(download, env);
   }
@@ -355,7 +336,7 @@ export const createSignedBlobDownloadUrl = async (
   }
 
   await verifyBlobDownloadMetadata(download, { env });
-  const validUntil = Math.trunc(nowMs) + signedDownloadTtlSeconds(env) * 1000;
+  const validUntil = Math.trunc(nowMs) + signedDownloadTtlSeconds(env.DOWNLOAD_SIGNED_URL_TTL_SECONDS) * 1000;
   const { getDownloadUrl, issueSignedToken, presignUrl } = await loadBlobSdk();
   const signedToken = await issueSignedToken({
     pathname,
@@ -417,7 +398,7 @@ export const createSignedSupabaseDownloadUrl = async (
   });
   const { data, error } = await client.storage
     .from(metadata.bucket)
-    .createSignedUrl(pathname, signedDownloadTtlSeconds(env), {
+    .createSignedUrl(pathname, signedDownloadTtlSeconds(env.DOWNLOAD_SIGNED_URL_TTL_SECONDS), {
       download: download.fileName,
     });
   if (error || !data?.signedUrl) {
@@ -452,6 +433,9 @@ export const streamDownload = async (download, env = process.env) => {
   const backend = getDownloadStorageBackend(download, env);
   if (backend === DOWNLOAD_STORAGE_BLOB) {
     return streamBlobDownload(download);
+  }
+  if (backend === DOWNLOAD_STORAGE_CLOUDFRONT) {
+    throw unavailableDownloadError("DOWNLOAD_CLOUDFRONT_REDIRECT_REQUIRED");
   }
   if (backend === DOWNLOAD_STORAGE_SUPABASE) {
     throw unavailableDownloadError("DOWNLOAD_SUPABASE_REDIRECT_REQUIRED");

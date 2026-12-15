@@ -1,6 +1,7 @@
 /** @jest-environment node */
 
 import { spawnSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import migrationTargetSafety from "../server/supabase/migrationTargetSafety.cjs";
 
 const testPostgresUrl = ({ host, password = "placeholder" }) => {
@@ -575,6 +576,58 @@ describe("release runtime environment validation", () => {
 
     expect(result.status).toBe(0);
     expect(result.output).toContain("Runtime secret validation passed");
+  });
+
+  describe("private CloudFront downloads", () => {
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const entry = { storageBackend: "cloudfront", storageBucket: "private-utilities" };
+    const config = {
+      VERCEL_ENV: "production",
+      DOWNLOAD_CATALOG_JSON: validUtilitiesCatalog(entry),
+      DOWNLOAD_CLOUDFRONT_ORIGIN: "https://downloads.rooindustries.com",
+      DOWNLOAD_CLOUDFRONT_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).replaceAll("\n", "\\n"),
+      DOWNLOAD_CLOUDFRONT_KEY_PAIR_ID: "KFIXTURE1234",
+      DOWNLOAD_S3_REGION: "eu-west-1",
+      DOWNLOAD_S3_ACCESS_KEY_ID: "fixture-id",
+      DOWNLOAD_S3_SECRET_ACCESS_KEY: "fixture-secret",
+    };
+
+    test("accepts global and catalog settings", () => {
+      expect(validate(config).status).toBe(0);
+      expect(validate({
+        ...config,
+        DOWNLOAD_STORAGE_BACKEND: "cloudfront",
+        DOWNLOAD_CLOUDFRONT_ORIGIN: "",
+        DOWNLOAD_S3_REGION: "",
+        DOWNLOAD_CATALOG_JSON: validUtilitiesCatalog({
+          ...entry, storageBackend: "", cdnOrigin: "https://edge.cloudfront.net", storageRegion: "eu-west-1",
+        }),
+      }).status).toBe(0);
+    });
+
+    test.each([
+      ["DOWNLOAD_CLOUDFRONT_ORIGIN", "https://wrong.test"],
+      ["DOWNLOAD_CLOUDFRONT_KEY_PAIR_ID", "bad"],
+      ["DOWNLOAD_CLOUDFRONT_PRIVATE_KEY", "invalid-private-material"],
+      ["DOWNLOAD_S3_REGION", "missing"],
+      ["DOWNLOAD_S3_ACCESS_KEY_ID", ""],
+      ["DOWNLOAD_S3_SECRET_ACCESS_KEY", ""],
+    ])("requires valid %s without printing secret values", (field, value) => {
+      const result = validate({ ...config, [field]: value });
+      expect(result.status).toBe(1);
+      expect(result.output).toContain(field);
+      expect(result.output).not.toMatch(/invalid-private-material|PRIVATE KEY-----|fixture-id|fixture-secret/);
+    });
+
+    test.each([
+      ["storageBucket", ""], ["storageBucket", "bad..name"], ["storageRegion", "eu west"],
+      ["cdnOrigin", "https://external.invalid"], ["cdnOrigin", "https://edge.cloudfront.net/path"],
+    ])("rejects invalid %s on the entry", (field, value) => {
+      const catalog = validUtilitiesCatalog({ ...entry, [field]: value });
+      const result = validate({ ...config, DOWNLOAD_CATALOG_JSON: catalog });
+      expect(result.status).toBe(1);
+      expect(result.output).toContain(field);
+    });
   });
 
   test("accepts a production Supabase download without Blob credentials", () => {

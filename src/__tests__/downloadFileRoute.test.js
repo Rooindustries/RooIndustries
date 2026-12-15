@@ -1,5 +1,6 @@
 const mockCanRedirectToSignedBlobDownload = jest.fn();
 const mockCreateSignedBlobUrl = jest.fn();
+const mockCreateSignedCloudFrontUrl = jest.fn();
 const mockCreateSignedSupabaseUrl = jest.fn();
 const mockGetDocument = jest.fn();
 const mockGetDownloadBySlug = jest.fn();
@@ -20,9 +21,11 @@ jest.mock("../server/downloads/downloadStorage", () => ({
   canRedirectToSignedBlobDownload: (...args) =>
     mockCanRedirectToSignedBlobDownload(...args),
   createSignedBlobDownloadUrl: (...args) => mockCreateSignedBlobUrl(...args),
+  createSignedCloudFrontDownloadUrl: (...args) => mockCreateSignedCloudFrontUrl(...args),
   createSignedSupabaseDownloadUrl: (...args) =>
     mockCreateSignedSupabaseUrl(...args),
   DOWNLOAD_STORAGE_BLOB: "blob",
+  DOWNLOAD_STORAGE_CLOUDFRONT: "cloudfront",
   DOWNLOAD_STORAGE_SUPABASE: "supabase",
   getDownloadStorageBackend: (...args) => mockGetStorageBackend(...args),
   streamDownload: (...args) => mockStreamDownload(...args),
@@ -96,6 +99,31 @@ describe("download file route", () => {
     expect(mockStreamDownload).not.toHaveBeenCalled();
   });
 
+  test("redirects a verified CloudFront file with the same private response headers", async () => {
+    mockGetStorageBackend.mockReturnValue("cloudfront");
+    const location = "https://fixture.cloudfront.net/downloads/utilities.zip?Expires=123&Signature=fixture";
+    mockCreateSignedCloudFrontUrl.mockResolvedValue(location);
+    const response = await GET(request());
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe(location);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("set-cookie")).toContain("download_access=; Path=/api/downloads/file;");
+    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect(mockCreateSignedCloudFrontUrl).toHaveBeenCalledWith(catalogDownload);
+    expect(mockStreamDownload).not.toHaveBeenCalled();
+  });
+
+  test("a CloudFront metadata failure cannot redirect or fall through to streaming", async () => {
+    mockGetStorageBackend.mockReturnValue("cloudfront");
+    mockCreateSignedCloudFrontUrl.mockRejectedValue(new Error("Metadata mismatch"));
+    const response = await GET(request());
+    expect(response.status).toBe(503);
+    expect(response.headers.get("location")).toBeNull();
+    expect(mockStreamDownload).not.toHaveBeenCalled();
+  });
+
   test("redirects an authorized Supabase download through the same gate", async () => {
     const supabaseDownload = {
       ...catalogDownload,
@@ -160,7 +188,8 @@ describe("download file route", () => {
     expect(mockStreamDownload).toHaveBeenCalledWith(mismatchedDownload);
   });
 
-  test("never mints or streams a file when the token is unauthorized", async () => {
+  test.each(["blob", "supabase", "cloudfront"])("never signs %s for an invalid token", async (backend) => {
+    mockGetStorageBackend.mockReturnValue(backend);
     mockVerifyDownloadToken.mockReturnValue({
       ok: false,
       reason: "download_token_invalid_signature",
@@ -171,12 +200,14 @@ describe("download file route", () => {
     expect(response.status).toBe(403);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(mockGetDocument).not.toHaveBeenCalled();
+    expect(mockCreateSignedCloudFrontUrl).not.toHaveBeenCalled();
     expect(mockCreateSignedBlobUrl).not.toHaveBeenCalled();
     expect(mockCreateSignedSupabaseUrl).not.toHaveBeenCalled();
     expect(mockStreamDownload).not.toHaveBeenCalled();
   });
 
-  test("never mints or streams a file when booking revalidation fails", async () => {
+  test.each(["blob", "supabase", "cloudfront"])("never signs %s for a revoked booking", async (backend) => {
+    mockGetStorageBackend.mockReturnValue(backend);
     mockValidateBooking.mockReturnValue({
       ok: false,
       status: 403,
@@ -186,6 +217,7 @@ describe("download file route", () => {
     const response = await GET(request());
 
     expect(response.status).toBe(403);
+    expect(mockCreateSignedCloudFrontUrl).not.toHaveBeenCalled();
     expect(mockCreateSignedBlobUrl).not.toHaveBeenCalled();
     expect(mockCreateSignedSupabaseUrl).not.toHaveBeenCalled();
     expect(mockStreamDownload).not.toHaveBeenCalled();
@@ -205,6 +237,7 @@ describe("download file route", () => {
       lookupError
     );
     expect(mockValidateBooking).not.toHaveBeenCalled();
+    expect(mockCreateSignedCloudFrontUrl).not.toHaveBeenCalled();
     expect(mockCreateSignedBlobUrl).not.toHaveBeenCalled();
     expect(mockCreateSignedSupabaseUrl).not.toHaveBeenCalled();
     expect(mockStreamDownload).not.toHaveBeenCalled();
