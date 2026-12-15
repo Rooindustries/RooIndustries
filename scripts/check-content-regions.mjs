@@ -11,7 +11,6 @@ for (const pattern of [
   "app/api/admin/referral-creators/route.js",
   "app/api/content/**/*",
   "app/api/tools/*/download/route.js",
-  "app/api/admin/commerce-readiness/route.js",
   "app/api/bookingAvailability/route.js",
   "app/api/holdSlot/route.js",
   "app/api/releaseHold/route.js",
