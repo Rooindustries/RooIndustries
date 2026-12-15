@@ -3,7 +3,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
-import { uiRepairsFixture } from './ui-repairs-server.mjs';
+import { createRequire } from 'node:module';
 import { localOrigin } from '../../scripts/lib/test-target-safety.mjs';
 import { listenOnPort } from '../../scripts/lib/free-tcp-port.mjs';
 import { referralEmail } from './api-routes.mjs';
@@ -12,16 +12,76 @@ import { matchesShadowFilter } from './shadow-filter.mjs';
 import referralDefaults from '../../src/lib/referralBoxDefaults.js';
 import { createImageSizesContent } from './image-sizes-content.mjs';
 
+const require = createRequire(import.meta.url);
 const posthogReceived = [];
 const heldPosthog = new Set();
 let posthogOrder = 0;
+
+function toolingFixtureContent(resource) {
+  const packageData = {
+    title: 'Performance Vertex Overhaul',
+    price: '$84.99',
+    features: ['Synthetic feature'],
+    buttonText: 'Book Now',
+  };
+  if (resource === 'supported-games') {
+    return {
+      title: 'Synthetic games',
+      featuredGames: [],
+      moreGames: [{ _key: 'extra', title: 'Extra game' }],
+    };
+  }
+  if (resource === 'reviews') {
+    const names = ['Reviewer 0', 'Reviewer 1', 'Hydro', 'SkinzOW', 'Reviewer 4', 'Vulture', 'Reviewer 6'];
+    return {
+      title: 'Synthetic reviews',
+      reviews: [1, 3, 5, 5, 5, 4, 5].map((rating, i) => ({
+        _id: `review${i}`,
+        name: names[i],
+        isVip: [1, 2, 3, 5, 6].includes(i),
+        text: 'Synthetic review text',
+        rating,
+        game: i === 4 ? 'CounterStrikeTwoPremierRanked' : 'Valorant',
+        profession: i === 4 ? 'FaceitLevelTenCompetitivePlayerAndCoach' : 'Ranked player',
+        optimizationResult: i === 0
+          ? 'Valorant average FPS in ranked: 1,240 -> 1,875'
+          : 'Average FPS: 200 -> 480',
+      })),
+    };
+  }
+  if (resource === 'faq-questions') {
+    const file = require.resolve('../../src/lib/policyContent.js');
+    delete require.cache[file];
+    return require(file).applyFaqPolicyOverrides([
+      {
+        _id: 'warranty-ui',
+        question: 'Do you offer a money-back guarantee? What is the warranty?',
+        answer: 'Synthetic old warranty',
+      },
+    ]);
+  }
+  if (resource === 'packages-list') {
+    return [
+      packageData,
+      { title: 'Performance Vertex Max', price: '$149.99', features: ['Synthetic max feature'] },
+      {
+        title: 'Vertex Essentials',
+        price: '$29.95',
+        description:
+          'Real performance gains with zero risk to your system. The safe path to smooth gameplay. Best for: laptops and locked hardware.',
+        features: ['Synthetic essentials feature'],
+      },
+    ];
+  }
+  if (resource === 'faq-settings') return { title: 'FAQ' };
+  return null;
+}
 
 export async function createToolingContentFixture({
   origin, artifact, apiRoutes = false, clockFile, server: shared, instance, downloads,
 }) {
   const target = new URL(localOrigin(origin));
-  const reused = uiRepairsFixture({ base: origin });
-  const content = resource => reused.content(resource, target);
+  const content = resource => toolingFixtureContent(resource);
   const document = (type, data, id = `tooling-${type}`) => ({ ...data, _type: type, _id: id, _rev: 'tooling-fixture-v1', _createdAt: '2026-01-01T00:00:00Z', _updatedAt: '2026-01-01T00:00:00Z' });
   const paragraph = 'This is synthetic privacy content for an isolated local Roo Industries application test. The fixture describes how example contact details, booking preferences, and browser settings may be represented on a policy page. All names and addresses in this fixture are invented. This content is used only to verify server rendering, heading structure, paragraph visibility, content negotiation, and client hydration. It does not describe an actual customer, a live account, or a production data collection practice. No real messages, payments, credentials, or account changes are performed by this fixture. A reader can use the local contact route to inspect the application navigation without sending a message.';
   const sized = process.env.TOOLING_IMAGE_SIZES === '1' ? await createImageSizesContent() : null;
