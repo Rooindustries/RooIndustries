@@ -1,13 +1,16 @@
-import { createDownloadDataClient } from "@/src/server/downloads/downloadAccess";
 import { getDownloadBySlug } from "@/src/server/downloads/downloadCatalog";
+import { contentDisposition } from "@/src/server/downloads/downloadRedirect";
 import {
+  createDownloadDataClient,
   validateBookingForDownloadToken,
 } from "@/src/server/downloads/downloadAccess";
 import {
   canRedirectToSignedBlobDownload,
   createSignedBlobDownloadUrl,
+  createSignedCloudFrontDownloadUrl,
   createSignedSupabaseDownloadUrl,
   DOWNLOAD_STORAGE_BLOB,
+  DOWNLOAD_STORAGE_CLOUDFRONT,
   DOWNLOAD_STORAGE_SUPABASE,
   getDownloadStorageBackend,
   streamDownload,
@@ -23,21 +26,11 @@ const textHeaders = {
   "X-Content-Type-Options": "nosniff",
 };
 
-const safeHeaderFileName = (value) =>
-  String(value || "download.zip").replace(/[^\w.\- ]+/g, "_");
-
-const encodeDispositionFileName = (value) =>
-  encodeURIComponent(value).replace(/[!'()*]/g, (character) =>
-    `%${character.charCodeAt(0).toString(16).toUpperCase()}`
-  );
-
-const contentDisposition = (value) => {
-  const fileName = String(value || "download.zip");
-  const safeName = safeHeaderFileName(fileName);
-  return `attachment; filename="${safeName}"; filename*=UTF-8''${encodeDispositionFileName(
-    fileName
-  )}`;
-};
+const signers = new Map([
+  [DOWNLOAD_STORAGE_BLOB, createSignedBlobDownloadUrl],
+  [DOWNLOAD_STORAGE_CLOUDFRONT, createSignedCloudFrontDownloadUrl],
+  [DOWNLOAD_STORAGE_SUPABASE, createSignedSupabaseDownloadUrl],
+]);
 
 const textResponse = (message, status = 400) =>
   new Response(message, {
@@ -117,18 +110,10 @@ export async function GET(request) {
     return textResponse(access.error, access.status);
   }
 
-  const storageBackend = getDownloadStorageBackend(download);
-  if (
-    [DOWNLOAD_STORAGE_BLOB, DOWNLOAD_STORAGE_SUPABASE].includes(
-      storageBackend
-    ) &&
-    canRedirectToSignedBlobDownload(download)
-  ) {
+  const sign = signers.get(getDownloadStorageBackend(download));
+  if (sign && canRedirectToSignedBlobDownload(download)) {
     try {
-      const signedUrl =
-        storageBackend === DOWNLOAD_STORAGE_SUPABASE
-          ? await createSignedSupabaseDownloadUrl(download)
-          : await createSignedBlobDownloadUrl(download);
+      const signedUrl = await sign(download);
       return new Response(null, {
         status: 307,
         headers: {

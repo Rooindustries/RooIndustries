@@ -16,7 +16,9 @@ const posthogReceived = [];
 const heldPosthog = new Set();
 let posthogOrder = 0;
 
-export async function createToolingContentFixture({ origin, artifact, apiRoutes = false, clockFile, server: shared, instance }) {
+export async function createToolingContentFixture({
+  origin, artifact, apiRoutes = false, clockFile, server: shared, instance, downloads,
+}) {
   const target = new URL(localOrigin(origin));
   const reused = uiRepairsFixture({ base: origin });
   const content = resource => reused.content(resource, target);
@@ -205,6 +207,7 @@ export async function createToolingContentFixture({ origin, artifact, apiRoutes 
   const handle = async (req, res) => {
     try {
       const url = new URL(req.url, origin);
+      if (downloads?.serve(req, res, url)) return;
       if (instance && req.method === 'GET' && url.pathname === fixturePorts.INSTANCE_PATH) {
         res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
         res.end(instance);

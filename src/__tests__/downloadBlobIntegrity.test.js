@@ -4,6 +4,7 @@ const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { promisify } = require("node:util");
+const { singleFileZip } = require("../../tests/fixtures/download-zip.cjs");
 const {
   assertRemoteBlobMetadata,
   inspectDownloadArtifact,
@@ -19,50 +20,6 @@ const emptyZip = ({ comment = "" } = {}) => {
   eocd.writeUInt16LE(commentBytes.length, 20);
   commentBytes.copy(eocd, 22);
   return eocd;
-};
-
-const crc32 = (bytes) => {
-  let crc = 0xffffffff;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-};
-
-const singleFileZip = () => {
-  const name = Buffer.from("proof.txt");
-  const data = Buffer.from("verified utilities artifact\n");
-  const checksum = crc32(data);
-  const local = Buffer.alloc(30 + name.length + data.length);
-  local.writeUInt32LE(0x04034b50, 0);
-  local.writeUInt16LE(20, 4);
-  local.writeUInt32LE(checksum, 14);
-  local.writeUInt32LE(data.length, 18);
-  local.writeUInt32LE(data.length, 22);
-  local.writeUInt16LE(name.length, 26);
-  name.copy(local, 30);
-  data.copy(local, 30 + name.length);
-
-  const central = Buffer.alloc(46 + name.length);
-  central.writeUInt32LE(0x02014b50, 0);
-  central.writeUInt16LE(20, 4);
-  central.writeUInt16LE(20, 6);
-  central.writeUInt32LE(checksum, 16);
-  central.writeUInt32LE(data.length, 20);
-  central.writeUInt32LE(data.length, 24);
-  central.writeUInt16LE(name.length, 28);
-  name.copy(central, 46);
-
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(1, 8);
-  eocd.writeUInt16LE(1, 10);
-  eocd.writeUInt32LE(central.length, 12);
-  eocd.writeUInt32LE(local.length, 16);
-  return Buffer.concat([local, central, eocd]);
 };
 
 const emptyZip64 = () => {

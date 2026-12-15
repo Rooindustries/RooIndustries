@@ -187,7 +187,10 @@ export const validateDownloadAccess = async ({
     };
   }
 
-  if (!(await availabilityCheck(download, env))) {
+  const available = availabilityCheck(download, env);
+  const lookup = client ? resolveBookingFromSubmittedOrderId({ id: normalizedOrderId, client }) : null;
+  const bookingResult = Promise.allSettled([lookup]);
+  if (!(await available)) {
     return {
       status: 404,
       body: {
@@ -197,10 +200,9 @@ export const validateDownloadAccess = async ({
     };
   }
 
-  let booking = await resolveBookingFromSubmittedOrderId({
-    id: normalizedOrderId,
-    client,
-  });
+  const [result] = await bookingResult;
+  if (result.status === "rejected") throw result.reason;
+  let booking = result.value;
   let bookingValidation = validateBookingForDownload({
     booking,
     email: normalizedEmail,

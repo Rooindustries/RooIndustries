@@ -1,6 +1,7 @@
 import path from "node:path";
 import posixPath from "node:path/posix";
 import { logSafeError } from "../safeErrorLog.js";
+import { isAwsRegion, isS3Bucket } from "./awsS3SigV4.js";
 
 export const DEFAULT_DOWNLOAD_ROOT = "downloads";
 export const DEFAULT_DOWNLOAD_CONTENT_TYPE = "application/zip";
@@ -21,7 +22,16 @@ const asArray = (value) => {
 
 const normalizeStorageBackend = (value) => {
   const normalized = String(value || "").trim().toLowerCase();
-  return ["blob", "local", "supabase"].includes(normalized) ? normalized : "";
+  return ["blob", "cloudfront", "local", "supabase"].includes(normalized) ? normalized : "";
+};
+
+export const normalizeCdnOrigin = (value) => {
+  if (typeof value !== "string" || !/^https:\/\/[^/?#@\\\s]+\/?$/i.test(value)) return "";
+  try {
+    return new URL(value).origin;
+  } catch {
+    return "";
+  }
 };
 
 const normalizeStorageBucket = (value) => {
@@ -97,6 +107,11 @@ export const hasMatchingDownloadBasename = (download = {}) => {
   );
 };
 
+export const isCloudFrontPath = (key) =>
+  typeof key === "string" && key.length > 0 && key.isWellFormed() && key === sanitizeBlobPath(key) &&
+  !key.endsWith("/") &&
+  !/[\x00-\x1f\x7f]|%(?:2e|2f|5c)/i.test(key);
+
 const normalizeExpectedSize = (entry = {}) => {
   const raw = entry.sizeBytes ?? entry.size;
   if (raw === undefined || raw === null || raw === "") return 0;
@@ -118,7 +133,7 @@ const normalizeEtag = (value) => {
     : null;
 };
 
-const normalizeCatalogEntry = (entry = {}, { requireIntegrity = true } = {}) => {
+export const normalizeCatalogEntry = (entry = {}, { requireIntegrity = true } = {}) => {
   const slug = normalizeDownloadSlug(entry.slug);
   if (!slug) return null;
 
@@ -136,11 +151,17 @@ const normalizeCatalogEntry = (entry = {}, { requireIntegrity = true } = {}) => 
     entry.storageBackend || entry.backend
   );
   const storageBucket = normalizeStorageBucket(entry.storageBucket);
+  const storageRegion = entry.storageRegion;
+  const cdnOrigin = normalizeCdnOrigin(entry.cdnOrigin);
   if (
     sizeBytes < 0 ||
     sha256 === null ||
     blobEtag === null ||
     storageBucket === null ||
+    (storageRegion !== undefined && !isAwsRegion(storageRegion)) ||
+    (entry.cdnOrigin !== undefined && !cdnOrigin) ||
+    (storageBackend === "cloudfront" &&
+      (!isS3Bucket(entry.storageBucket) || !isCloudFrontPath(entry.blobPath ?? blobPath))) ||
     (storageBackend === "supabase" && !storageBucket)
   ) {
     return null;
@@ -160,6 +181,8 @@ const normalizeCatalogEntry = (entry = {}, { requireIntegrity = true } = {}) => 
     blobPath,
     storageBucket,
     storageBackend,
+    ...(storageRegion && { storageRegion }),
+    ...(cdnOrigin && { cdnOrigin }),
     contentType:
       String(entry.contentType || "").trim() || DEFAULT_DOWNLOAD_CONTENT_TYPE,
     sizeBytes,
@@ -171,18 +194,19 @@ const normalizeCatalogEntry = (entry = {}, { requireIntegrity = true } = {}) => 
   };
 };
 
-const readDownloadCatalog = (env = process.env) => {
-  const raw = String(env.DOWNLOAD_CATALOG_JSON || "").trim();
+export const downloadCatalogEntries = (parsed) =>
+  Array.isArray(parsed)
+    ? parsed
+    : Object.entries(parsed || {}).map(([slug, value]) => ({
+        slug,
+        ...(value && typeof value === "object" ? value : {}),
+      }));
+
+const parseCatalog = (raw) => {
   if (!raw) return { entries: [], invalidSlugs: new Set(), malformed: false };
 
   try {
-    const parsed = JSON.parse(raw);
-    const sourceEntries = Array.isArray(parsed)
-      ? parsed
-      : Object.entries(parsed || {}).map(([slug, value]) => ({
-          slug,
-          ...(value && typeof value === "object" ? value : {}),
-        }));
+    const sourceEntries = downloadCatalogEntries(JSON.parse(raw));
     const entries = [];
     const invalidSlugs = new Set();
 
@@ -207,8 +231,17 @@ const readDownloadCatalog = (env = process.env) => {
   }
 };
 
+let cachedCatalog;
+const readDownloadCatalog = (env) => {
+  const raw = String(env.DOWNLOAD_CATALOG_JSON || "");
+  if (cachedCatalog?.raw !== raw) cachedCatalog = { raw, ...parseCatalog(raw.trim()) };
+  return cachedCatalog;
+};
+
+const cloneEntry = (entry) => ({ ...entry, allowedPackageTitles: [...entry.allowedPackageTitles] });
+
 export const parseDownloadCatalog = (env = process.env) =>
-  readDownloadCatalog(env).entries;
+  readDownloadCatalog(env).entries.map(cloneEntry);
 
 export const getDownloadBySlug = (slug, env = process.env) => {
   const normalizedSlug = normalizeDownloadSlug(slug);
@@ -218,7 +251,7 @@ export const getDownloadBySlug = (slug, env = process.env) => {
   const configured = catalog.entries.find(
     (entry) => entry.slug === normalizedSlug
   );
-  if (configured) return configured;
+  if (configured) return cloneEntry(configured);
   if (catalog.malformed || catalog.invalidSlugs.has(normalizedSlug)) return null;
 
   return normalizeCatalogEntry(
