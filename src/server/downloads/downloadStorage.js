@@ -12,17 +12,20 @@ import {
 } from "./downloadCatalog.js";
 import { normalizeEtag, signedDownloadTtlSeconds, unavailableDownloadError } from "./downloadRedirect.js";
 import { isCloudFrontDownloadAvailable } from "./downloadCloudFront.js";
+import { isR2DownloadAvailable } from "./downloadR2.js";
 import { logSafeError } from "../safeErrorLog.js";
 import { createSupabaseAdminClient } from "../supabase/adminClient.js";
 import envValue from "../supabase/envValue.cjs";
 
 const { readFirstOutsideEnvValue, readOutsideEnvValue } = envValue;
-export { canRedirectToSignedBlobDownload, isCloudFrontDownloadAvailable };
+export { canRedirectToSignedBlobDownload, isCloudFrontDownloadAvailable, isR2DownloadAvailable };
 export { createSignedCloudFrontDownloadUrl, verifyCloudFrontDownloadMetadata } from "./downloadCloudFront.js";
+export { createSignedR2DownloadUrl, verifyR2DownloadMetadata } from "./downloadR2.js";
 
 export const DOWNLOAD_STORAGE_BLOB = "blob";
 export const DOWNLOAD_STORAGE_CLOUDFRONT = "cloudfront";
 export const DOWNLOAD_STORAGE_LOCAL = "local";
+export const DOWNLOAD_STORAGE_R2 = "r2";
 export const DOWNLOAD_STORAGE_SUPABASE = "supabase";
 
 export const DEFAULT_SUPABASE_DOWNLOAD_BUCKET =
@@ -54,6 +57,7 @@ export const getDownloadStorageBackend = (download = {}, env = process.env) => {
   if (configured === DOWNLOAD_STORAGE_BLOB) return DOWNLOAD_STORAGE_BLOB;
   if (configured === DOWNLOAD_STORAGE_CLOUDFRONT) return DOWNLOAD_STORAGE_CLOUDFRONT;
   if (configured === DOWNLOAD_STORAGE_LOCAL) return DOWNLOAD_STORAGE_LOCAL;
+  if (configured === DOWNLOAD_STORAGE_R2) return DOWNLOAD_STORAGE_R2;
   if (configured === DOWNLOAD_STORAGE_SUPABASE) {
     return DOWNLOAD_STORAGE_SUPABASE;
   }
@@ -225,6 +229,9 @@ export const isDownloadAvailable = async (download, env = process.env) => {
   }
   if (backend === DOWNLOAD_STORAGE_CLOUDFRONT) {
     return isCloudFrontDownloadAvailable(download, env);
+  }
+  if (backend === DOWNLOAD_STORAGE_R2) {
+    return isR2DownloadAvailable(download, env);
   }
   if (backend === DOWNLOAD_STORAGE_SUPABASE) {
     return isSupabaseDownloadAvailable(download, env);
@@ -436,6 +443,9 @@ export const streamDownload = async (download, env = process.env) => {
   }
   if (backend === DOWNLOAD_STORAGE_CLOUDFRONT) {
     throw unavailableDownloadError("DOWNLOAD_CLOUDFRONT_REDIRECT_REQUIRED");
+  }
+  if (backend === DOWNLOAD_STORAGE_R2) {
+    throw unavailableDownloadError("DOWNLOAD_R2_REDIRECT_REQUIRED");
   }
   if (backend === DOWNLOAD_STORAGE_SUPABASE) {
     throw unavailableDownloadError("DOWNLOAD_SUPABASE_REDIRECT_REQUIRED");

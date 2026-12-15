@@ -81,6 +81,31 @@ const run = async (...args) => {
   return JSON.parse(stdout);
 };
 
+const listenGuarded = async (srv, port, host) => {
+  const deadline = Date.now() + 55_000;
+  while (true) {
+    try {
+      await new Promise((resolve, reject) => {
+        const onError = (error) => {
+          srv.off("listening", onListening);
+          reject(error);
+        };
+        const onListening = () => {
+          srv.off("error", onError);
+          resolve();
+        };
+        srv.once("error", onError);
+        srv.once("listening", onListening);
+        srv.listen(port, host);
+      });
+      return;
+    } catch (error) {
+      if (error?.code !== "EADDRINUSE" || Date.now() >= deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+};
+
 beforeEach(async () => {
   state = { calls: [], parts: [] };
   directory = await fs.mkdtemp(path.join(os.tmpdir(), "s3-download-"));
@@ -91,9 +116,7 @@ beforeEach(async () => {
   const guarded = process.env.TOOLING_NETWORK_GUARD === "1" && process.env.BASE_URL
     ? new URL(process.env.BASE_URL)
     : null;
-  await new Promise((resolve) =>
-    server.listen(guarded ? Number(guarded.port) : 0, guarded?.hostname || "127.0.0.1", resolve)
-  );
+  await listenGuarded(server, guarded ? Number(guarded.port) : 0, guarded?.hostname || "127.0.0.1");
   const entry = { slug: "utilities", storageBucket: "private-fixture", storageRegion: "eu-west-1" };
   await fs.writeFile(settings, [
     `DOWNLOAD_CATALOG_JSON=${JSON.stringify([entry])}`,
@@ -101,10 +124,13 @@ beforeEach(async () => {
     "DOWNLOAD_S3_ACCESS_KEY_ID=fixture-id",
     "DOWNLOAD_S3_SECRET_ACCESS_KEY=fixture-secret",
   ].join("\n"), { mode: 0o600 });
-});
+}, 60_000);
 
 afterEach(async () => {
-  await new Promise((resolve) => server.close(resolve));
+  if (server?.listening) {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
   await fs.rm(directory, { recursive: true, force: true });
 });
 

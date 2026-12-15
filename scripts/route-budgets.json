@@ -37,7 +37,7 @@
       "css": 25600
     },
     "/downloads/[slug]": {
-      "js": 161792,
+      "js": 163840,
       "css": 25600
     },
     "/faq": {
@@ -183,7 +183,7 @@
       "css": 1024
     },
     "src/App.jsx -> ./legacyPages/Download": {
-      "js": 3072,
+      "js": 5120,
       "css": 1024
     },
     "src/App.jsx -> ./legacyPages/Faq": {
@@ -292,6 +292,10 @@
     },
     "src/components/BookingForm.jsx -> ../lib/paymentCheckoutHold": {
       "js": 18432,
+      "css": 1024
+    },
+    "src/components/DownloadGate.jsx -> ../lib/turboDownload": {
+      "js": 5120,
       "css": 1024
     },
     "src/components/Payment.jsx -> ../lib/paymentCheckoutHold": {

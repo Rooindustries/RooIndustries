@@ -1,0 +1,13 @@
+{
+  "name": "roo-private-downloads",
+  "main": "src/index.js",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "r2_buckets": [
+    {
+      "binding": "PRIVATE_DOWNLOADS",
+      "bucket_name": "roo-private-downloads"
+    }
+  ]
+}

@@ -57,21 +57,38 @@ export function createDownloadFixture() {
   };
   const serve = (req, res, url) => {
     if (url.pathname !== pathname) return false;
+    const reqOrigin = req.headers.origin;
+    const corsHeaders =
+      reqOrigin && /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(reqOrigin)
+        ? {
+            "Access-Control-Allow-Origin": reqOrigin,
+            "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+            "Access-Control-Allow-Headers": "Range, If-Range",
+            "Access-Control-Expose-Headers":
+              "Content-Length, Content-Range, ETag, Accept-Ranges, Content-Disposition",
+            Vary: "Origin",
+          }
+        : {};
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, corsHeaders).end();
+      return true;
+    }
     const head = req.method === "HEAD";
     if (head ? !req.headers.authorization?.startsWith("AWS4-HMAC-SHA256 ") :
       req.method !== "GET" || !valid(url.searchParams)) {
-      res.writeHead(403).end();
+      res.writeHead(403, corsHeaders).end();
       return true;
     }
     const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || "");
     const start = Number(range?.[1] || 0);
     const end = Number(range?.[2] || bytes.length - 1);
     if (start > end || end >= bytes.length) {
-      res.writeHead(416).end();
+      res.writeHead(416, corsHeaders).end();
       return true;
     }
     const body = bytes.subarray(start, end + 1);
     res.writeHead(range ? 206 : 200, {
+      ...corsHeaders,
       "Accept-Ranges": "bytes",
       "Content-Length": body.length,
       "Content-Type": "application/zip",

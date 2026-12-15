@@ -1,5 +1,5 @@
 import { getDownloadBySlug } from "@/src/server/downloads/downloadCatalog";
-import { contentDisposition } from "@/src/server/downloads/downloadRedirect";
+import { contentDisposition, normalizeEtag } from "@/src/server/downloads/downloadRedirect";
 import {
   createDownloadDataClient,
   validateBookingForDownloadToken,
@@ -8,9 +8,11 @@ import {
   canRedirectToSignedBlobDownload,
   createSignedBlobDownloadUrl,
   createSignedCloudFrontDownloadUrl,
+  createSignedR2DownloadUrl,
   createSignedSupabaseDownloadUrl,
   DOWNLOAD_STORAGE_BLOB,
   DOWNLOAD_STORAGE_CLOUDFRONT,
+  DOWNLOAD_STORAGE_R2,
   DOWNLOAD_STORAGE_SUPABASE,
   getDownloadStorageBackend,
   streamDownload,
@@ -29,8 +31,27 @@ const textHeaders = {
 const signers = new Map([
   [DOWNLOAD_STORAGE_BLOB, createSignedBlobDownloadUrl],
   [DOWNLOAD_STORAGE_CLOUDFRONT, createSignedCloudFrontDownloadUrl],
+  [DOWNLOAD_STORAGE_R2, createSignedR2DownloadUrl],
   [DOWNLOAD_STORAGE_SUPABASE, createSignedSupabaseDownloadUrl],
 ]);
+
+const jsonResponse = (payload, status = 200, extraHeaders = {}) =>
+  new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      ...textHeaders,
+      "Content-Type": "application/json; charset=utf-8",
+      ...extraHeaders,
+    },
+  });
+
+const isAllowedTurboOrigin = (request, url) => {
+  const secFetchSite = String(request.headers.get("sec-fetch-site") || "").trim().toLowerCase();
+  if (secFetchSite && secFetchSite !== "same-origin") return false;
+  const origin = String(request.headers.get("origin") || "").trim();
+  if (origin && origin !== url.origin) return false;
+  return true;
+};
 
 const textResponse = (message, status = 400) =>
   new Response(message, {
@@ -77,6 +98,11 @@ const readLegacyToken = (url) => {
 
 export async function GET(request) {
   const url = new URL(request.url);
+  const wantsTurbo =
+    String(request.headers.get("x-roo-download-mode") || "").trim().toLowerCase() === "turbo";
+  if (wantsTurbo && !isAllowedTurboOrigin(request, url)) {
+    return textResponse("Cross-origin download handoff is not allowed.", 403);
+  }
   const token = readCookie(request, "download_access") || readLegacyToken(url);
   if (url.searchParams.has("token") && !token) {
     return textResponse("This legacy download link expired.", 410);
@@ -110,10 +136,39 @@ export async function GET(request) {
     return textResponse(access.error, access.status);
   }
 
-  const sign = signers.get(getDownloadStorageBackend(download));
+  const backend = getDownloadStorageBackend(download);
+  const sign = signers.get(backend);
+  if (wantsTurbo && backend === DOWNLOAD_STORAGE_BLOB) {
+    return jsonResponse(
+      {
+        ok: false,
+        fallback: true,
+        error: "Multi-stream download is unavailable for this storage backend.",
+      },
+      409,
+      { Vary: "X-Roo-Download-Mode" },
+    );
+  }
   if (sign && canRedirectToSignedBlobDownload(download)) {
     try {
       const signedUrl = await sign(download);
+      if (wantsTurbo) {
+        return jsonResponse(
+          {
+            ok: true,
+            url: signedUrl,
+            fileName: download.fileName,
+            sizeBytes: Number(download.sizeBytes || 0),
+            etag: normalizeEtag(download.blobEtag || ""),
+          },
+          200,
+          {
+            "Referrer-Policy": "no-referrer",
+            "Set-Cookie": clearAccessCookie(),
+            Vary: "X-Roo-Download-Mode",
+          },
+        );
+      }
       return new Response(null, {
         status: 307,
         headers: {
@@ -121,6 +176,7 @@ export async function GET(request) {
           Location: signedUrl,
           "Referrer-Policy": "no-referrer",
           "Set-Cookie": clearAccessCookie(),
+          Vary: "X-Roo-Download-Mode",
           "X-Content-Type-Options": "nosniff",
         },
       });
@@ -130,6 +186,18 @@ export async function GET(request) {
       const status = suppliedStatus >= 400 && suppliedStatus < 500 ? suppliedStatus : 503;
       return textResponse("Download file is not available.", status);
     }
+  }
+
+  if (wantsTurbo) {
+    return jsonResponse(
+      {
+        ok: false,
+        fallback: true,
+        error: "Multi-stream download is unavailable for this storage backend.",
+      },
+      409,
+      { Vary: "X-Roo-Download-Mode" },
+    );
   }
 
   let downloadStream = null;
