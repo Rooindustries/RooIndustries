@@ -215,7 +215,7 @@ test("clicked navigation stays active while page chunk is held and Proof stays o
   }
 });
 
-test("Back and Forward close the open phone menu and reset links strip query tokens", async ({ page }) => {
+test("Back and Forward close the open phone menu", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openPage(page, "/about");
   await proofClick(page, "Benchmarks", true);
@@ -232,15 +232,17 @@ test("Back and Forward close the open phone menu and reset links strip query tok
   await page.goForward();
   await expect(page).toHaveURL(/\/reviews$/);
   await expect(menu).toHaveAttribute("aria-expanded", "false");
+});
 
+test("a reset link removes its query token before navigation and history", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.evaluate(() => localStorage.removeItem("roo-consent"));
   await page.addInitScript(() => {
     window.history.replaceState(window.history.state, "", "/referrals/reset?token=abc123");
   });
   await openPage(page, "/referrals/reset");
   await expect(page).toHaveURL(/\/referrals\/reset$/);
   await proofClick(page, "Reviews");
+  await expect(page).toHaveURL(/\/reviews$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/referrals\/reset$/);
 });

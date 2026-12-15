@@ -158,7 +158,12 @@ test("confirmed package and upgrade-link answers cache with ETag while errors re
   expect(missing.status()).toBe(200);
   expectCacheable(missing);
   expectNotCacheable(await reader.content("/api/content/package"));
-  expectNotCacheable(await reader.content("/api/content/unknown-resource"));
+  const unknown = await reader.content("/api/content/unknown-resource");
+  expect(unknown.status()).toBe(404);
+  expect(unknown.headers()["cache-control"]).toBe("private, no-cache, no-store, max-age=0, must-revalidate");
+  expect(unknown.headers()["x-nextjs-cache"]).toBeUndefined();
+  expect(unknown.headers()["vercel-cache-tag"]).toBeUndefined();
+  expect(unknown.headers()["vercel-cdn-cache-control"]).toBeUndefined();
 });
 
 test("a rebuild reuses its documents at an unchanged revision past 60s and reads again after a publish", async ({

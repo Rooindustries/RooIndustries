@@ -24,17 +24,27 @@ test.beforeEach(async ({ page, flow }) => {
       headings: [],
       fallbackSeen: false,
       panelChanges: [],
+      panelChecks: 0,
     };
     let lastLayout = null;
+    const recordHeading = () => {
+      const heading = [...document.querySelectorAll("h1")]
+        .filter((node) => getComputedStyle(node).visibility !== "hidden")
+        .map((node) => node.textContent.trim())
+        .join(" | ");
+      if (heading && heading !== metrics.headings.at(-1)) metrics.headings.push(heading);
+    };
     const sample = () => {
       const dialog = document.querySelector('[role="dialog"].ri-booking');
       const heading = dialog?.querySelector("h1");
       const panel = heading?.closest("section");
-      if (panel?.isConnected && panel.offsetHeight) {
+      if (panel?.isConnected && panel.offsetHeight && getComputedStyle(panel).visibility !== "hidden") {
+        metrics.panelChecks += 1;
         const layout = `${panel.offsetWidth}x${panel.offsetHeight}@${panel.offsetTop}`;
         if (lastLayout && lastLayout !== layout) metrics.panelChanges.push({ from: lastLayout, to: layout });
         lastLayout = layout;
       }
+      recordHeading();
       requestAnimationFrame(sample);
     };
     new MutationObserver(() => {
@@ -42,11 +52,16 @@ test.beforeEach(async ({ page, flow }) => {
         document.querySelector('[role="dialog"]')?.textContent.includes("Loading...")) {
         metrics.fallbackSeen = true;
       }
-      const heading = [...document.querySelectorAll("h1")].map((node) => node.textContent.trim()).join(" | ");
-      if (heading && heading !== metrics.headings.at(-1)) metrics.headings.push(heading);
-    }).observe(document, { childList: true, subtree: true, characterData: true });
+      recordHeading();
+    }).observe(document, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["class", "style"],
+    });
     window.__resetConfirmationMetrics = () => {
-      Object.assign(metrics, { headings: [], fallbackSeen: false, panelChanges: [] });
+      Object.assign(metrics, { headings: [], fallbackSeen: false, panelChanges: [], panelChecks: 0 });
       lastLayout = null;
     };
     requestAnimationFrame(sample);
@@ -124,10 +139,22 @@ test.describe("confirmation receipts", () => {
       await expect.poll(() => page.evaluate(() => window.history.state.usr.bookingConfirmation))
         .toEqual({ bookingId: bookingConfirmation.bookingId });
       await expect.poll(() => flow.state.calls.filter((call) => call.path === "/api/ref/sendBookingEmails").length).toBe(1);
+      await expect.poll(() => page.evaluate(() => window.__confirmationMetrics.panelChecks)).toBeGreaterThanOrEqual(2);
+      const arrivalMetrics = await page.evaluate(() => window.__confirmationMetrics);
+      expect(arrivalMetrics.fallbackSeen).toBe(false);
+      expect(arrivalMetrics.panelChanges).toEqual([]);
+      expect(arrivalMetrics.headings.some((entry) => entry.includes(neutralHeading))).toBe(false);
+      expect(arrivalMetrics.headings.some((entry) => entry.includes(heading))).toBe(true);
 
       await page.evaluate(() => sessionStorage.removeItem("booking_confirmation_state"));
       await page.reload({ waitUntil: "networkidle" });
       await expect(page.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();
+      await expect.poll(() => page.evaluate(() => window.__confirmationMetrics.panelChecks)).toBeGreaterThanOrEqual(2);
+      const reloadMetrics = await page.evaluate(() => window.__confirmationMetrics);
+      expect(reloadMetrics.fallbackSeen).toBe(false);
+      expect(reloadMetrics.panelChanges).toEqual([]);
+      expect(reloadMetrics.headings.some((entry) => entry.includes(neutralHeading))).toBe(false);
+      expect(reloadMetrics.headings.some((entry) => entry.includes(heading))).toBe(true);
       expect(flow.state.calls.filter((call) => call.path === "/api/ref/sendBookingEmails")).toHaveLength(1);
       expect(errors).toEqual([]);
     });

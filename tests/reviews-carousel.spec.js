@@ -133,12 +133,19 @@ test.describe("review carousel", () => {
     expect(speed).toBeGreaterThanOrEqual(CRUISE * 0.5);
     expect(speed).toBeLessThanOrEqual(CRUISE * 1.6);
 
+    const signedStep = (from, to, width) => ((((to - from) % width) + width * 1.5) % width) - width * 0.5;
     const start = await probe(page, "state");
     expect(start.pitch).toBe(start.cardWidth + 16);
     await page.getByRole("button", { name: "Scroll reviews right" }).click();
-    await page.waitForTimeout(700);
+    await expect.poll(async () => {
+      const now = await probe(page, "state");
+      return Math.abs(signedStep(start.scrollLeft, now.scrollLeft, start.groupWidth) - start.pitch);
+    }, { timeout: 1500, intervals: [100] }).toBeLessThanOrEqual(40);
     await page.getByRole("button", { name: "Scroll reviews left" }).click();
-    await page.waitForTimeout(700);
+    await expect.poll(async () => {
+      const now = await probe(page, "state");
+      return Math.abs(signedStep(start.scrollLeft, now.scrollLeft, start.groupWidth));
+    }, { timeout: 1500, intervals: [100] }).toBeLessThanOrEqual(40);
 
     const mask = () => region.evaluate((el) => getComputedStyle(el).maskImage);
     expect(await mask()).toContain("linear-gradient");

@@ -151,6 +151,59 @@ test.describe("CMS field contract", () => {
     }
   });
 
+  test("published edits reach public content readers and rendered pages", async ({ page, request }) => {
+    const marker = `cms-live-${randomUUID().slice(0, 8)}`;
+    const originals = [];
+    let testFailed = true;
+    try {
+      for (const [id, type, field, resource] of [
+        [HERO_ID, "hero", "headingLine1", "hero"],
+        ["tooling-about", "about", "recordTitle", "about"],
+        ["tooling-services", "services", "benchMetricLabel", "services"],
+        ["tooling-meetTheTeam", "meetTheTeam", "heroTitle", "team"],
+      ]) {
+        const current = await cms(request, `/api/admin/content/documents/${id}`);
+        const nextValue = `${marker}-${type}`;
+        await cms(request, "/api/admin/content/publish", {
+          operation: "replace",
+          type,
+          documentId: id,
+          expectedRevision: current.revision,
+          document: { ...current.document, [field]: nextValue },
+        });
+        originals.push([id, type, current.document]);
+        await expect.poll(async () => {
+          const res = await request.get(`/api/content/${resource}`);
+          return res.ok() ? (await res.json()).data?.[field] : "";
+        }, { timeout: 15000 }).toBe(nextValue);
+      }
+      await expect.poll(async () => {
+        const res = await request.get("/meet-the-team", { headers: { accept: "text/html" } });
+        return res.ok() ? (await res.text()).includes(`${marker}-meetTheTeam`) : false;
+      }, { timeout: 20000, intervals: [500, 1000] }).toBe(true);
+      await page.goto("/meet-the-team");
+      await expect(page.getByText(`${marker}-meetTheTeam`, { exact: true }).first()).toBeVisible();
+      testFailed = false;
+    } finally {
+      let restoreError = null;
+      for (const [id, type, document] of originals) {
+        try {
+          const latest = await cms(request, `/api/admin/content/documents/${id}`);
+          await cms(request, "/api/admin/content/publish", {
+            operation: "replace",
+            type,
+            documentId: id,
+            expectedRevision: latest.revision,
+            document,
+          });
+        } catch (error) {
+          restoreError ??= error;
+        }
+      }
+      if (!testFailed && restoreError) throw restoreError;
+    }
+  });
+
   test("publishing the owner recipient changes real booking notifications", async ({ page, request }) => {
     const schema = CONTENT_TYPES.find((type) => type.name === "bookingSettings");
     const id = schema.fixedId;
