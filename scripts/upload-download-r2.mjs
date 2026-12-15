@@ -91,7 +91,15 @@ const readOptions = () => {
 };
 
 const createWorkerClient = ({ origin, endpoint, downloadSecret, uploadSecret }) => {
-  const sendUpload = async ({ method, pathname, query = {}, body = Buffer.alloc(0), contentType, signal }) => {
+  const sendUpload = async ({
+    method,
+    pathname,
+    query = {},
+    body = Buffer.alloc(0),
+    contentType,
+    signal,
+    timeoutMs = REQUEST_TIMEOUT_MS,
+  }) => {
     if (!uploadSecret) throw new OperatorError("DOWNLOAD_R2_UPLOAD_SECRET must be at least 32 characters.");
     const queryString = canonicalQuery(query);
     const exp = String(Math.floor(Date.now() / 1000) + UPLOAD_SIG_TTL_SECONDS);
@@ -100,7 +108,7 @@ const createWorkerClient = ({ origin, endpoint, downloadSecret, uploadSecret }) 
     const message = [method, pathname, queryString, exp, contentSha256].join("\n");
     const sig = createHmac("sha256", uploadSecret).update(message).digest("base64url");
     const url = `${endpoint}${pathname}${queryString ? `?${queryString}` : ""}`;
-    const timeoutSignal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    const timeoutSignal = AbortSignal.timeout(Math.max(1, timeoutMs));
     const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
     let response;
     let text;
@@ -147,12 +155,12 @@ const createWorkerClient = ({ origin, endpoint, downloadSecret, uploadSecret }) 
     return json;
   };
 
-  const headDownload = async (pathname, { allowMissing = false, signal } = {}) => {
+  const headDownload = async (pathname, { allowMissing = false, signal, timeoutMs = 30_000 } = {}) => {
     if (!downloadSecret) throw new OperatorError("DOWNLOAD_R2_SIGNING_SECRET must be at least 32 characters.");
     const expires = Math.floor(Date.now() / 1000) + 60;
     const signed = new URL(signR2HeadPath({ origin, pathname, secret: downloadSecret, expires }));
     const headUrl = `${endpoint}${signed.pathname}${signed.search}`;
-    const timeoutSignal = AbortSignal.timeout(30_000);
+    const timeoutSignal = AbortSignal.timeout(Math.max(1, timeoutMs));
     const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
     let response;
     try {
@@ -273,9 +281,14 @@ const completeWithReconciliation = async ({
   signal,
   state,
 }) => {
-  const deadline = Date.now() + COMPLETE_RECONCILE_MS;
+  let deadline = 0;
   let sawAmbiguousFailure = false;
   for (let attempt = 0; ; attempt++) {
+    const remainingBeforeSend = deadline ? deadline - Date.now() : REQUEST_TIMEOUT_MS;
+    if (deadline && remainingBeforeSend <= 0) {
+      throw Object.assign(new Error("R2 completion reconciliation timed out."), { code: "R2_TIMEOUT" });
+    }
+    state.completionUncertain = true;
     try {
       const done = await client.sendUpload({
         method: "POST",
@@ -283,36 +296,55 @@ const completeWithReconciliation = async ({
         contentType: "application/json",
         body: JSON.stringify({ key: download.blobPath, uploadId, parts }),
         signal,
+        timeoutMs: remainingBeforeSend,
       });
       const completedEtag = normalizeEtag(done?.etag || "");
       if (!completedEtag) throw new OperatorError("Missing completed R2 ETag.");
+      state.completionUncertain = false;
       return completedEtag;
     } catch (error) {
       const transient = isTransientR2Error(error, signal);
       const inProgress = !signal?.aborted && error?.status === 409 && error?.inProgress === true;
       const ambiguousConflict =
         sawAmbiguousFailure && !signal?.aborted && (error?.status === 409 || error?.status === 412);
-      if (transient || inProgress) sawAmbiguousFailure = true;
-      if (!transient && !inProgress && !ambiguousConflict) throw error;
+      if (transient || inProgress) {
+        if (!deadline) deadline = Date.now() + COMPLETE_RECONCILE_MS;
+        sawAmbiguousFailure = true;
+      }
+      if (!transient && !inProgress && !ambiguousConflict) {
+        if (!sawAmbiguousFailure && !signal?.aborted && [400, 403, 412].includes(error?.status)) {
+          state.completionUncertain = false;
+        }
+        throw error;
+      }
 
       const remainingMs = deadline - Date.now();
       if (remainingMs <= 0 || (ambiguousConflict && !inProgress)) {
-        const remote = await client
-          .headDownload(download.blobPath, { allowMissing: true, signal })
-          .catch(() => null);
-        if (remote) {
-          const remoteEtag = normalizeEtag(remote.headers.get("etag"));
-          const remoteChanged = !priorEtag || remoteEtag !== priorEtag || priorSha256 !== artifact.sha256;
-          if (remoteEtag && remoteChanged) {
-            try {
-              return assertR2DownloadHeaders({ ...download, ...artifact, blobEtag: "" }, remote.headers);
-            } catch {
-              state.completionUncertain = sawAmbiguousFailure;
-              throw error;
+        if (remainingMs > 0) {
+          const remote = await client
+            .headDownload(download.blobPath, {
+              allowMissing: true,
+              signal,
+              timeoutMs: remainingMs,
+            })
+            .catch(() => null);
+          if (remote) {
+            const remoteEtag = normalizeEtag(remote.headers.get("etag"));
+            const remoteChanged = !priorEtag || remoteEtag !== priorEtag || priorSha256 !== artifact.sha256;
+            if (remoteEtag && remoteChanged) {
+              try {
+                const verifiedEtag = assertR2DownloadHeaders(
+                  { ...download, ...artifact, blobEtag: "" },
+                  remote.headers,
+                );
+                state.completionUncertain = false;
+                return verifiedEtag;
+              } catch {
+                throw error;
+              }
             }
           }
         }
-        state.completionUncertain = sawAmbiguousFailure;
         throw error;
       }
       const waitMs = Math.min(remainingMs, Math.min(5_000, 500 * 2 ** attempt));
