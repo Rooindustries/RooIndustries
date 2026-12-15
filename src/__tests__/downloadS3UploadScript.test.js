@@ -88,11 +88,16 @@ beforeEach(async () => {
   settings = path.join(directory, "private.fixture");
   await fs.writeFile(file, singleFileZip());
   server = http.createServer(handle);
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const guarded = process.env.TOOLING_NETWORK_GUARD === "1" && process.env.BASE_URL
+    ? new URL(process.env.BASE_URL)
+    : null;
+  await new Promise((resolve) =>
+    server.listen(guarded ? Number(guarded.port) : 0, guarded?.hostname || "127.0.0.1", resolve)
+  );
   const entry = { slug: "utilities", storageBucket: "private-fixture", storageRegion: "eu-west-1" };
   await fs.writeFile(settings, [
     `DOWNLOAD_CATALOG_JSON=${JSON.stringify([entry])}`,
-    `DOWNLOAD_S3_ENDPOINT=http://127.0.0.1:${server.address().port}`,
+    `DOWNLOAD_S3_ENDPOINT=http://${guarded?.hostname || "127.0.0.1"}:${server.address().port}`,
     "DOWNLOAD_S3_ACCESS_KEY_ID=fixture-id",
     "DOWNLOAD_S3_SECRET_ACCESS_KEY=fixture-secret",
   ].join("\n"), { mode: 0o600 });

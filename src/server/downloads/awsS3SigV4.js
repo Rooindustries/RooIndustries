@@ -80,10 +80,14 @@ export const createS3Client = (download, {
     throw unavailableDownloadError("DOWNLOAD_CLOUDFRONT_ENDPOINT_INVALID");
   }
 
-  const request = async ({ method, key = download.blobPath, query, headers, body, allowMissing = false }) => {
+  const request = async ({
+    method, key = download.blobPath, query, headers, body, allowMissing = false, signal: callerSignal,
+  }) => {
+    if (callerSignal?.aborted) throw unavailableDownloadError("DOWNLOAD_CLOUDFRONT_S3_ABORTED");
     const requestKey = pathStyle ? (key ? `${bucket}/${key}` : bucket) : key;
     const signed = signS3Request({ ...settings, origin, method, key: requestKey, query, headers, body });
-    const signal = AbortSignal.timeout(timeoutMs);
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = callerSignal ? AbortSignal.any([timeout, callerSignal]) : timeout;
     let response;
     let xml;
     try {
@@ -97,7 +101,8 @@ export const createS3Client = (download, {
       });
       if (method !== "HEAD") xml = await response.text();
     } catch (error) {
-      const timedOut = signal.aborted || error?.name === "TimeoutError";
+      if (callerSignal?.aborted) throw unavailableDownloadError("DOWNLOAD_CLOUDFRONT_S3_ABORTED");
+      const timedOut = timeout.aborted || error?.name === "TimeoutError";
       throw unavailableDownloadError(timedOut
         ? "DOWNLOAD_CLOUDFRONT_S3_TIMEOUT"
         : "DOWNLOAD_CLOUDFRONT_S3_NETWORK_ERROR");

@@ -59,14 +59,14 @@ const readOptions = () => {
   return { env, download, file, apply, overwrite, verifyOnly };
 };
 
-const retry = async (send) => {
+const retry = async (send, signal) => {
   for (let attempt = 0; ; attempt++) {
     try {
       return await send();
     } catch (error) {
-      const transient = /_S3_(TIMEOUT|NETWORK_ERROR|HTTP_(408|429|5\d\d))$/.test(error.code);
+      const transient = !signal?.aborted && /_S3_(TIMEOUT|NETWORK_ERROR|HTTP_(408|429|5\d\d))$/.test(error.code);
       if (!transient || attempt === 3) throw error;
-      await delay(250 * 2 ** attempt);
+      await delay(250 * 2 ** attempt, undefined, signal ? { signal } : undefined);
     }
   }
 };
@@ -89,8 +89,8 @@ const uploadParts = async (request, file, artifact, uploadId, signal) => {
       const partNumber = parts.length + 1;
       const { headers } = await retry(() => {
         signal.throwIfAborted();
-        return request({ method: "PUT", query: { uploadId, partNumber }, body });
-      });
+        return request({ method: "PUT", query: { uploadId, partNumber }, body, signal });
+      }, signal);
       const etag = normalizeEtag(headers.get("etag"));
       if (!/^[a-zA-Z0-9._-]+$/.test(etag)) throw new OperatorError("Missing or invalid S3 part ETag.");
       parts.push(`<Part><PartNumber>${partNumber}</PartNumber><ETag>"${etag}"</ETag></Part>`);
@@ -113,7 +113,7 @@ const upload = async ({ request, file, artifact, download, existing, signal }) =
   };
   const condition = existing ? { "if-match": existing.headers.get("etag") } : { "if-none-match": "*" };
   if (existing && !condition["if-match"]) throw new OperatorError("Cannot overwrite without an existing ETag.");
-  const start = await request({ method: "POST", query: { uploads: "" }, headers });
+  const start = await request({ method: "POST", query: { uploads: "" }, headers, signal });
   const uploadId = multipartUploadId(start.xml);
   const query = { uploadId };
   try {
@@ -124,6 +124,7 @@ const upload = async ({ request, file, artifact, download, existing, signal }) =
       query,
       headers: { "content-type": "application/xml", ...condition },
       body,
+      signal,
     });
     return completedUploadEtag(result.xml);
   } catch (error) {

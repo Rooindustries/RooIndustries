@@ -176,16 +176,36 @@ test("rejects a successful response without headers", async () => {
     .rejects.toMatchObject({ status: 503, code: "DOWNLOAD_CLOUDFRONT_HEADERS_MISSING" });
 });
 
-test("handles a hung request and sanitizes network errors", async () => {
+test("handles a hung request, caller cancellation, and sanitizes network errors", async () => {
   const hung = (_, { signal }) => new Promise((resolve, reject) => {
     signal.addEventListener("abort", () => reject(signal.reason));
   });
   await expect(createSignedCloudFrontDownloadUrl(download, { env, fetchImpl: hung, timeoutMs: 5 }))
     .rejects.toMatchObject({ status: 503, code: "DOWNLOAD_CLOUDFRONT_S3_TIMEOUT" });
+  const controller = new AbortController();
+  const client = createS3Client(download, { env, fetchImpl: hung, timeoutMs: 60_000 });
+  const pending = client.request({ method: "HEAD", signal: controller.signal });
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ status: 503, code: "DOWNLOAD_CLOUDFRONT_S3_ABORTED" });
   const failure = jest.fn().mockRejectedValue(new Error("fixture-secret"));
   await expect(createSignedCloudFrontDownloadUrl(download, { env, fetchImpl: failure })).rejects.toMatchObject({
     status: 503, code: "DOWNLOAD_CLOUDFRONT_S3_NETWORK_ERROR", message: "Download file is not available.",
   });
+});
+
+test("normalizes parameters on expected and remote content types", async () => {
+  await expect(
+    verifyCloudFrontDownloadMetadata(
+      { ...download, contentType: "application/zip; charset=binary" },
+      { env, fetchImpl: head({ "content-type": "application/zip" }) }
+    )
+  ).resolves.toMatchObject({ etag: "pinned-220" });
+  await expect(
+    verifyCloudFrontDownloadMetadata(
+      { ...download, contentType: "application/zip; charset=binary" },
+      { env, fetchImpl: head({ "content-type": "text/html; charset=utf-8" }) }
+    )
+  ).rejects.toMatchObject({ status: 503, code: "DOWNLOAD_CLOUDFRONT_CONTENT_TYPE_MISMATCH" });
 });
 
 test.each([

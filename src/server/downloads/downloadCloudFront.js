@@ -78,8 +78,8 @@ export const assertS3DownloadHeaders = (download, headers) => {
   if (download.blobEtag && etag !== normalizeEtag(download.blobEtag)) {
     throw unavailableDownloadError("DOWNLOAD_CLOUDFRONT_ETAG_MISMATCH");
   }
-  const type = headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
-  if (type !== (download.contentType || DEFAULT_DOWNLOAD_CONTENT_TYPE).toLowerCase()) {
+  const mediaType = (value) => String(value || "").split(";", 1)[0].trim().toLowerCase();
+  if (mediaType(headers.get("content-type")) !== mediaType(download.contentType || DEFAULT_DOWNLOAD_CONTENT_TYPE)) {
     throw unavailableDownloadError("DOWNLOAD_CLOUDFRONT_CONTENT_TYPE_MISMATCH");
   }
   const digest = headers.get("x-amz-meta-sha256")?.toLowerCase();
