@@ -131,7 +131,7 @@ export const isTransientVerificationFailure = (reason = "") => {
   return (
     normalized === "razorpay_lookup_exception" ||
     normalized === "paypal_lookup_exception" ||
-    /^(paypal|razorpay)_lookup_failed_(401|403|404|429|5)/.test(normalized) ||
+    /^(paypal|razorpay)_lookup_failed_(401|403|404|429|5\d\d)$/.test(normalized) ||
     /^dodo_lookup_failed_(401|403|404|429|5\d\d)$/.test(normalized) ||
     normalized === "paypal_lookup_auth_failed" ||
     normalized.startsWith("paypal_token_") ||

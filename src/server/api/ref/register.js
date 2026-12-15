@@ -205,6 +205,7 @@ export default async function handler(req, res) {
           try {
             recovery = await requeueReferralEmailDispatch({ referralId, dispatchKind: "registration_verification" });
           } catch (error) {
+            if (isReferralEmailSourceStateConflict(error)) throw error;
             throw Object.assign(
               new Error(error instanceof Error ? error.message : "Verification email recovery failed."),
               { cause: error, code: error?.code, terminalDelivery: true }

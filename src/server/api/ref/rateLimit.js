@@ -60,7 +60,8 @@ export const requireRateLimit = async (
 
   try {
     const bucketId = buildBucketId({ key, windowStart });
-    if (!client && isCommerceKey(key) && resolveSupabaseRuntimePolicy().commercePrimaryBackend === "supabase") {
+    const policy = resolveSupabaseRuntimePolicy();
+    if (!client && isCommerceKey(key) && policy.commercePrimaryBackend === "supabase") {
       const { data, error } = await createSupabaseAdminClient().rpc("roo_consume_rate_limit", {
         p_bucket_key_hmac: bucketId.replace(/^rateLimitBucket\./, ""),
         p_window_started_at: new Date(windowStart).toISOString(),
