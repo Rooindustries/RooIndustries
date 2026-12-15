@@ -650,6 +650,115 @@ describe("private R2 Cloudflare Worker", () => {
       );
       expect(retryComplete.status).toBe(200);
       expect(bucket.store.has("downloads/streamed.zip")).toBe(true);
+
+      const currentEtag = bucket.store.get("downloads/streamed.zip").httpEtag;
+      const overwriteStart = await handleRequest(
+        signUpload(
+          "POST",
+          "/_upload/start",
+          {},
+          Buffer.from(
+            JSON.stringify({
+              key: "downloads/streamed.zip",
+              clientRequestId: "req-identical-overwrite-1234",
+              sha256: payloadSha,
+              contentType: "application/zip",
+              contentDisposition: 'attachment; filename="streamed.zip"',
+              ifMatch: currentEtag,
+            }),
+          ),
+        ),
+        workerEnv,
+      );
+      expect(overwriteStart.status).toBe(200);
+      const { uploadId: overwriteId } = await overwriteStart.json();
+      const overwritePart = await handleRequest(
+        signUpload("PUT", "/_upload/part", { key: "downloads/streamed.zip", uploadId: overwriteId, partNumber: 1 }, payload),
+        workerEnv,
+      );
+      expect(overwritePart.status).toBe(200);
+      const overwritePartMeta = await overwritePart.json();
+
+      const originalPut = bucket.put.bind(bucket);
+      let failRecoveryTombstoneOnce = true;
+      bucket.put = async (key, value, options) => {
+        if (key === "_locks/downloads/streamed.zip" && String(value).includes('"released":true') && failRecoveryTombstoneOnce) {
+          failRecoveryTombstoneOnce = false;
+          throw new Error("Transient tombstone write failure");
+        }
+        return originalPut(key, value, options);
+      };
+      bucket.resumeMultipartUpload = (key, id) => {
+        const inner = baseResume(key, id);
+        return {
+          ...inner,
+          async complete(parts) {
+            await inner.complete(parts);
+            throw new Error("Post-commit response failure");
+          },
+        };
+      };
+      const identicalRecovery = await handleRequest(
+        signUpload(
+          "POST",
+          "/_upload/complete",
+          {},
+          Buffer.from(JSON.stringify({ key: "downloads/streamed.zip", uploadId: overwriteId, parts: [overwritePartMeta] })),
+        ),
+        workerEnv,
+      );
+      expect(identicalRecovery.status).toBe(200);
+      const recoveredLock = JSON.parse(bucket.store.get("_locks/downloads/streamed.zip").bytes.toString());
+      expect(recoveredLock).toMatchObject({ released: true, completedUploadId: overwriteId });
+
+      bucket.put = originalPut;
+      bucket.resumeMultipartUpload = baseResume;
+      const raceKey = "downloads/abort-race.zip";
+      const raceReqId = "req-abort-race-1234567890";
+      const raceLockToken = "token-abort-race";
+      const raceUpload = await bucket.createMultipartUpload(raceKey, {
+        httpMetadata: { contentType: "application/zip" },
+        customMetadata: { sha256: payloadSha, uploadToken: raceLockToken },
+      });
+      await bucket.put(
+        `_locks/${raceKey}`,
+        JSON.stringify({
+          lockToken: raceLockToken,
+          clientRequestId: raceReqId,
+          sha256: payloadSha,
+          uploadId: "",
+          ifNoneMatch: true,
+          ifMatch: "",
+          expiresAt: Date.now() + 60_000,
+        }),
+      );
+      let simulateStartPublishOnce = true;
+      bucket.put = async (key, value, options) => {
+        if (key === `_locks/${raceKey}` && simulateStartPublishOnce) {
+          simulateStartPublishOnce = false;
+          await originalPut(
+            key,
+            JSON.stringify({
+              lockToken: raceLockToken,
+              clientRequestId: raceReqId,
+              sha256: payloadSha,
+              uploadId: raceUpload.uploadId,
+              ifNoneMatch: true,
+              ifMatch: "",
+              expiresAt: Date.now() + 60_000,
+            }),
+          );
+          return null;
+        }
+        return originalPut(key, value, options);
+      };
+      const abortRes = await handleRequest(
+        signUpload("POST", "/_upload/abort", {}, Buffer.from(JSON.stringify({ key: raceKey, clientRequestId: raceReqId }))),
+        workerEnv,
+      );
+      expect(abortRes.status).toBe(200);
+      expect(bucket.uploads.get(raceUpload.uploadId).aborted).toBe(true);
+      expect(JSON.parse(bucket.store.get(`_locks/${raceKey}`).bytes.toString())).toMatchObject({ released: true });
     } finally {
       if (previous === undefined) delete globalThis.FixedLengthStream;
       else globalThis.FixedLengthStream = previous;

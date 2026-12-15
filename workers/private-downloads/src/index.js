@@ -3,7 +3,7 @@ const MAX_DOWNLOAD_TTL_SECONDS = 7 * 24 * 60 * 60 + 300;
 const MAX_UPLOAD_TTL_SECONDS = 300;
 const MAX_UPLOAD_PART_BYTES = 16 * 1024 * 1024;
 const LOCK_TTL_MS = 15 * 60 * 1000;
-const COMPLETING_STALE_MS = 15 * 1000;
+const COMPLETING_STALE_MS = 30 * 1000;
 const DEFAULT_CONTENT_TYPE = "application/zip";
 const RESERVED_PREFIX = /^_(?:upload|locks)(?:\/|$)/i;
 const encoder = new TextEncoder();
@@ -412,17 +412,38 @@ const acquireLock = async (bucket, key, record) => {
 
 const releaseLock = async (bucket, key, match, { knownEtag = "", completedObject = null } = {}) => {
   const existing = await readLock(bucket, key);
-  if (!existing?.data) return;
-  if (match.lockToken && existing.data.lockToken !== match.lockToken) return;
-  if (match.uploadId && existing.data.uploadId !== match.uploadId) return;
+  if (!existing?.data) return true;
+  if (match.lockToken && existing.data.lockToken !== match.lockToken) return true;
+  if (match.uploadId && existing.data.uploadId !== match.uploadId) return true;
   const targetEtag = knownEtag || existing.etag;
   const tombstone = completedObject
     ? { released: true, expiresAt: 0, completedUploadId: match.uploadId, completedObject }
     : { released: true, expiresAt: 0 };
-  await bucket.put(lockPathFor(key), JSON.stringify(tombstone), {
+  const written = await bucket.put(lockPathFor(key), JSON.stringify(tombstone), {
     onlyIf: { etagMatches: targetEtag },
   });
+  return Boolean(written);
 };
+
+const finalizeCompletedLock = async (bucket, key, uploadId, knownEtag, completedObject) => {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await releaseLock(bucket, key, { uploadId }, { knownEtag, completedObject });
+      return;
+    } catch {
+      if (attempt === 1) return;
+    }
+  }
+};
+
+const matchesUploadCommit = (object, lockData) =>
+  Boolean(
+    object &&
+      lockData?.lockToken &&
+      String(object.customMetadata?.uploadToken || "") === String(lockData.lockToken) &&
+      (!lockData.sha256 ||
+        String(object.customMetadata?.sha256 || "").toLowerCase() === lockData.sha256),
+  );
 
 const MAX_UPLOAD_CONTROL_BYTES = 1024 * 1024;
 
@@ -567,7 +588,7 @@ const handleUploadRoute = async (request, url, env) => {
           contentDisposition,
           cacheControl: "private, no-store",
         },
-        customMetadata: { sha256 },
+        customMetadata: { sha256, uploadToken: lockToken },
       });
       const updated = await bucket.put(
         lockPathFor(key),
@@ -624,8 +645,9 @@ const handleUploadRoute = async (request, url, env) => {
     if (!lock?.data || lock.data.uploadId !== uploadId || Number(lock.data.expiresAt) <= Date.now()) {
       return jsonResponse(409, { ok: false, error: "Upload lock missing or expired." }, request, env);
     }
+    const wasStaleTakeover = lock.data.completing === true;
     const completingAgeMs = Date.now() - Number(lock.data.completingAt || 0);
-    if (lock.data.completing === true && completingAgeMs < COMPLETING_STALE_MS) {
+    if (wasStaleTakeover && completingAgeMs < COMPLETING_STALE_MS) {
       return jsonResponse(
         409,
         { ok: false, inProgress: true, error: "Upload completion already in progress." },
@@ -661,12 +683,19 @@ const handleUploadRoute = async (request, url, env) => {
     try {
       existing = await bucket.head(key);
     } catch (error) {
-      try {
-        await restoreIncompleteLock();
-      } catch {
-        return statusResponse(503, request, env);
+      if (!wasStaleTakeover) {
+        try {
+          await restoreIncompleteLock();
+        } catch {
+          return statusResponse(503, request, env);
+        }
       }
       throw error;
+    }
+    if (wasStaleTakeover && matchesUploadCommit(existing, lock.data)) {
+      const recovered = { key: existing.key, size: existing.size, etag: existing.httpEtag };
+      await finalizeCompletedLock(bucket, key, uploadId, fenced.etag, recovered);
+      return jsonResponse(200, { ok: true, ...recovered }, request, env);
     }
     if (lock.data.ifNoneMatch && existing) {
       await releaseLock(bucket, key, { uploadId }, { knownEtag: fenced.etag });
@@ -684,37 +713,22 @@ const handleUploadRoute = async (request, url, env) => {
       );
     } catch (error) {
       const afterHead = await bucket.head(key).catch(() => null);
-      const publishedAfterError =
-        afterHead &&
-        (!existing || afterHead.httpEtag !== existing.httpEtag) &&
-        (!lock.data.sha256 ||
-          String(afterHead.customMetadata?.sha256 || "").toLowerCase() === lock.data.sha256);
-      if (publishedAfterError) {
+      if (matchesUploadCommit(afterHead, lock.data)) {
         const recovered = { key: afterHead.key, size: afterHead.size, etag: afterHead.httpEtag };
-        try {
-          await releaseLock(bucket, key, { uploadId }, { knownEtag: fenced.etag, completedObject: recovered });
-        } catch {
-          return jsonResponse(200, { ok: true, ...recovered }, request, env);
-        }
+        await finalizeCompletedLock(bucket, key, uploadId, fenced.etag, recovered);
         return jsonResponse(200, { ok: true, ...recovered }, request, env);
       }
-      try {
-        await restoreIncompleteLock();
-      } catch {
-        return statusResponse(503, request, env);
+      if (!wasStaleTakeover) {
+        try {
+          await restoreIncompleteLock();
+        } catch {
+          return statusResponse(503, request, env);
+        }
       }
       throw error;
     }
     const completedObject = { key: object.key, size: object.size, etag: object.httpEtag };
-    try {
-      await releaseLock(bucket, key, { uploadId }, { knownEtag: fenced.etag, completedObject });
-    } catch {
-      try {
-        await releaseLock(bucket, key, { uploadId }, { knownEtag: fenced.etag, completedObject });
-      } catch {
-        return jsonResponse(200, { ok: true, ...completedObject }, request, env);
-      }
-    }
+    await finalizeCompletedLock(bucket, key, uploadId, fenced.etag, completedObject);
     return jsonResponse(200, { ok: true, ...completedObject }, request, env);
   }
 
@@ -737,18 +751,31 @@ const handleUploadRoute = async (request, url, env) => {
       await releaseLock(bucket, key, { uploadId });
       return jsonResponse(200, { ok: true }, request, env);
     }
-    const lock = await readLock(bucket, key);
-    if (
-      lock?.data &&
-      lock.data.clientRequestId === clientRequestId &&
-      lock.data.completing !== true
-    ) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const lock = await readLock(bucket, key);
+      if (!lock?.data || lock.data.clientRequestId !== clientRequestId) {
+        return jsonResponse(200, { ok: true }, request, env);
+      }
+      if (lock.data.completing === true) {
+        return jsonResponse(
+          409,
+          { ok: false, inProgress: true, error: "Upload completion already in progress." },
+          request,
+          env,
+        );
+      }
       if (lock.data.uploadId) {
         await bucket.resumeMultipartUpload(key, lock.data.uploadId).abort();
       }
-      await releaseLock(bucket, key, { lockToken: lock.data.lockToken }, { knownEtag: lock.etag });
+      const released = await releaseLock(
+        bucket,
+        key,
+        { lockToken: lock.data.lockToken },
+        { knownEtag: lock.etag },
+      );
+      if (released) return jsonResponse(200, { ok: true }, request, env);
     }
-    return jsonResponse(200, { ok: true }, request, env);
+    return jsonResponse(409, { ok: false, error: "Upload lock changed during abort." }, request, env);
   }
 
   return statusResponse(405, request, env);
