@@ -1,79 +1,50 @@
 import crypto from "node:crypto";
-
 import { resolveSupabaseAccountByUserId } from "./accounts.js";
 import { createSupabaseAdminClient } from "./adminClient.js";
 import { readRequestCookie } from "./reauth.js";
-import {
-  normalizePendingLinkProvider,
-  PENDING_LINK_PROVIDERS,
-} from "./socialLinkProviders.js";
+import { normalizePendingLinkProvider, PENDING_LINK_PROVIDERS } from "./socialLinkProviders.js";
 
 export { PENDING_LINK_PROVIDERS };
 
 export const PENDING_DISCORD_LINK_COOKIE = "roo_pending_discord_link";
-export const PENDING_TOURNEY_DISCORD_LINK_COOKIE =
-  "roo_pending_tourney_discord_link";
+export const PENDING_TOURNEY_DISCORD_LINK_COOKIE = "roo_pending_tourney_discord_link";
 export const PENDING_DISCORD_LINK_MAX_AGE_SECONDS = 15 * 60;
-
-// Keep Discord's existing cookie names so deployments preserve pending proofs.
-// Google uses a separate cookie; proofs must remain bound to their provider.
 export const PENDING_GOOGLE_LINK_COOKIE = "roo_pending_google_link";
-export const PENDING_TOURNEY_GOOGLE_LINK_COOKIE =
-  "roo_pending_tourney_google_link";
+export const PENDING_TOURNEY_GOOGLE_LINK_COOKIE = "roo_pending_tourney_google_link";
 
-const normalizePendingLinkFlow = (value) =>
-  String(value || "").trim().toLowerCase() === "tourney"
-    ? "tourney"
-    : "referral";
+const normalizeFlow = (value) => (String(value || "").trim().toLowerCase() === "tourney" ? "tourney" : "referral");
+const sha256 = (value) => crypto.createHash("sha256").update(String(value || "")).digest("hex");
 
 const pendingLinkCookieName = (flow, provider = "discord") => {
-  const tourney = normalizePendingLinkFlow(flow) === "tourney";
+  const tourney = normalizeFlow(flow) === "tourney";
   if (normalizePendingLinkProvider(provider) === "google") {
-    return tourney
-      ? PENDING_TOURNEY_GOOGLE_LINK_COOKIE
-      : PENDING_GOOGLE_LINK_COOKIE;
+    return tourney ? PENDING_TOURNEY_GOOGLE_LINK_COOKIE : PENDING_GOOGLE_LINK_COOKIE;
   }
-  return tourney
-    ? PENDING_TOURNEY_DISCORD_LINK_COOKIE
-    : PENDING_DISCORD_LINK_COOKIE;
+  return tourney ? PENDING_TOURNEY_DISCORD_LINK_COOKIE : PENDING_DISCORD_LINK_COOKIE;
 };
 
 const pendingLinkSecret = (env = process.env, flow = "referral") => {
-  const normalizedFlow = normalizePendingLinkFlow(flow);
-  const configured = String(
-    normalizedFlow === "tourney"
-      ? env.TOURNEY_SESSION_SECRET || env.REF_SESSION_SECRET || ""
-      : env.REF_SESSION_SECRET || ""
-  ).trim();
+  const isTourney = normalizeFlow(flow) === "tourney";
+  const configured = String(isTourney ? env.TOURNEY_SESSION_SECRET || env.REF_SESSION_SECRET || "" : env.REF_SESSION_SECRET || "").trim();
   if (configured) return configured;
-  if (env.NODE_ENV !== "production") {
-    return normalizedFlow === "tourney"
-      ? "dev_tourney_session_secret"
-      : "dev_ref_session_secret";
-  }
+  if (env.NODE_ENV !== "production") return isTourney ? "dev_tourney_session_secret" : "dev_ref_session_secret";
   throw new Error(
-    normalizedFlow === "tourney"
+    isTourney
       ? "TOURNEY_SESSION_SECRET is required for pending Tourney Discord links."
       : "REF_SESSION_SECRET is required for pending Discord links."
   );
 };
 
 const signPendingLink = (value, env, flow) =>
-  crypto
-    .createHmac("sha256", pendingLinkSecret(env, flow))
-    .update(value)
-    .digest("base64url");
+  crypto.createHmac("sha256", pendingLinkSecret(env, flow)).update(value).digest("base64url");
 
 const safeEqual = (left, right) => {
-  const leftBuffer = Buffer.from(String(left || ""));
-  const rightBuffer = Buffer.from(String(right || ""));
-  return (
-    leftBuffer.length === rightBuffer.length &&
-    crypto.timingSafeEqual(leftBuffer, rightBuffer)
-  );
+  const l = Buffer.from(String(left || ""));
+  const r = Buffer.from(String(right || ""));
+  return l.length === r.length && crypto.timingSafeEqual(l, r);
 };
 
-const pendingLinkCookieOptions = (env = process.env) => ({
+const cookieOptions = (env = process.env) => ({
   httpOnly: true,
   maxAge: PENDING_DISCORD_LINK_MAX_AGE_SECONDS,
   path: "/",
@@ -81,15 +52,7 @@ const pendingLinkCookieOptions = (env = process.env) => ({
   secure: env.NODE_ENV === "production",
 });
 
-const serializePendingLinkCookie = ({
-  httpOnly,
-  maxAge,
-  name,
-  path,
-  sameSite,
-  secure,
-  value,
-}) =>
+const serializeCookie = ({ httpOnly, maxAge, name, path, sameSite, secure, value }) =>
   [
     `${name}=${encodeURIComponent(String(value || ""))}`,
     `Path=${path || "/"}`,
@@ -97,158 +60,95 @@ const serializePendingLinkCookie = ({
     httpOnly ? "HttpOnly" : "",
     secure ? "Secure" : "",
     `SameSite=${String(sameSite || "lax").toLowerCase() === "strict" ? "Strict" : "Lax"}`,
-  ]
-    .filter(Boolean)
-    .join("; ");
+  ].filter(Boolean).join("; ");
 
 export const createPendingDiscordLinkCookie = ({
-  env = process.env,
-  flow = "referral",
-  intentId,
-  now = Date.now(),
-  provider = "discord",
-  userId,
+  env = process.env, flow = "referral", intentId, now = Date.now(), provider = "discord", userId,
 } = {}) => {
-  const normalizedFlow = normalizePendingLinkFlow(flow);
+  const normalizedFlow = normalizeFlow(flow);
   const normalizedProvider = normalizePendingLinkProvider(provider);
   const normalizedUserId = String(userId || "").trim();
   const normalizedIntentId = String(intentId || "").trim();
-  if (!normalizedUserId || !normalizedIntentId) {
-    throw new Error("Pending social link identity is incomplete.");
-  }
+  if (!normalizedUserId || !normalizedIntentId) throw new Error("Pending social link identity is incomplete.");
   const issuedAt = Math.floor(now / 1000);
-  const payload = Buffer.from(
-    JSON.stringify({
-      exp: issuedAt + PENDING_DISCORD_LINK_MAX_AGE_SECONDS,
-      flow: normalizedFlow,
-      iat: issuedAt,
-      intentId: normalizedIntentId,
-      provider: normalizedProvider,
-      userId: normalizedUserId,
-      v: 2,
-    })
-  ).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({
+    exp: issuedAt + PENDING_DISCORD_LINK_MAX_AGE_SECONDS,
+    flow: normalizedFlow,
+    iat: issuedAt,
+    intentId: normalizedIntentId,
+    provider: normalizedProvider,
+    userId: normalizedUserId,
+    v: 2,
+  })).toString("base64url");
   return {
     name: pendingLinkCookieName(normalizedFlow, normalizedProvider),
     value: `${payload}.${signPendingLink(payload, env, normalizedFlow)}`,
-    ...pendingLinkCookieOptions(env),
+    ...cookieOptions(env),
   };
 };
 
-export const clearPendingDiscordLinkCookie = ({
-  env = process.env,
-  flow = "referral",
-  provider = "discord",
-} = {}) => ({
+export const clearPendingDiscordLinkCookie = ({ env = process.env, flow = "referral", provider = "discord" } = {}) => ({
   name: pendingLinkCookieName(flow, provider),
   value: "",
-  ...pendingLinkCookieOptions(env),
+  ...cookieOptions(env),
   maxAge: 0,
 });
 
 export const appendPendingDiscordLinkCookie = (res, cookie) => {
-  const serialized = serializePendingLinkCookie(cookie);
+  const serialized = serializeCookie(cookie);
   const existing = res.getHeader?.("Set-Cookie");
-  res.setHeader(
-    "Set-Cookie",
-    existing
-      ? Array.isArray(existing)
-        ? [...existing, serialized]
-        : [existing, serialized]
-      : serialized
-  );
+  res.setHeader("Set-Cookie", existing ? (Array.isArray(existing) ? [...existing, serialized] : [existing, serialized]) : serialized);
 };
 
 export const readPendingDiscordLink = ({
-  env = process.env,
-  flow = "referral",
-  now = Date.now(),
-  provider = "discord",
-  request,
+  env = process.env, flow = "referral", now = Date.now(), provider = "discord", request,
 } = {}) => {
-  const normalizedFlow = normalizePendingLinkFlow(flow);
+  const normalizedFlow = normalizeFlow(flow);
   const normalizedProvider = normalizePendingLinkProvider(provider);
-  const token = readRequestCookie(
-    request,
-    pendingLinkCookieName(normalizedFlow, normalizedProvider)
-  );
+  const token = readRequestCookie(request, pendingLinkCookieName(normalizedFlow, normalizedProvider));
   const [payload, signature, extra] = String(token || "").split(".");
-  if (!payload || !signature || extra) return null;
-  if (!safeEqual(signature, signPendingLink(payload, env, normalizedFlow))) {
-    return null;
-  }
+  if (!payload || !signature || extra || !safeEqual(signature, signPendingLink(payload, env, normalizedFlow))) return null;
   try {
     const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
     const currentTime = Math.floor(now / 1000);
     const validVersion =
       (parsed?.v === 2 && parsed.flow === normalizedFlow) ||
       (parsed?.v === 1 && normalizedFlow === "referral" && !parsed.flow);
-    // Legacy v2 proofs without a provider are Discord-only. New proofs must name
-    // the requested provider to prevent cross-provider reuse.
-    const proofProvider = parsed?.provider
-      ? normalizePendingLinkProvider(parsed.provider)
-      : "discord";
+    const proofProvider = parsed?.provider ? normalizePendingLinkProvider(parsed.provider) : "discord";
     if (
-      !validVersion ||
-      proofProvider !== normalizedProvider ||
-      !parsed.userId ||
-      !parsed.intentId ||
-      Number(parsed.iat) > currentTime + 60 ||
-      Number(parsed.exp) <= currentTime
+      !validVersion || proofProvider !== normalizedProvider || !parsed.userId || !parsed.intentId ||
+      Number(parsed.iat) > currentTime + 60 || Number(parsed.exp) <= currentTime
     ) {
       return null;
     }
-    return {
-      intentId: String(parsed.intentId),
-      provider: proofProvider,
-      userId: String(parsed.userId),
-    };
+    return { intentId: String(parsed.intentId), provider: proofProvider, userId: String(parsed.userId) };
   } catch {
     return null;
   }
 };
 
-// Prefer the requested provider, then inspect other pending proofs. Return the
-// proof's provider so linking uses the identity that actually authenticated.
 export const resolvePendingSocialLink = ({
-  env = process.env,
-  flow = "referral",
-  now = Date.now(),
-  provider = "",
-  request,
+  env = process.env, flow = "referral", now = Date.now(), provider = "", request,
 } = {}) => {
   const preferred = String(provider || "").trim().toLowerCase();
   const order = PENDING_LINK_PROVIDERS.includes(preferred)
     ? [preferred, ...PENDING_LINK_PROVIDERS.filter((entry) => entry !== preferred)]
     : PENDING_LINK_PROVIDERS;
   for (const candidate of order) {
-    const pendingLink = readPendingDiscordLink({
-      env,
-      flow,
-      now,
-      provider: candidate,
-      request,
-    });
+    const pendingLink = readPendingDiscordLink({ env, flow, now, provider: candidate, request });
     if (pendingLink) return pendingLink;
   }
   return null;
 };
 
+const providersForUser = (user) =>
+  new Set((user?.identities || []).map((id) => String(id?.provider || "").trim().toLowerCase()).filter(Boolean));
+
 export const resolvePendingDiscordUser = async ({
-  adminClient = createSupabaseAdminClient(),
-  env = process.env,
-  flow = "referral",
-  now = Date.now(),
-  provider = "discord",
-  request,
+  adminClient = createSupabaseAdminClient(), env = process.env, flow = "referral",
+  now = Date.now(), provider = "discord", request,
 } = {}) => {
-  const pendingLink = resolvePendingSocialLink({
-    env,
-    flow,
-    now,
-    provider,
-    request,
-  });
+  const pendingLink = resolvePendingSocialLink({ env, flow, now, provider, request });
   if (!pendingLink) return null;
   const result = await adminClient.auth.admin.getUserById(pendingLink.userId);
   if (result.error) throw result.error;
@@ -256,194 +156,87 @@ export const resolvePendingDiscordUser = async ({
   return providersForUser(user).has(pendingLink.provider) ? user : null;
 };
 
-const sha256 = (value) =>
-  crypto.createHash("sha256").update(String(value || "")).digest("hex");
-
-const providersForUser = (user) =>
-  new Set(
-    (user?.identities || [])
-      .map((identity) => String(identity?.provider || "").trim().toLowerCase())
-      .filter(Boolean)
-  );
-
-const hasReferralAccount = (account) =>
-  (account?.roles || []).includes("creator") ||
-  Boolean(account?.creator_legacy_sanity_id);
-
+const hasReferralAccount = (account) => (account?.roles || []).includes("creator") || Boolean(account?.creator_legacy_sanity_id);
 const hasTourneyAccount = (account) =>
-  (account?.roles || []).some((role) => String(role).startsWith("tourney_")) ||
-  Boolean(account?.tourney_legacy_player_id);
-
-// Refuse same-domain account collisions to avoid merging accounts. An identity
-// owned by the other domain is eligible for a cross-domain link.
-const hasDomainAccount = (account, accountScope = "referral") =>
-  accountScope === "tourney"
-    ? hasTourneyAccount(account)
-    : hasReferralAccount(account);
-
-const hasOtherDomainAccount = (account, accountScope = "referral") =>
-  accountScope === "tourney"
-    ? hasReferralAccount(account)
-    : hasTourneyAccount(account);
-
+  (account?.roles || []).some((role) => String(role).startsWith("tourney_")) || Boolean(account?.tourney_legacy_player_id);
+const hasDomainAccount = (account, scope = "referral") => (scope === "tourney" ? hasTourneyAccount(account) : hasReferralAccount(account));
+const hasOtherDomainAccount = (account, scope = "referral") => (scope === "tourney" ? hasReferralAccount(account) : hasTourneyAccount(account));
 const socialIdentityOf = (user, provider = "discord") =>
-  (user?.identities || []).find(
-    (identity) =>
-      String(identity?.provider || "").trim().toLowerCase() ===
-      normalizePendingLinkProvider(provider)
-  ) || null;
+  (user?.identities || []).find((id) => String(id?.provider || "").trim().toLowerCase() === normalizePendingLinkProvider(provider)) || null;
 
-const isActivePrimaryAccount = (account, accountScope) => {
+const isActivePrimaryAccount = (account, scope) => {
   if (!account?.principal_id || account?.status === "deleted") return false;
-  if (accountScope === "tourney") {
-    return (
-      (account.roles || []).some((role) => String(role).startsWith("tourney_")) &&
-      account.tourney_active !== false &&
-      Boolean(account.tourney_username)
-    );
+  if (scope === "tourney") {
+    return (account.roles || []).some((r) => String(r).startsWith("tourney_")) && account.tourney_active !== false && Boolean(account.tourney_username);
   }
-  return (
-    (account.roles || []).includes("creator") &&
-    account.creator_active !== false
-  );
+  return (account.roles || []).includes("creator") && account.creator_active !== false;
 };
 
 export const linkPendingDiscordIdentity = async ({
-  accountScope = "referral",
-  adminClient = createSupabaseAdminClient(),
-  pendingUser,
-  primaryAccount,
-  primaryUserId,
-  provider = "discord",
-  resolveAccount = resolveSupabaseAccountByUserId,
+  accountScope = "referral", adminClient = createSupabaseAdminClient(), pendingUser,
+  primaryAccount, primaryUserId, provider = "discord", resolveAccount = resolveSupabaseAccountByUserId,
 } = {}) => {
-  const normalizedAccountScope =
-    String(accountScope || "").trim().toLowerCase() === "tourney"
-      ? "tourney"
-      : "referral";
+  const scope = normalizeFlow(accountScope);
   const normalizedProvider = normalizePendingLinkProvider(provider);
   const pendingUserId = String(pendingUser?.id || "").trim();
   const targetUserId = String(primaryUserId || "").trim();
-  if (
-    !pendingUserId ||
-    !targetUserId ||
-    !providersForUser(pendingUser).has(normalizedProvider)
-  ) {
+  if (!pendingUserId || !targetUserId || !providersForUser(pendingUser).has(normalizedProvider)) {
     return { linked: false, reason: "discord_session_missing" };
   }
   if (pendingUserId === targetUserId) {
-    return {
-      linked: true,
-      account: primaryAccount,
-      alreadyLinked: true,
-      provider: normalizedProvider,
-    };
+    return { linked: true, account: primaryAccount, alreadyLinked: true, provider: normalizedProvider };
   }
-
   const [pendingAccount, resolvedPrimaryAccount] = await Promise.all([
     resolveAccount({ userId: pendingUserId, adminClient }),
-    primaryAccount
-      ? Promise.resolve(primaryAccount)
-      : resolveAccount({ userId: targetUserId, adminClient }),
+    primaryAccount ? Promise.resolve(primaryAccount) : resolveAccount({ userId: targetUserId, adminClient }),
   ]);
-  if (
-    !isActivePrimaryAccount(resolvedPrimaryAccount, normalizedAccountScope)
-  ) {
-    return {
-      linked: false,
-      reason:
-        normalizedAccountScope === "tourney"
-          ? "tourney_account_missing"
-          : "creator_account_missing",
-    };
+  if (!isActivePrimaryAccount(resolvedPrimaryAccount, scope)) {
+    return { linked: false, reason: scope === "tourney" ? "tourney_account_missing" : "creator_account_missing" };
   }
   if (pendingAccount?.principal_id === resolvedPrimaryAccount.principal_id) {
-    return {
-      linked: true,
-      account: resolvedPrimaryAccount,
-      alreadyLinked: true,
-      provider: normalizedProvider,
-    };
+    return { linked: true, account: resolvedPrimaryAccount, alreadyLinked: true, provider: normalizedProvider };
   }
-  if (
-    !pendingAccount?.principal_id ||
-    hasDomainAccount(pendingAccount, normalizedAccountScope)
-  ) {
+  if (!pendingAccount?.principal_id || hasDomainAccount(pendingAccount, scope)) {
     return { linked: false, reason: "discord_account_not_linkable" };
   }
-
-  // Supabase allows one auth.identities row per provider account. Project a link
-  // into the requested domain without merging or soft-deleting either principal;
-  // this supports both referral-to-tourney and tourney-to-referral linking.
-  if (hasOtherDomainAccount(pendingAccount, normalizedAccountScope)) {
+  if (hasOtherDomainAccount(pendingAccount, scope)) {
     const identity = socialIdentityOf(pendingUser, normalizedProvider);
-    const providerSubject = String(
-      identity?.provider_id || identity?.id || ""
-    ).trim();
-    if (!providerSubject) {
-      return { linked: false, reason: "discord_session_missing" };
-    }
+    const providerSubject = String(identity?.provider_id || identity?.id || "").trim();
+    if (!providerSubject) return { linked: false, reason: "discord_session_missing" };
     const projected = await adminClient.rpc("roo_link_domain_social_identity", {
       p_principal_id: resolvedPrimaryAccount.principal_id,
-      p_domain: normalizedAccountScope,
+      p_domain: scope,
       p_provider: normalizedProvider,
       p_provider_subject: providerSubject,
-      p_provider_email:
-        String(identity?.identity_data?.email || pendingUser?.email || "")
-          .trim()
-          .toLowerCase() || null,
+      p_provider_email: String(identity?.identity_data?.email || pendingUser?.email || "").trim().toLowerCase() || null,
       p_metadata: identity?.identity_data || {},
     });
     if (projected.error) {
-      throw Object.assign(new Error("Discord account could not be linked."), {
-        code: projected.error.code || "DISCORD_LINK_FAILED",
-      });
+      throw Object.assign(new Error("Discord account could not be linked."), { code: projected.error.code || "DISCORD_LINK_FAILED" });
     }
     if (projected.data?.linked === false) {
-      return {
-        linked: false,
-        reason: String(projected.data.reason || "discord_account_not_linkable"),
-      };
+      return { linked: false, reason: String(projected.data.reason || "discord_account_not_linkable") };
     }
-    return {
-      linked: true,
-      account: resolvedPrimaryAccount,
-      crossDomain: true,
-      provider: normalizedProvider,
-      providerSubject,
-    };
+    return { linked: true, account: resolvedPrimaryAccount, crossDomain: true, provider: normalizedProvider, providerSubject };
   }
 
   const primaryGrant = crypto.randomBytes(32).toString("base64url");
   const secondaryGrant = crypto.randomBytes(32).toString("base64url");
   const [primaryProof, secondaryProof] = await Promise.all([
-    adminClient.rpc("roo_create_reauth_grant", {
-      p_user_id: targetUserId,
-      p_token_hash: sha256(primaryGrant),
-      p_purpose: "merge_account",
-      p_provider: null,
-    }),
-    adminClient.rpc("roo_create_reauth_grant", {
-      p_user_id: pendingUserId,
-      p_token_hash: sha256(secondaryGrant),
-      p_purpose: "merge_account",
-      p_provider: null,
-    }),
+    adminClient.rpc("roo_create_reauth_grant", { p_user_id: targetUserId, p_token_hash: sha256(primaryGrant), p_purpose: "merge_account", p_provider: null }),
+    adminClient.rpc("roo_create_reauth_grant", { p_user_id: pendingUserId, p_token_hash: sha256(secondaryGrant), p_purpose: "merge_account", p_provider: null }),
   ]);
   if (primaryProof.error || secondaryProof.error) {
     throw Object.assign(new Error("Discord account proofs could not be created."), {
       code: primaryProof.error?.code || secondaryProof.error?.code || "DISCORD_LINK_FAILED",
     });
   }
-
   const merged = await adminClient.rpc("roo_merge_account_principals", {
     p_primary_grant_hash: sha256(primaryGrant),
     p_secondary_grant_hash: sha256(secondaryGrant),
   });
   if (merged.error || !merged.data) {
-    throw Object.assign(new Error("Discord account could not be linked."), {
-      code: merged.error?.code || "DISCORD_LINK_FAILED",
-    });
+    throw Object.assign(new Error("Discord account could not be linked."), { code: merged.error?.code || "DISCORD_LINK_FAILED" });
   }
   return { linked: true, account: merged.data, provider: normalizedProvider };
 };

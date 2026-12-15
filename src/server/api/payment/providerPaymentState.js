@@ -3,67 +3,49 @@ import { inspectDodoCheckout } from "./dodoProvider.js";
 import { getPaymentRecordById, PAYMENT_RECORD_TYPE } from "./paymentRecord.js";
 import { hasVerifiedReversal } from "./paymentRecoveryState.js";
 
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 const PROVIDER_STATE_STAGE = { succeeded: 1, refunded: 2, disputed: 2 };
-const OWNER_REVIEW_STATE_CHECK_MS = 60 * 60 * 1000;
 const OWNER_REVIEW_BATCH_SIZE = 20;
 const SUCCEEDED_RESERVED_SLOTS = 4;
-const DUE_AGE_TIERS_MS = [16, 8, 4, 2, 1].map((hours) => hours * 60 * 60 * 1000);
-const CLEANUP_DELAY_MS = 24 * 60 * 60 * 1000;
-const MONEY_ARRIVED_CHECK_MS = 24 * 60 * 60 * 1000;
+const DUE_AGE_TIERS_MS = [16, 8, 4, 2, 1].map((hours) => hours * HOUR_MS);
 const NEVER_AGAIN = "9999-12-31T23:59:59.999Z";
 const REVERSED_PROVIDER_STATES = new Set(["refunded", "disputed"]);
 const MISMATCH_REASONS = new Set(["dodo_session_mismatch", "dodo_payment_binding_mismatch"]);
+const TERMINAL_UNPAID_STATES = new Set(["failed", "cancelled"]);
 const MONEY_ARRIVED_STATUSES = new Set([
-  "captured_client",
-  "captured_webhook",
-  "verified_server",
-  "finalizing",
-  "booked",
-  "email_partial",
+  "captured_client", "captured_webhook", "verified_server", "finalizing", "booked", "email_partial",
 ]);
 const UNCONFIRMED_PROVIDER_STATE = "unknown";
 const UNCONFIRMED_PROVIDER_STATES = [
-  UNCONFIRMED_PROVIDER_STATE,
-  "processing",
-  "requires_payment_method",
-  "requires_customer_action",
-  "requires_merchant_action",
-  "requires_confirmation",
-  "requires_capture",
-  "partially_captured",
-  "partially_captured_and_capturable",
+  UNCONFIRMED_PROVIDER_STATE, "processing", "requires_payment_method", "requires_customer_action",
+  "requires_merchant_action", "requires_confirmation", "requires_capture",
+  "partially_captured", "partially_captured_and_capturable",
 ];
 
+const lower = (value) => String(value || "").trim().toLowerCase();
 const stageOf = (state) => PROVIDER_STATE_STAGE[String(state || "").trim()] || 0;
-
-const isConflictError = (error) =>
-  Number(error?.statusCode || error?.status || 0) === 409;
-
+const isConflictError = (error) => Number(error?.statusCode || error?.status || 0) === 409;
 const hasBooking = (record) => Boolean(String(record?.bookingId || "").trim());
 
-const TERMINAL_UNPAID_STATES = new Set(["failed", "cancelled"]);
-
 const providerStateChange = (current, next, { allowTerminal = false } = {}) => {
-  const state = String(next || "").trim().toLowerCase();
-  const cur = String(current || "").trim().toLowerCase();
+  const state = lower(next);
+  const cur = lower(current);
   if (!state) return {};
   if (TERMINAL_UNPAID_STATES.has(state) && allowTerminal !== true) return {};
   if (state === "requires_payment_method" && TERMINAL_UNPAID_STATES.has(cur)) return {};
   if (stageOf(state) < stageOf(cur)) return {};
-  if (state === cur) return { providerStateCheckedAt: new Date().toISOString() };
-  return { providerPaymentState: state, providerStateCheckedAt: new Date().toISOString() };
+  const checkedAt = new Date().toISOString();
+  return state === cur ? { providerStateCheckedAt: checkedAt } : { providerPaymentState: state, providerStateCheckedAt: checkedAt };
 };
-
-const stopsReconcile = (values) =>
-  values.providerRecoveryTerminal === true || values.reconciliationRecoveryTerminal === true;
 
 export const observedProviderState = (record, observed, options = {}) =>
   hasBooking(record) ? {} : providerStateChange(record?.providerPaymentState, observed, options);
 
 export const unconfirmedProviderState = (record, values) => {
   const next = { ...record, ...values };
-  const recorded = String(next.providerPaymentState || "").trim();
-  if (!stopsReconcile(values) || next.provider !== "dodo" || hasBooking(next) || recorded) return {};
+  const stopsReconcile = values.providerRecoveryTerminal === true || values.reconciliationRecoveryTerminal === true;
+  if (!stopsReconcile || next.provider !== "dodo" || hasBooking(next) || String(next.providerPaymentState || "").trim()) return {};
   return { providerPaymentState: UNCONFIRMED_PROVIDER_STATE, providerStateCheckedAt: new Date().toISOString() };
 };
 
@@ -85,25 +67,21 @@ export const recordProviderPaymentState = async ({ client, record, providerPayme
 const moneyArrived = (record) => {
   if (hasVerifiedReversal(record)) return false;
   const state = String(record.providerPaymentState || "").trim();
-  if (REVERSED_PROVIDER_STATES.has(state)) return true;
   return (
+    REVERSED_PROVIDER_STATES.has(state) ||
     state === "succeeded" ||
     record.verificationState === "server_verified" ||
-    MONEY_ARRIVED_STATUSES.has(String(record.status || "").trim().toLowerCase())
+    MONEY_ARRIVED_STATUSES.has(lower(record.status))
   );
-};
-
-const withinCleanupWindow = (record) => {
-  const expiresAt = Date.parse(record.holdSnapshot?.slotHoldExpiresAt || record.sessionExpiresAt || "");
-  return Number.isFinite(expiresAt) && Date.now() <= expiresAt + CLEANUP_DELAY_MS + OWNER_REVIEW_STATE_CHECK_MS;
 };
 
 const nextCheckAt = (record) => {
   if (hasBooking(record) || hasVerifiedReversal(record)) return NEVER_AGAIN;
-  if (moneyArrived(record)) {
-    return new Date(Date.now() + MONEY_ARRIVED_CHECK_MS - OWNER_REVIEW_STATE_CHECK_MS).toISOString();
-  }
-  return withinCleanupWindow(record) ? new Date().toISOString() : NEVER_AGAIN;
+  if (moneyArrived(record)) return new Date(Date.now() + DAY_MS - HOUR_MS).toISOString();
+  const expiresAt = Date.parse(record.holdSnapshot?.slotHoldExpiresAt || record.sessionExpiresAt || "");
+  return Number.isFinite(expiresAt) && Date.now() <= expiresAt + DAY_MS + HOUR_MS
+    ? new Date().toISOString()
+    : NEVER_AGAIN;
 };
 
 const recordsCheckedBetween = async (client, states, limit, { before, after }) => {
@@ -116,7 +94,7 @@ const recordsCheckedBetween = async (client, states, limit, { before, after }) =
 };
 
 const legacyUnverifiedReversals = async (client, limit) => {
-  const dueBefore = new Date(Date.now() - OWNER_REVIEW_STATE_CHECK_MS).toISOString();
+  const dueBefore = new Date(Date.now() - HOUR_MS).toISOString();
   const records = await client.fetch(
     `*[_type == $type && provider == $provider
       && providerPaymentState in ["refunded", "disputed"]
@@ -144,11 +122,7 @@ const dueRecords = async (client, states, limit) => {
 
 const selectOwnerReviewBatch = async (client, runId) => {
   if (typeof client?.fetchOwnerReviewDodoDocuments === "function") {
-    const rows = await client.fetchOwnerReviewDodoDocuments({
-      runId,
-      now: new Date().toISOString(),
-      limit: OWNER_REVIEW_BATCH_SIZE,
-    });
+    const rows = await client.fetchOwnerReviewDodoDocuments({ runId, now: new Date().toISOString(), limit: OWNER_REVIEW_BATCH_SIZE });
     return Array.isArray(rows) ? rows : [];
   }
   const succeeded = await dueRecords(client, ["succeeded"], SUCCEEDED_RESERVED_SLOTS);
@@ -167,8 +141,8 @@ const selectOwnerReviewBatch = async (client, runId) => {
 };
 
 const evaluateOwnerReviewUpdate = (record, inspection) => {
-  const cur = String(record.providerPaymentState || "").trim().toLowerCase();
-  const legacyUnverified = REVERSED_PROVIDER_STATES.has(cur) && record.providerReversalVerified !== true;
+  const legacyUnverified = REVERSED_PROVIDER_STATES.has(lower(record.providerPaymentState)) && record.providerReversalVerified !== true;
+  const unverifiedPatch = legacyUnverified ? { providerReversalVerified: false } : {};
   if (inspection.retryable === false && MISMATCH_REASONS.has(inspection.reason)) {
     return {
       conclusive: true,
@@ -183,15 +157,13 @@ const evaluateOwnerReviewUpdate = (record, inspection) => {
     };
   }
   if (inspection.state === "disabled" || inspection.retryable === true || inspection.coreValidated !== true) {
-    if (legacyUnverified) return { conclusive: false, updates: { providerReversalVerified: false } };
+    if (legacyUnverified) return { conclusive: false, updates: unverifiedPatch };
     if (inspection.providerPaymentState === "succeeded") {
       return { conclusive: false, updates: { ...providerStateChange(record.providerPaymentState, "succeeded"), providerReversalVerified: false } };
     }
     return { conclusive: false, updates: {} };
   }
-  if (inspection.noPaymentId === true) {
-    return { conclusive: true, updates: legacyUnverified ? { providerReversalVerified: false } : {} };
-  }
+  if (inspection.noPaymentId === true) return { conclusive: true, updates: unverifiedPatch };
   if (inspection.normalizedStatus === "succeeded") {
     if (inspection.reversalValidated === true && inspection.providerReversalVerified === true && REVERSED_PROVIDER_STATES.has(inspection.settledState)) {
       return { conclusive: true, updates: { providerPaymentState: inspection.settledState, providerReversalVerified: true } };
@@ -199,9 +171,12 @@ const evaluateOwnerReviewUpdate = (record, inspection) => {
     return { conclusive: true, updates: { providerPaymentState: "succeeded", providerReversalVerified: false } };
   }
   if (inspection.recognizedStatus === true) {
-    return { conclusive: true, updates: legacyUnverified ? { providerReversalVerified: false } : providerStateChange(record.providerPaymentState, inspection.normalizedStatus, { allowTerminal: true }) };
+    return {
+      conclusive: true,
+      updates: legacyUnverified ? unverifiedPatch : providerStateChange(record.providerPaymentState, inspection.normalizedStatus, { allowTerminal: true }),
+    };
   }
-  return { conclusive: false, updates: legacyUnverified ? { providerReversalVerified: false } : {} };
+  return { conclusive: false, updates: unverifiedPatch };
 };
 
 export const refreshOwnerReviewDodoStates = async ({ client, patchRecord, runId = null }) => {
@@ -223,11 +198,10 @@ export const refreshOwnerReviewDodoStates = async ({ client, patchRecord, runId 
       }
       const decision = evaluateOwnerReviewUpdate(record, await inspectDodoCheckout({ record }));
       conclusive = decision.conclusive;
-      const next = { ...record, ...decision.updates };
       await patchRecord({
         client,
         record,
-        set: { ...decision.updates, providerStateCheckedAt: decision.forceNeverAgain ? NEVER_AGAIN : nextCheckAt(next) },
+        set: { ...decision.updates, providerStateCheckedAt: decision.forceNeverAgain ? NEVER_AGAIN : nextCheckAt({ ...record, ...decision.updates }) },
       });
       checked += 1;
     } catch (error) {

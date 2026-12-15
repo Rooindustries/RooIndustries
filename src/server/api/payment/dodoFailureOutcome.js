@@ -1,7 +1,6 @@
 import crypto from "crypto";
 import { issueHoldToken } from "../../booking/holdToken.js";
 import envValue from "../../supabase/envValue.cjs";
-const { resolveStoreBackend } = envValue;
 import {
   escalateDodoMismatchToOwnerReview,
   escalateExhaustedCleanupToOwnerReview,
@@ -45,10 +44,18 @@ import {
   PAYMENT_UPGRADE_LOCK_TYPE,
 } from "./paymentRecord.js";
 
+const { resolveStoreBackend } = envValue;
 const MAX_DODO_HOLD_RETRIES = 3;
+const ACTIVE_GATE1_STATUSES = [
+  PAYMENT_STATUS_NEEDS_RECOVERY,
+  "finalizing",
+  "captured_client",
+  "captured_webhook",
+  "verified_server",
+];
 
-const isValidHoldRetentionWindow = (holdDoc) =>
-  Boolean(holdDoc?._id && isFutureIso(holdDoc.expiresAt));
+const lower = (value) => String(value || "").trim().toLowerCase();
+const isValidHoldRetentionWindow = (holdDoc) => Boolean(holdDoc?._id && isFutureIso(holdDoc.expiresAt));
 
 const makeResponse = (ok, httpStatus, paymentRecord, buildPublicStatusBody, includeRefreshedHold, reason) => ({
   ok,
@@ -58,12 +65,19 @@ const makeResponse = (ok, httpStatus, paymentRecord, buildPublicStatusBody, incl
   response: buildPublicStatusBody(paymentRecord, { includeRefreshedHold }),
 });
 
-const isActiveGate1Recovery = (current) => {
-  const status = String(current?.status || "").trim().toLowerCase();
-  return (
-    !isManualReviewRequired(current) &&
-    [PAYMENT_STATUS_NEEDS_RECOVERY, "finalizing", "captured_client", "captured_webhook", "verified_server"].includes(status)
-  );
+const isActiveGate1Recovery = (current) =>
+  !isManualReviewRequired(current) && ACTIVE_GATE1_STATUSES.includes(lower(current?.status));
+
+const guardLockedOrCaptured = async ({ client, current, patchRecord, buildPublicStatusBody, includeRefreshedHold }) => {
+  if (isLockedOrSettled(current)) {
+    return makeResponse(true, 200, current, buildPublicStatusBody, includeRefreshedHold);
+  }
+  if (!hasKnownCaptureRecord(current)) return null;
+  if (isActiveGate1Recovery(current)) {
+    return makeResponse(true, 200, current, buildPublicStatusBody, includeRefreshedHold);
+  }
+  const retained = await holdCapturedReleaseForReview({ client, record: current, patchRecord });
+  return makeResponse(false, 202, retained, buildPublicStatusBody, includeRefreshedHold, "captured_payment_release_requires_review");
 };
 
 const stageCleanupFailure = async (args) => {
@@ -73,29 +87,19 @@ const stageCleanupFailure = async (args) => {
     failureFields, freshLiveTerminal = false,
   } = args;
   const current = (await getPaymentRecordById(client, record._id)) || record;
-  if (isLockedOrSettled(current)) {
+  const blocked = await guardLockedOrCaptured({ client, current, patchRecord, buildPublicStatusBody, includeRefreshedHold });
+  if (blocked) return blocked;
+  if (lower(current.status) === targetStatus && !isCleanupPending(current) && current.resourceReleasePending !== true) {
     return makeResponse(true, 200, current, buildPublicStatusBody, includeRefreshedHold);
   }
-  if (hasKnownCaptureRecord(current)) {
-    if (isActiveGate1Recovery(current)) {
-      return makeResponse(true, 200, current, buildPublicStatusBody, includeRefreshedHold);
-    }
-    const retained = await holdCapturedReleaseForReview({ client, record: current, patchRecord });
-    return makeResponse(false, 202, retained, buildPublicStatusBody, includeRefreshedHold, "captured_payment_release_requires_review");
-  }
-  const completedStatus = String(current.status || "").trim().toLowerCase();
-  if (completedStatus === targetStatus && !isCleanupPending(current) && current.resourceReleasePending !== true) {
-    return makeResponse(true, 200, current, buildPublicStatusBody, includeRefreshedHold);
-  }
-  const storedState = String(current.providerPaymentState || "").trim().toLowerCase();
+  const storedState = lower(current.providerPaymentState);
   const revisionUnchanged = !record?._rev || current._rev === record._rev;
   const partialCaptured = PARTIAL_CAPTURE_DODO_STATES.includes(storedState);
   const effectiveFreshLiveTerminal = freshLiveTerminal && revisionUnchanged && !partialCaptured;
   if (partialCaptured || (!effectiveFreshLiveTerminal && ALL_PENDING_AND_PARTIAL_DODO_STATES.has(storedState))) {
     const vetoed = await vetoDodoPendingCleanup({
       client, record: current, observedState: storedState, providerPaymentId, targetStatus, source,
-      reason: partialCaptured
-        ? "dodo_partial_capture_requires_recovery" : "dodo_payment_still_live",
+      reason: partialCaptured ? "dodo_partial_capture_requires_recovery" : "dodo_payment_still_live",
       patchRecord,
     });
     return makeResponse(vetoed.ok, vetoed.httpStatus, vetoed.paymentRecord, buildPublicStatusBody, includeRefreshedHold, vetoed.reason);
@@ -150,12 +154,8 @@ const buildHoldOutcome = ({ isCancel, isUpgrade, holdDoc, holdOwned, current, fa
     });
     return {
       holdPatch: {
-        phase: "active",
-        holdNonce,
-        paymentRecordId: "",
-        paymentProvider: "",
-        expiresAt: preservedExpiresAt,
-        paymentFailureCount: nextCount,
+        phase: "active", holdNonce, paymentRecordId: "", paymentProvider: "",
+        expiresAt: preservedExpiresAt, paymentFailureCount: nextCount,
       },
       outcomeMeta: {
         ...failureFields,
@@ -182,29 +182,27 @@ const commitDodoTerminalOutcome = async ({
   mode, client, record, payment = null, source = "reconcile", reason = "",
   prepareCouponRelease = null, appendCouponRelease = null, loadCouponReservationHandlers = null,
   patchRecord, getNextPaymentRecoveryAt, buildPublicStatusBody, includeRefreshedHold = false,
-  allowStoredTerminalRelease = false, allowUnattemptedRelease = false, deadlinePinnedRev = "", deadlinePinnedCheckedAt = "", closeWatchOnCommit = false,
+  allowStoredTerminalRelease = false, allowUnattemptedRelease = false, deadlinePinnedRev = "",
+  deadlinePinnedCheckedAt = "", closeWatchOnCommit = false,
 }) => {
   const isCancel = mode === "cancelled";
   const targetStatus = isCancel ? PAYMENT_STATUS_ABANDONED : PAYMENT_STATUS_FAILED;
   const outcomeReason = reason || (isCancel ? "dodo_payment_cancelled" : "dodo_payment_failed");
-  const liveState = String(payment?.status || "").trim().toLowerCase();
-  const liveTerminalValid = Boolean(payment) && (isCancel ? liveState === "cancelled" : liveState === "failed") && !PARTIAL_CAPTURE_DODO_STATES.includes(liveState);
+  const liveState = lower(payment?.status);
+  const liveTerminalValid = Boolean(payment) && (isCancel ? liveState === "cancelled" : liveState === "failed") &&
+    !PARTIAL_CAPTURE_DODO_STATES.includes(liveState);
   const cleanId = String(payment?.payment_id || "").trim();
   const maxAttempts = deadlinePinnedRev ? 1 : 5;
 
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const current = (await getPaymentRecordById(client, record._id)) || record;
-    const status = String(current.status || "").trim().toLowerCase();
-    const storedState = String(current.providerPaymentState || "").trim().toLowerCase();
+    const status = lower(current.status);
+    const storedState = lower(current.providerPaymentState);
     if (deadlinePinnedRev && (current._rev !== deadlinePinnedRev || String(current.providerStateCheckedAt || "") !== String(deadlinePinnedCheckedAt || ""))) {
       return makeResponse(false, 202, current, buildPublicStatusBody, includeRefreshedHold, "payment_record_changed");
     }
-    if (isLockedOrSettled(current)) return makeResponse(true, 200, current, buildPublicStatusBody, includeRefreshedHold);
-    if (hasKnownCaptureRecord(current)) {
-      if (isActiveGate1Recovery(current)) return makeResponse(true, 200, current, buildPublicStatusBody, includeRefreshedHold);
-      const retained = await holdCapturedReleaseForReview({ client, record: current, patchRecord });
-      return makeResponse(false, 202, retained, buildPublicStatusBody, includeRefreshedHold, "captured_payment_release_requires_review");
-    }
+    const blocked = await guardLockedOrCaptured({ client, current, patchRecord, buildPublicStatusBody, includeRefreshedHold });
+    if (blocked) return blocked;
     const freshRevisionMatchedTerminal =
       liveTerminalValid && (!deadlinePinnedRev || (current._rev === deadlinePinnedRev && String(current.providerStateCheckedAt || "") === String(deadlinePinnedCheckedAt || "")));
     const partialCaptured = PARTIAL_CAPTURE_DODO_STATES.includes(storedState) || PARTIAL_CAPTURE_DODO_STATES.includes(liveState);
@@ -255,8 +253,7 @@ const commitDodoTerminalOutcome = async ({
       } catch {
         return stageCleanupFailure(stageArgs);
       }
-      const rStatus = String(couponReleasePlan?.redemption?.status || "").trim().toLowerCase();
-      if (rStatus === "consumed" || rStatus === "refunded") {
+      if (["consumed", "refunded"].includes(lower(couponReleasePlan?.redemption?.status))) {
         return makeResponse(true, 200, current, buildPublicStatusBody, includeRefreshedHold);
       }
     }
@@ -289,8 +286,7 @@ const commitDodoTerminalOutcome = async ({
       events: mergePaymentRecordEvents(current.events, buildPaymentRecordEvent({ status: targetStatus, source, reason: outcomeReason })),
     };
 
-    let tx = client.transaction();
-    tx = tx.patch(current._id, (patch) => patch.ifRevisionId(current._rev).set(recordSet));
+    let tx = client.transaction().patch(current._id, (patch) => patch.ifRevisionId(current._rev).set(recordSet));
     if (holdPatch && holdDoc?._id) tx = tx.patch(holdDoc._id, (patch) => patch.ifRevisionId(holdDoc._rev).set(holdPatch));
     if (couponReleasePlan?.redemption?._id && !couponReleasePlan.idempotent) {
       tx = appendCoupon({ transaction: tx, prepared: couponReleasePlan, reason: outcomeReason, releasedAt: now });
@@ -306,10 +302,7 @@ const commitDodoTerminalOutcome = async ({
       }
       return stageCleanupFailure(stageArgs);
     }
-    let committed = { ...current, ...recordSet };
-    try {
-      committed = (await getPaymentRecordById(client, current._id)) || committed;
-    } catch {}
+    const committed = (await getPaymentRecordById(client, current._id).catch(() => null)) || { ...current, ...recordSet };
     return makeResponse(true, 200, committed, buildPublicStatusBody, includeRefreshedHold);
   }
   const latest = (await getPaymentRecordById(client, record._id)) || record;
@@ -329,12 +322,12 @@ export const handleExhaustedCleanupWatchDeadline = async ({
   if (isLockedOrSettled(current) || hasKnownCaptureRecord(current) || hasExplicitOwnerReview(current)) {
     return makeResponse(true, 200, current, buildPublicStatusBody, false);
   }
-  const storedState = String(current.providerPaymentState || "").trim().toLowerCase();
+  const storedState = lower(current.providerPaymentState);
   if (ALL_PENDING_AND_PARTIAL_DODO_STATES.has(storedState) && !dodoEnabled) {
     const escalated = await escalateExhaustedCleanupToOwnerReview({ client, record: current, source: "reconcile", patchRecord });
     return makeResponse(false, 202, escalated, buildPublicStatusBody, false);
   }
-  const liveStatus = String(inspection?.payment?.status || "").trim().toLowerCase();
+  const liveStatus = lower(inspection?.payment?.status);
   const liveValidTerminal = dodoEnabled && inspection?.coreValidated === true && ["failed", "cancelled"].includes(liveStatus);
   const lookupUnavailable = !dodoEnabled || !inspection || inspection.state === "disabled" || (inspection.state === "unavailable" && inspection.retryable === true);
   const storedSafeTerminal = lookupUnavailable && ["failed", "cancelled"].includes(storedState);
@@ -348,7 +341,7 @@ export const handleExhaustedCleanupWatchDeadline = async ({
   const resolvedMode = liveValidTerminal ? liveStatus : storedState;
   const targetIsCancel = liveValidTerminal
     ? liveStatus === "cancelled"
-    : resolvedMode === "cancelled" || String(current.resourceReleaseTargetStatus || "").trim().toLowerCase() === PAYMENT_STATUS_ABANDONED;
+    : resolvedMode === "cancelled" || lower(current.resourceReleaseTargetStatus) === PAYMENT_STATUS_ABANDONED;
   return commitDodoTerminalOutcome({
     mode: targetIsCancel ? "cancelled" : "failed",
     client, record: current, payment: liveValidTerminal ? inspection.payment : null,
@@ -388,7 +381,7 @@ export const guardDodoCheckoutReuse = async ({
     latestExisting = (await getPaymentRecordById(client, existing._id)) || latestExisting;
     allowCheckoutUrl =
       inspected.state === "unpaid" && !inspected.payment && !inspected.providerPaymentId &&
-      String(latestExisting.status || "").trim().toLowerCase() === PAYMENT_STATUS_STARTED &&
+      lower(latestExisting.status) === PAYMENT_STATUS_STARTED &&
       !hasKnownCaptureRecord(latestExisting) && !hasPreservedOwnerReview(latestExisting) &&
       latestExisting.dodoAttemptObserved !== true && !latestExisting.providerPaymentId && !latestExisting.providerPaymentState &&
       holdStartable;
@@ -422,12 +415,10 @@ export const handleDodoCancelInspection = async ({
   }
   let evidenceConflicted = false;
   const updated = await persistDodoInspectionEvidence({
-    client, record, inspection, patchRecord,
-    stopOnConflict: true,
-    onConflict: () => { evidenceConflicted = true; },
+    client, record, inspection, patchRecord, stopOnConflict: true, onConflict: () => { evidenceConflicted = true; },
   });
-  const liveStatus = String(inspection.payment?.status || "").trim().toLowerCase();
-  const updatedState = String(updated?.providerPaymentState || "").trim().toLowerCase();
+  const liveStatus = lower(inspection.payment?.status);
+  const updatedState = lower(updated?.providerPaymentState);
   if (ACTIVE_OR_PARTIAL_DODO_STATES.includes(liveStatus) || ACTIVE_OR_PARTIAL_DODO_STATES.includes(updatedState)) {
     return {
       handled: true,
@@ -450,7 +441,7 @@ export const handleDodoCancelInspection = async ({
         body: {
           ...outBody,
           ok: outcome.ok,
-          cancelled: String(committedRecord.status || "").trim().toLowerCase() === PAYMENT_STATUS_ABANDONED &&
+          cancelled: lower(committedRecord.status) === PAYMENT_STATUS_ABANDONED &&
             !isCleanupPending(committedRecord) && committedRecord.resourceReleasePending !== true,
         },
       },
@@ -459,8 +450,7 @@ export const handleDodoCancelInspection = async ({
   if (inspection.state === "captured") {
     const refreshed = await refreshDodoPayment({ client, record: updated, payment: inspection.payment, source: "reconcile", includeRefreshedHold: true });
     if (refreshed.httpStatus >= 400 && ["dodo_refund_requires_reconciliation", "dodo_refund_details_pending"].includes(refreshed.body?.code)) {
-      const latest = (await getPaymentRecordById(client, updated._id)) || updated;
-      return { handled: false, record: latest };
+      return { handled: false, record: (await getPaymentRecordById(client, updated._id)) || updated };
     }
     return {
       handled: true,
@@ -476,11 +466,8 @@ export const handleDodoCancelInspection = async ({
       result: {
         httpStatus: 409,
         body: {
-          ok: false,
-          cancelled: false,
-          status: String(updated?.status || status).trim().toLowerCase(),
-          code: "payment_state_changed",
-          error: "Payment state changed before it could be released.",
+          ok: false, cancelled: false, status: lower(updated?.status || status),
+          code: "payment_state_changed", error: "Payment state changed before it could be released.",
         },
       },
     };
