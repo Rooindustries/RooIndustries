@@ -4,27 +4,20 @@
   "private": true,
   "dependencies": {
     "@fontsource-variable/roboto-flex": "^5.2.8",
-    "@neondatabase/serverless": "^1.1.0",
     "@paypal/react-paypal-js": "^8.9.2",
     "@portabletext/react": "^4.0.3",
     "@sentry/nextjs": "^11.7.0",
     "@supabase/ssr": "0.12.0",
     "@supabase/supabase-js": "2.110.2",
-    "@testing-library/dom": "^10.4.1",
-    "@testing-library/jest-dom": "^6.9.1",
-    "@testing-library/react": "^16.3.0",
-    "@testing-library/user-event": "^13.5.0",
     "@vercel/analytics": "^1.6.1",
     "@vercel/blob": "^2.5.0",
     "@vercel/functions": "3.10.4",
     "@vercel/speed-insights": "^1.2.0",
     "bcryptjs": "^3.0.3",
-    "dayjs": "^1.11.19",
     "dodopayments": "2.48.0",
     "dotenv": "^17.2.3",
     "framer-motion": "^12.23.25",
     "groq-js": "1.30.3",
-    "jsonwebtoken": "^9.0.3",
     "lucide-react": "^0.545.0",
     "negotiator": "^0.6.4",
     "next": "15.5.28",
@@ -39,8 +32,7 @@
     "resend": "6.17.2",
     "sharp": "0.35.5",
     "standardwebhooks": "1.0.0",
-    "uuid": "11.1.1",
-    "web-vitals": "^2.1.4"
+    "uuid": "11.1.1"
   },
   "scripts": {
     "predev": "node scripts/generate-sitemap.js && node scripts/generate-robots.js --development",
@@ -51,7 +43,8 @@
     "deploy:rollback": "node scripts/deploy-rollback.mjs",
     "smoke:production": "node scripts/production-smoke.mjs",
     "deploy:gate": "node scripts/production-deploy-gate.mjs",
-    "test": "jest",
+    "test": "npm run lint && npm run test:repository-files && npm run test:contracts && npm run test:lock-orders && npm run check:seo && npm run check:supabase:migrations && npm run test:deploy:rollback",
+    "test:contracts": "node --test tests/static-contracts.test.mjs",
     "test:deploy:rollback": "node --test tests/deploy-rollback.test.mjs",
     "test:monitoring": "node scripts/monitoring-e2e.mjs",
     "test:monitoring:deployments": "node scripts/monitoring-deployment-e2e.mjs",
@@ -130,12 +123,6 @@
     "test:repository-files": "node scripts/check-content-regions.mjs && node scripts/check-prebuilt-pages.mjs",
     "test:nav:switch": "playwright test tests/route-switch-response.spec.js --project=chromium --workers=1"
   },
-  "eslintConfig": {
-    "extends": [
-      "react-app",
-      "react-app/jest"
-    ]
-  },
   "browserslist": {
     "production": [
       ">0.2%",
@@ -149,7 +136,6 @@
     ]
   },
   "devDependencies": {
-    "@lhci/cli": "0.15.1",
     "@playwright/test": "^1.55.0",
     "autoprefixer": "^10.4.21",
     "cross-env": "^7.0.3",
@@ -158,22 +144,17 @@
     "eslint-scope": "8.4.0",
     "espree": "10.4.0",
     "globals": "17.13.0",
-    "jest": "30.3.0",
-    "jest-environment-jsdom": "30.3.0",
     "js-yaml": "4.3.2",
     "markdown-it": "15.0.3",
     "parse5": "7.3.0",
     "postcss": "8.5.23",
-    "tailwindcss": "^3.4.18",
-    "tus-js-client": "^4.3.1"
+    "tailwindcss": "^3.4.18"
   },
   "overrides": {
     "brace-expansion": "1.1.21",
     "cookie": "0.7.2",
-    "follow-redirects": "1.16.0",
     "postcss": "$postcss",
     "picomatch": "2.3.2",
-    "tmp": "0.2.7",
     "uuid": "11.1.1",
     "sharp": "0.35.5"
   }

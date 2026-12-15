@@ -2,12 +2,10 @@ import globals from "globals";
 import reactHooks from "eslint-plugin-react-hooks";
 
 const pageOnly = "A file in tests/fixtures/browser is one function the page runs; the fixtures read it as text.";
-const testFiles = "src/**/__tests__/**";
 
 export default [
   {
     files: ["src/**/*.{js,jsx,mjs,cjs}", "app/**/*.{js,jsx,mjs,cjs}", "middleware.js"],
-    ignores: [testFiles],
     linterOptions: { reportUnusedDisableDirectives: "off" },
     languageOptions: {
       ecmaVersion: "latest",
@@ -20,7 +18,6 @@ export default [
   },
   {
     files: ["src/**/*.jsx", "app/**/*.jsx"],
-    ignores: [testFiles],
     rules: { "react-hooks/rules-of-hooks": "error" },
   },
   {
@@ -60,17 +57,6 @@ export default [
       ],
       "no-with": "error",
     },
-  },
-  {
-    files: [`${testFiles}/*.{js,jsx,mjs,cjs}`],
-    linterOptions: { reportUnusedDisableDirectives: "off" },
-    languageOptions: {
-      ecmaVersion: "latest",
-      sourceType: "module",
-      parserOptions: { ecmaFeatures: { jsx: true } },
-      globals: { ...globals.browser, ...globals.node, ...globals.jest },
-    },
-    rules: {},
   },
   {
     files: ["**/*.cjs"],
