@@ -64,27 +64,20 @@ const refuseContentFallback = async (key, message, error) => {
   throw error;
 };
 
-const LIST_RESOURCES = new Set(["packages-list", "faq-questions", "tools", "benchmarks", "reviews-gallery"]);
-
 const loadAtOneRevision = async (resources, required) => {
-  const { fetchPublicContentEntry, confirmPageRevision } = await import("../server/content/publicContent.js");
-  const reads = await Promise.all(resources.map(async (resource) => {
-    try {
-      const entry = await fetchPublicContentEntry({ resource, searchParams: new URLSearchParams() });
-      return { resource, entry };
-    } catch (error) {
-      return { resource, error };
-    }
-  }));
-  const revision = await confirmPageRevision();
+  const { fetchPageContentEntries } = await import("../server/content/publicContent.js");
+  const reads = await fetchPageContentEntries(resources, required);
   const parts = {};
   const problems = [];
-  for (const { resource, entry, error } of reads) {
-    const present = LIST_RESOURCES.has(resource) ? Array.isArray(entry?.data) : entry?.data != null;
-    if (!error && entry.revision === revision && present) parts[resource] = entry.data;
-    else if (required.includes(resource)) problems.push(`${resource}: ${error ? error.code || "read failed" : entry.revision !== revision ? "read at an older revision" : "no published document"}`);
+  for (const { resource, data, problem } of reads) {
+    if (!problem) parts[resource] = data;
+    else if (required.includes(resource)) problems.push(`${resource}: ${problem}`);
   }
-  if (problems.length) throw Object.assign(new Error(`Page content is unavailable (${problems.join("; ")}).`), { code: "PAGE_CONTENT_UNAVAILABLE" });
+  if (problems.length) {
+    throw Object.assign(new Error(`Page content is unavailable (${problems.join("; ")}).`), {
+      code: "PAGE_CONTENT_UNAVAILABLE", status: 503,
+    });
+  }
   return parts;
 };
 

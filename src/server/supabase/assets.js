@@ -4,10 +4,12 @@ const MANIFEST_TTL_MS = 60 * 1000;
 const ASSET_REFERENCE_PATTERN = /^(?:image|file)-[A-Za-z0-9_.-]{1,240}$/;
 let manifestCaches = new WeakMap();
 
-const requireData = ({ data, error }, operation) => {
+const requireData = ({ data, error, status }, operation) => {
   if (error) {
     const failure = new Error(`Supabase ${operation} failed.`);
     failure.code = error.code || "SUPABASE_ASSET_FAILED";
+    const httpStatus = Number(error.status || status || 0);
+    if (httpStatus >= 400) failure.upstreamStatus = httpStatus;
     throw failure;
   }
   return data;
@@ -34,7 +36,7 @@ const collectReferences = (
   return result;
 };
 
-const getManifest = async (client, references) => {
+const getManifest = async (client, references, signal) => {
   let manifestCache = manifestCaches.get(client);
   if (!manifestCache) {
     manifestCache = new Map();
@@ -52,13 +54,13 @@ const getManifest = async (client, references) => {
   const key = JSON.stringify([assetIds, sourceUrls]);
   const cached = manifestCache.get(key);
   if (cached?.expiresAt > now) return cached.value;
-  const data = requireData(
-    await client.rpc("roo_asset_manifest_for_refs", {
-      p_asset_ids: assetIds,
-      p_source_urls: sourceUrls,
-    }),
-    "asset manifest",
-  );
+  const request = client.rpc("roo_asset_manifest_for_refs", {
+    p_asset_ids: assetIds,
+    p_source_urls: sourceUrls,
+  });
+  if (signal) request.abortSignal(signal);
+  const data = requireData(await request, "asset manifest");
+  signal?.throwIfAborted();
   const entries = Array.isArray(data) ? data : [];
   const manifest = {
     byId: new Map(
@@ -180,9 +182,10 @@ const replaceUrls = (value, manifest, resolved, field = "", assetContext = false
 export const enrichSupabaseContentAssets = async ({
   data,
   client = createSupabaseAdminClient(),
+  signal,
 } = {}) => {
   const references = collectReferences(data);
-  const manifest = await getManifest(client, references);
+  const manifest = await getManifest(client, references, signal);
   const entries = collectEntries(data, manifest);
   const resolved = await resolveUrls(entries, client);
   return replaceUrls(data, manifest, resolved);

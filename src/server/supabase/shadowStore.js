@@ -63,7 +63,7 @@ export const normalizeShadowDocument = (document) => {
   };
 };
 
-const requireRpcData = ({ data, error }, operation) => {
+const requireRpcData = ({ data, error, status }, operation) => {
   if (error) {
     const failure = new Error(`Supabase ${operation} failed.`);
     failure.code = error.code || "SUPABASE_RPC_FAILED";
@@ -73,11 +73,14 @@ const requireRpcData = ({ data, error }, operation) => {
       [WRITE_CONFLICT_CODE]: 409,
       "55000": 503,
       "55006": 503,
+      "57014": 503,
       P0002: 404,
       PGRST000: 503,
       PGRST001: 503,
       PGRST002: 503,
     };
+    const httpStatus = Number(error.status || status || 0);
+    if (httpStatus >= 400) failure.upstreamStatus = httpStatus;
     failure.status =
       statusByCode[failure.code] || Number(error.status || 0) || 500;
     failure.statusCode = failure.status;
@@ -280,19 +283,16 @@ export const fetchPublicContentDocuments = async ({
   filters = [],
   limit = 500,
   client = createSupabaseAdminClient(),
+  signal,
 } = {}) => {
-  const data = requireRpcData(
-    await client.rpc("roo_fetch_public_content_documents", {
-      p_document_types:
-        Array.isArray(documentTypes) && documentTypes.length > 0
-          ? documentTypes
-          : null,
-      p_ids: Array.isArray(ids) && ids.length > 0 ? ids : null,
-      p_filters: Array.isArray(filters) ? filters : [],
-      p_limit: Math.max(1, Math.min(1000, Number(limit) || 500)),
-    }),
-    "public content fetch"
-  );
+  const request = client.rpc("roo_fetch_public_content_documents", {
+    p_document_types: Array.isArray(documentTypes) && documentTypes.length > 0 ? documentTypes : null,
+    p_ids: Array.isArray(ids) && ids.length > 0 ? ids : null,
+    p_filters: Array.isArray(filters) ? filters : [],
+    p_limit: Math.max(1, Math.min(1000, Number(limit) || 500)),
+  });
+  if (signal) request.abortSignal(signal);
+  const data = requireRpcData(await request, "public content fetch");
   return {
     revision: requirePublicContentRevision(data?.revision),
     documents: requireShadowDocumentArray(data?.documents),
@@ -301,10 +301,12 @@ export const fetchPublicContentDocuments = async ({
 
 export const readPublicContentRevision = async ({
   client = createSupabaseAdminClient(),
-} = {}) =>
-  requirePublicContentRevision(
-    requireRpcData(await client.rpc("roo_read_public_content_revision"), "public content revision")
-  );
+  signal,
+} = {}) => {
+  const request = client.rpc("roo_read_public_content_revision");
+  if (signal) request.abortSignal(signal);
+  return requirePublicContentRevision(requireRpcData(await request, "public content revision"));
+};
 
 export const startReconcileCleanupRun = async ({ leaseSeconds = 180, client = createSupabaseAdminClient() } = {}) =>
   requireRpcData(await client.rpc("roo_start_reconcile_cleanup_run", { p_lease_seconds: Math.max(1, Math.min(900, Number(leaseSeconds) || 180)) }), "start reconcile cleanup run");

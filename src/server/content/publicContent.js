@@ -24,6 +24,7 @@ const SUPABASE_CONTENT_CACHE_TTL_MS = 60 * 1000;
 const SUPABASE_CONTENT_STALE_TTL_MS = 10 * 60 * 1000;
 const supabaseContentCache = new Map();
 const supabaseContentReads = new Map();
+const pageReads = new Map();
 
 export const PUBLIC_CONTENT_CACHE_TAG = "public-content";
 export const PUBLIC_CONTENT_READ_DEADLINE_MS = 5 * 1000;
@@ -63,7 +64,7 @@ const DOCUMENT_TYPES_BY_RESOURCE = Object.freeze({
 });
 const ASSET_DEREFERENCE_RESOURCES = new Set(["tools"]);
 
-const createPublicContentClient = ({ resource, revisions }) => {
+const createPublicContentClient = ({ resource, revisions, signal }) => {
   const assetDocumentTypes = ASSET_DEREFERENCE_RESOURCES.has(resource)
     ? ["sanity.imageAsset", "sanity.fileAsset"]
     : [];
@@ -73,7 +74,7 @@ const createPublicContentClient = ({ resource, revisions }) => {
       ...assetDocumentTypes,
     ],
     readDocuments: async (scope) => {
-      const { revision, documents } = await fetchPublicContentDocuments(scope);
+      const { revision, documents } = await fetchPublicContentDocuments({ ...scope, signal });
       revisions.add(revision);
       return documents;
     },
@@ -82,12 +83,13 @@ const createPublicContentClient = ({ resource, revisions }) => {
 
 const PUBLIC_CONTENT_READ_ATTEMPTS = 3;
 
-const readPublicContent = async ({ resource, query, params }) => {
+const readPublicContent = async ({ resource, query, params, signal }) => {
   for (let attempt = 1; attempt <= PUBLIC_CONTENT_READ_ATTEMPTS; attempt += 1) {
     const revisions = new Set();
-    const data = await createPublicContentClient({ resource, revisions }).fetch(query, params);
+    const documents = await createPublicContentClient({ resource, revisions, signal }).fetch(query, params);
     if (revisions.size <= 1) {
-      return { documents: data, data: await enrichSupabaseContentAssets({ data }), revision: revisions.size ? [...revisions][0] : null };
+      const data = await enrichSupabaseContentAssets({ data: documents, signal });
+      return { documents, data, revision: revisions.size ? [...revisions][0] : null };
     }
   }
   throw Object.assign(new Error("Public content kept changing while it was read."), { status: 503, code: "PUBLIC_CONTENT_REVISION_MOVED" });
@@ -174,10 +176,15 @@ const checkRevision = () => {
 const storeTimeout = () =>
   Object.assign(new Error("Public content store did not answer in time."), { status: 503, code: "PUBLIC_CONTENT_STORE_TIMEOUT" });
 
-const withinDeadline = (pending) =>
+const withinDeadline = (read, budget = PUBLIC_CONTENT_READ_DEADLINE_MS, timeout = storeTimeout) =>
   new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(storeTimeout()), PUBLIC_CONTENT_READ_DEADLINE_MS);
-    pending.then(
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      const error = timeout();
+      reject(error);
+      controller.abort(error);
+    }, budget);
+    read(controller.signal).then(
       (value) => {
         clearTimeout(timer);
         resolve(value);
@@ -195,22 +202,34 @@ const lastGoodCopy = (key) => {
   return { data: entry.data, revision: entry.revision, cacheable: false, stale: true, confirmed: false };
 };
 
-const startStoreRead = ({ resource, query, params, key, revision, kept }) => {
+const loadDocuments = async ({ resource, query, params, key, revision, signal }) => {
+  const cached = key && supabaseContentCache.get(key);
+  if (cached && cached.revision === revision &&
+      (!ASSET_DEREFERENCE_RESOURCES.has(resource) || Date.now() - cached.readAt <= SUPABASE_CONTENT_CACHE_TTL_MS)) {
+    const { documents, readAt } = cached;
+    const data = await enrichSupabaseContentAssets({ data: documents, signal });
+    return { documents, revision: cached.revision, readAt, data };
+  }
+  return readPublicContent({ resource, query, params, signal });
+};
+
+const rememberContent = (key, entry) => {
+  if (!key || supabaseContentCache.get(key)?.revision > entry.revision) return;
+  const now = Date.now();
+  supabaseContentCache.set(key, { ...entry, readAt: entry.readAt ?? now, confirmedAt: now });
+};
+
+const startStoreRead = ({ resource, query, params, key, revision }) => {
   const readKey = `${revision}|${resource}|${JSON.stringify(params)}`;
   const joined = supabaseContentReads.get(readKey);
   if (joined) return joined;
 
   const read = { deadlineAt: Date.now() + PUBLIC_CONTENT_READ_DEADLINE_MS };
-  const loaded = kept
-    ? enrichSupabaseContentAssets({ data: kept.documents }).then((data) => ({ documents: kept.documents, data, revision: kept.revision }))
-    : readPublicContent({ resource, query, params });
-  read.result = loaded
+  read.result = loadDocuments({ resource, query, params, key, revision })
     .then(async (entry) => {
-      const check = await withinDeadline(checkRevision()).catch(() => null);
+      const check = await withinDeadline(checkRevision).catch(() => null);
       const settled = check !== null && check.revision === entry.revision;
-      if (settled && key) {
-        supabaseContentCache.set(key, { documents: entry.documents, data: entry.data, revision: entry.revision, readAt: kept?.readAt ?? Date.now(), confirmedAt: Date.now() });
-      }
+      if (settled) rememberContent(key, entry);
       return { ...entry, cacheable: settled && timely(check), confirmed: settled };
     })
     .finally(() => {
@@ -245,11 +264,8 @@ const awaitStoreRead = (read, key) =>
     );
   });
 
-const loadAt = async ({ resource, query, params, key, check }) => {
-  const entry = key ? supabaseContentCache.get(key) : null;
-  const kept = entry && entry.revision === check.revision && (!ASSET_DEREFERENCE_RESOURCES.has(resource) || Date.now() - entry.readAt <= SUPABASE_CONTENT_CACHE_TTL_MS) ? entry : null;
-  return awaitStoreRead(startStoreRead({ resource, query, params, key, revision: check.revision, kept }), key);
-};
+const loadAt = ({ resource, query, params, key, check }) =>
+  awaitStoreRead(startStoreRead({ resource, query, params, key, revision: check.revision }), key);
 
 const PACKAGES_INDEX = { resource: "packages-list", key: "packages-list", limit: 500 };
 const UPGRADE_LINK_INDEX = { resource: UPGRADE_LINK_INDEX_RESOURCE, key: UPGRADE_LINK_INDEX_RESOURCE, limit: 1000 };
@@ -298,7 +314,7 @@ const fallbackFor = (resource, params, error) => {
 const loadSupabasePublicContent = async ({ resource, query, params }) => {
   let check;
   try {
-    check = await withinDeadline(checkRevision());
+    check = await withinDeadline(checkRevision);
   } catch (error) {
     return fallbackFor(resource, params, error);
   }
@@ -316,16 +332,101 @@ const loadSupabasePublicContent = async ({ resource, query, params }) => {
   return { ...answer, cacheable: sameRevision && answer.cacheable && index.cacheable, confirmed: sameRevision && answer.confirmed && index.confirmed };
 };
 
-export const confirmPageRevision = async () => {
-  const calledAt = Date.now();
-  const check = await withinDeadline(checkRevision());
-  if (check.startedAt < calledAt || !timely(check)) {
-    throw Object.assign(new Error("The content revision could not be confirmed in time."), { status: 503, code: "PUBLIC_CONTENT_UNCONFIRMED" });
+const pageRevisionTimeout = () => Object.assign(new Error("The content revision could not be confirmed in time."), {
+  status: 503, code: "PUBLIC_CONTENT_UNCONFIRMED",
+});
+
+const confirmPageRevision = async () => {
+  const startedAt = Date.now();
+  const revision = await withinDeadline(
+    (signal) => readPublicContentRevision({ signal }),
+    PUBLIC_CONTENT_REVISION_CHECK_BUDGET_MS,
+    pageRevisionTimeout,
+  );
+  if (!timely({ startedAt })) throw pageRevisionTimeout();
+  return revision;
+};
+
+const transientRead = (error) => {
+  if (error.code === "SUPABASE_DOCUMENT_RESPONSE_INVALID") return false;
+  if (error.code === "57014") return true;
+  if (error.upstreamStatus >= 400 && error.upstreamStatus < 500) return false;
+  return (
+    error.upstreamStatus >= 500 ||
+    error.status >= 500 ||
+    error.code === "SUPABASE_ASSET_FAILED" ||
+    /^PGRST00[0-3]$/.test(error.code)
+  );
+};
+
+const LIST_RESOURCES = new Set(["packages-list", "faq-questions", "tools", "benchmarks", "reviews-gallery"]);
+
+const hasPageContent = (resource, data) => LIST_RESOURCES.has(resource)
+  ? Array.isArray(data) && (resource !== "packages-list" || data.length > 0)
+  : data != null;
+
+const readPageEntry = (resource, revision) => {
+  if (!Object.hasOwn(PUBLIC_CONTENT_QUERIES, resource) || indexFor(resource)) {
+    throw new Error("Unknown page content resource.");
   }
-  return check.revision;
+  const readKey = `${resource}|${revision}`;
+  if (pageReads.has(readKey)) return pageReads.get(readKey);
+  const query = PUBLIC_CONTENT_QUERIES[resource];
+  const key = hasPageContent(resource, supabaseContentCache.get(resource)?.data) ? resource : null;
+  const read = withinDeadline((signal) =>
+    loadDocuments({ resource, query, params: {}, key, revision, signal }),
+  ).finally(() => {
+    if (pageReads.get(readKey) === read) pageReads.delete(readKey);
+  });
+  pageReads.set(readKey, read);
+  return read;
+};
+
+const publicData = (resource, data) => applyPublicPolicyOverrides(resource, visitorContent(resource, data));
+
+export const fetchPageContentEntries = async (resources, required) => {
+  let revisionFailures = 0;
+  const readRevision = async () => {
+    for (;;) {
+      try {
+        return await confirmPageRevision();
+      } catch (error) {
+        revisionFailures += 1;
+        if (!transientRead(error) || revisionFailures >= PUBLIC_CONTENT_READ_ATTEMPTS) throw error;
+      }
+    }
+  };
+  const reads = new Map();
+  let pending = resources;
+  let revision = await readRevision();
+  for (let attempt = 1; attempt <= PUBLIC_CONTENT_READ_ATTEMPTS; attempt += 1) {
+    await Promise.all(pending.map(async (resource) => {
+      try {
+        const entry = await readPageEntry(resource, revision);
+        reads.set(resource, { entry });
+      } catch (error) {
+        reads.set(resource, { error });
+      }
+    }));
+    revision = await readRevision();
+    pending = resources.filter((resource) => {
+      const { error, entry } = reads.get(resource);
+      return error ? transientRead(error) : entry.revision !== revision;
+    });
+    if (!pending.some((resource) => required.includes(resource))) break;
+  }
+  return resources.map((resource) => {
+    const { error, entry } = reads.get(resource);
+    if (error) return { resource, problem: error.code || "read failed" };
+    if (entry.revision !== revision) return { resource, problem: "read at an older revision" };
+    if (!hasPageContent(resource, entry.data)) return { resource, problem: "no published document" };
+    rememberContent(resource, entry);
+    return { resource, data: publicData(resource, entry.data) };
+  });
 };
 
 export const clearSupabasePublicContentCache = () => {
+  pageReads.clear();
   supabaseContentReads.clear();
   supabaseContentCache.clear();
   clearSupabaseAssetManifestCache();
@@ -348,7 +449,7 @@ export const fetchPublicContentEntry = async ({ resource, searchParams }) => {
         : {};
   const { data, revision, cacheable, confirmed } = await loadSupabasePublicContent({ resource, query, params });
   return {
-    data: applyPublicPolicyOverrides(resource, visitorContent(resource, data)),
+    data: publicData(resource, data),
     revision,
     cacheable,
     confirmed: confirmed === true,
