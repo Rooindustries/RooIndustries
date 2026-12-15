@@ -2,2516 +2,555 @@ import { UPGRADE_LINK_SLUG_PATTERN } from "../globalCmsContract.js";
 import { isValidEmail } from "../emailValidation.js";
 import { isUnusedField, markFieldUsage, fieldUsageContext } from "./fieldUsage.js";
 
+const PORTABLE_TEXT_BLOCK_DEFAULTS = {
+  styles: ["normal", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote"],
+  lists: ["bullet", "number"],
+  decorators: ["strong", "em", "code", "underline", "strike-through"],
+};
+
+const HOUR_OPTIONS = Array.from({ length: 24 }, (_, hour) => ({
+  title: `${hour}:00`,
+  value: String(hour),
+}));
+
+const field = (name, title, type, extra) => ({ name, ...(title !== undefined ? { title } : {}), type, ...extra });
+const str = (name, title, extra) => field(name, title, "string", extra);
+const text = (name, title, extra) => field(name, title, "text", extra);
+const num = (name, title, extra) => field(name, title, "number", extra);
+const bool = (name, title, extra) => field(name, title, "boolean", extra);
+const url = (name, title, extra) => field(name, title, "url", extra);
+const img = (name, title, extra) => field(name, title, "image", { options: { hotspot: true }, ...extra });
+const obj = (name, title, fields, extra) => field(name, title, "object", { ...extra, fields });
+const arrStr = (name, title, extra) => field(name, title, "array", { ...extra, of: [{ type: "string" }] });
+const arrObj = (name, title, fields, extra, itemMeta) =>
+  field(name, title, "array", { ...extra, of: [{ type: "object", ...itemMeta, fields }] });
+const dateSlotsField = (name, title, extra) =>
+  arrObj(name, title, [
+    field("date", "Date", "date"),
+    arrStr("times", "Available Hours (24h)", { options: { layout: "grid", list: HOUR_OPTIONS } }),
+  ], extra);
+const portableTextField = (name, title, extra) =>
+  field(name, title, "array", {
+    ...extra,
+    of: [{
+      type: "block",
+      ...PORTABLE_TEXT_BLOCK_DEFAULTS,
+      annotations: [{
+        name: "link",
+        type: "object",
+        fields: [url("href", "URL", { schemes: ["http", "https", "mailto", "tel"], allowRelative: true })],
+      }],
+    }],
+  });
+const doc = (name, title, group, singleton, fields, extra) =>
+  ({ name, title, group, singleton, fields, ...extra });
+
 const definitions = [
-  {
-    "name": "about",
-    "title": "About Section",
-    "group": "site",
-    "singleton": true,
-    "fields": [
-      {
-        "name": "recordTitle",
-        "title": "Record Title",
-        "type": "string",
-        "initialValue": "3DMark Hall of Fame"
-      },
-      {
-        "name": "recordBadgeText",
-        "title": "Record Badge Text",
-        "type": "string",
-        "initialValue": "Proof"
-      },
-      {
-        "name": "recordSubtitle",
-        "title": "Record Subtitle",
-        "type": "string",
-        "initialValue": "CPU Profile Global Hall of Fame - Official Entry"
-      },
-      {
-        "name": "recordButtonText",
-        "title": "Record Button Text",
-        "type": "string",
-        "initialValue": "See Official Leaderboard"
-      },
-      {
-        "name": "recordNote",
-        "title": "Record Note",
-        "type": "string",
-        "initialValue": "Former #16 global CPU profile"
-      },
-      {
-        "name": "recordDetails",
-        "title": "Record Details",
-        "type": "array",
-        "initialValue": [
-          {
-            "label": "RANK",
-            "value": "#31",
-            "sub": ""
-          },
-          {
-            "label": "SCORE",
-            "value": "18829",
-            "sub": ""
-          },
-          {
-            "label": "DATE",
-            "value": "Jun 4, 2025",
-            "sub": ""
-          },
-          {
-            "label": "CPU",
-            "value": "AMD Ryzen 9 9950X3D",
-            "sub": ""
-          },
-          {
-            "label": "GPU",
-            "value": "NVIDIA GeForce RTX 5080",
-            "sub": ""
-          }
+  doc("about", "About Section", "site", true, [
+    str("recordTitle", "Record Title", { initialValue: "3DMark Hall of Fame" }),
+    str("recordBadgeText", "Record Badge Text", { initialValue: "Proof" }),
+    str("recordSubtitle", "Record Subtitle", { initialValue: "CPU Profile Global Hall of Fame - Official Entry" }),
+    str("recordButtonText", "Record Button Text", { initialValue: "See Official Leaderboard" }),
+    str("recordNote", "Record Note", { initialValue: "Former #16 global CPU profile" }),
+    arrObj("recordDetails", "Record Details", [
+      str("label", "Label"),
+      str("value", "Value"),
+      str("sub", "Subtext"),
+    ], {
+      initialValue: [
+        { label: "RANK", value: "#31", sub: "" },
+        { label: "SCORE", value: "18829", sub: "" },
+        { label: "DATE", value: "Jun 4, 2025", sub: "" },
+        { label: "CPU", value: "AMD Ryzen 9 9950X3D", sub: "" },
+        { label: "GPU", value: "NVIDIA GeForce RTX 5080", sub: "" },
+      ],
+    }),
+    img("recordImage", "Record Image"),
+    url("recordLink", "Record Link", { schemes: ["http", "https"] }),
+  ], { preview: { title: "recordTitle" } }),
+  doc("benchmark", "Benchmark", "site", false, [
+    str("title", "Benchmark Name", { description: "Name of the benchmark" }),
+    str("subtitle", "Subtitle / Small Description", { description: "Short optional description under the title." }),
+    num("sortOrder", "Sort Order", {
+      description: "Lower numbers appear first on the site (0, 1, 2, ...).",
+      initialValue: 0,
+    }),
+    img("beforeImage", "Before Image"),
+    img("afterImage", "After Image"),
+    img("reviewImage", "Review Image (Discord Screenshot)"),
+  ], { preview: { title: "title" } }),
+  doc("bookingSettings", "Booking Settings", "commerce", true, [
+    num("maxDaysAheadBooking", "Maximum Days Ahead Booking", { initialValue: 7 }),
+    str("ownerEmail", "Booking Owner Email", {
+      description: "Notification destination for new bookings. Overrides OWNER_EMAIL if set.",
+      email: true,
+      warning: "Enter a valid email address.",
+    }),
+    arrObj("packageDateSlots", "Package Date Slots", [
+      field("package", "Package", "reference", { to: ["package"] }),
+      dateSlotsField("dateSlots", "Date Slots"),
+    ], {
+      description: "Optional per-package date overrides. If set, these slots take priority for that package.",
+    }, { preview: { title: "package.title" } }),
+    dateSlotsField("dateSlots", "Date-Based Time Slots (Vertex / Default)", { description: "Add specific dates with available hours." }),
+    dateSlotsField("vertexEssentialsDateSlots", "Date-Based Time Slots (Vertex Essentials)", { description: "Add specific dates with available hours." }),
+    dateSlotsField("xocDateSlots", "Date-Based Time Slots (XOC / Extreme Overclocking)", { description: "Add specific dates with available hours." }),
+  ], { preview: { title: null }, fixedId: "6d8a3646-0ed2-44b5-ad45-c5c9d578126a" }),
+  doc("contact", "Contact Section", "site", true, [
+    str("title", "Heading", { initialValue: "Get In Touch" }),
+    text("subtitle", "Subtitle", {
+      rows: 3,
+      initialValue: "Ready to optimize your PC? Let's discuss how I can help improve your system's performance.",
+    }),
+    str("email", "Contact Email", { initialValue: "serviroo@rooindustries.com" }),
+    str("formId", "Formspree Form ID", { initialValue: "mpwybpen" }),
+  ], { preview: { title: "title" } }),
+  doc("coupon", "Coupons", "commerce", false, [
+    str("title", "Coupon Name", { description: "Internal name, e.g. 'Black Friday 10% off'", required: true }),
+    str("code", "Coupon Code", {
+      description: "What customers type at checkout (case-insensitive, e.g. 'BF10')",
+      required: true,
+      min: 2,
+      max: 32,
+      customRule: "coupon.code",
+    }),
+    str("discountType", "Discount Type", {
+      description: "Percent off or a fixed USD amount off.",
+      initialValue: "percent",
+      options: {
+        list: [
+          { title: "Percent off", value: "percent" },
+          { title: "Fixed USD off", value: "fixed" },
         ],
-        "of": [
-          {
-            "type": "object",
-            "fields": [
-              {
-                "name": "label",
-                "title": "Label",
-                "type": "string"
-              },
-              {
-                "name": "value",
-                "title": "Value",
-                "type": "string"
-              },
-              {
-                "name": "sub",
-                "title": "Subtext",
-                "type": "string"
-              }
-            ]
-          }
-        ]
+        layout: "radio",
       },
-      {
-        "name": "recordImage",
-        "title": "Record Image",
-        "type": "image",
-        "options": {
-          "hotspot": true
-        }
-      },
-      {
-        "name": "recordLink",
-        "title": "Record Link",
-        "type": "url",
-        "schemes": [
-          "http",
-          "https"
-        ]
-      }
-    ],
-    "preview": {
-      "title": "recordTitle"
-    }
-  },
-  {
-    "name": "benchmark",
-    "title": "Benchmark",
-    "group": "site",
-    "singleton": false,
-    "fields": [
-      {
-        "name": "title",
-        "title": "Benchmark Name",
-        "type": "string",
-        "description": "Name of the benchmark"
-      },
-      {
-        "name": "subtitle",
-        "title": "Subtitle / Small Description",
-        "type": "string",
-        "description": "Short optional description under the title."
-      },
-      {
-        "name": "sortOrder",
-        "title": "Sort Order",
-        "type": "number",
-        "description": "Lower numbers appear first on the site (0, 1, 2, ...).",
-        "initialValue": 0
-      },
-      {
-        "name": "beforeImage",
-        "title": "Before Image",
-        "type": "image",
-        "options": {
-          "hotspot": true
-        }
-      },
-      {
-        "name": "afterImage",
-        "title": "After Image",
-        "type": "image",
-        "options": {
-          "hotspot": true
-        }
-      },
-      {
-        "name": "reviewImage",
-        "title": "Review Image (Discord Screenshot)",
-        "type": "image",
-        "options": {
-          "hotspot": true
-        }
-      }
-    ],
-    "preview": {
-      "title": "title"
-    }
-  },
-  {
-    "name": "bookingSettings",
-    "title": "Booking Settings",
-    "group": "commerce",
-    "singleton": true,
-    "fields": [
-      {
-        "name": "maxDaysAheadBooking",
-        "title": "Maximum Days Ahead Booking",
-        "type": "number",
-        "initialValue": 7
-      },
-      {
-        "name": "ownerEmail",
-        "title": "Booking Owner Email",
-        "type": "string",
-        "description": "Notification destination for new bookings. Overrides OWNER_EMAIL if set.",
-        "email": true,
-        "warning": "Enter a valid email address."
-      },
-      {
-        "name": "packageDateSlots",
-        "title": "Package Date Slots",
-        "type": "array",
-        "description": "Optional per-package date overrides. If set, these slots take priority for that package.",
-        "of": [
-          {
-            "type": "object",
-            "fields": [
-              {
-                "name": "package",
-                "title": "Package",
-                "type": "reference",
-                "to": [
-                  "package"
-                ]
-              },
-              {
-                "name": "dateSlots",
-                "title": "Date Slots",
-                "type": "array",
-                "of": [
-                  {
-                    "type": "object",
-                    "fields": [
-                      {
-                        "name": "date",
-                        "title": "Date",
-                        "type": "date"
-                      },
-                      {
-                        "name": "times",
-                        "title": "Available Hours (24h)",
-                        "type": "array",
-                        "of": [
-                          {
-                            "type": "string"
-                          }
-                        ],
-                        "options": {
-                          "layout": "grid",
-                          "list": [
-                            {
-                              "title": "0:00",
-                              "value": "0"
-                            },
-                            {
-                              "title": "1:00",
-                              "value": "1"
-                            },
-                            {
-                              "title": "2:00",
-                              "value": "2"
-                            },
-                            {
-                              "title": "3:00",
-                              "value": "3"
-                            },
-                            {
-                              "title": "4:00",
-                              "value": "4"
-                            },
-                            {
-                              "title": "5:00",
-                              "value": "5"
-                            },
-                            {
-                              "title": "6:00",
-                              "value": "6"
-                            },
-                            {
-                              "title": "7:00",
-                              "value": "7"
-                            },
-                            {
-                              "title": "8:00",
-                              "value": "8"
-                            },
-                            {
-                              "title": "9:00",
-                              "value": "9"
-                            },
-                            {
-                              "title": "10:00",
-                              "value": "10"
-                            },
-                            {
-                              "title": "11:00",
-                              "value": "11"
-                            },
-                            {
-                              "title": "12:00",
-                              "value": "12"
-                            },
-                            {
-                              "title": "13:00",
-                              "value": "13"
-                            },
-                            {
-                              "title": "14:00",
-                              "value": "14"
-                            },
-                            {
-                              "title": "15:00",
-                              "value": "15"
-                            },
-                            {
-                              "title": "16:00",
-                              "value": "16"
-                            },
-                            {
-                              "title": "17:00",
-                              "value": "17"
-                            },
-                            {
-                              "title": "18:00",
-                              "value": "18"
-                            },
-                            {
-                              "title": "19:00",
-                              "value": "19"
-                            },
-                            {
-                              "title": "20:00",
-                              "value": "20"
-                            },
-                            {
-                              "title": "21:00",
-                              "value": "21"
-                            },
-                            {
-                              "title": "22:00",
-                              "value": "22"
-                            },
-                            {
-                              "title": "23:00",
-                              "value": "23"
-                            }
-                          ]
-                        }
-                      }
-                    ]
-                  }
-                ]
-              }
-            ],
-            "preview": {
-              "title": "package.title"
-            }
-          }
-        ]
-      },
-      {
-        "name": "dateSlots",
-        "title": "Date-Based Time Slots (Vertex / Default)",
-        "type": "array",
-        "description": "Add specific dates with available hours.",
-        "of": [
-          {
-            "type": "object",
-            "fields": [
-              {
-                "name": "date",
-                "title": "Date",
-                "type": "date"
-              },
-              {
-                "name": "times",
-                "title": "Available Hours (24h)",
-                "type": "array",
-                "of": [
-                  {
-                    "type": "string"
-                  }
-                ],
-                "options": {
-                  "layout": "grid",
-                  "list": [
-                    {
-                      "title": "0:00",
-                      "value": "0"
-                    },
-                    {
-                      "title": "1:00",
-                      "value": "1"
-                    },
-                    {
-                      "title": "2:00",
-                      "value": "2"
-                    },
-                    {
-                      "title": "3:00",
-                      "value": "3"
-                    },
-                    {
-                      "title": "4:00",
-                      "value": "4"
-                    },
-                    {
-                      "title": "5:00",
-                      "value": "5"
-                    },
-                    {
-                      "title": "6:00",
-                      "value": "6"
-                    },
-                    {
-                      "title": "7:00",
-                      "value": "7"
-                    },
-                    {
-                      "title": "8:00",
-                      "value": "8"
-                    },
-                    {
-                      "title": "9:00",
-                      "value": "9"
-                    },
-                    {
-                      "title": "10:00",
-                      "value": "10"
-                    },
-                    {
-                      "title": "11:00",
-                      "value": "11"
-                    },
-                    {
-                      "title": "12:00",
-                      "value": "12"
-                    },
-                    {
-                      "title": "13:00",
-                      "value": "13"
-                    },
-                    {
-                      "title": "14:00",
-                      "value": "14"
-                    },
-                    {
-                      "title": "15:00",
-                      "value": "15"
-                    },
-                    {
-                      "title": "16:00",
-                      "value": "16"
-                    },
-                    {
-                      "title": "17:00",
-                      "value": "17"
-                    },
-                    {
-                      "title": "18:00",
-                      "value": "18"
-                    },
-                    {
-                      "title": "19:00",
-                      "value": "19"
-                    },
-                    {
-                      "title": "20:00",
-                      "value": "20"
-                    },
-                    {
-                      "title": "21:00",
-                      "value": "21"
-                    },
-                    {
-                      "title": "22:00",
-                      "value": "22"
-                    },
-                    {
-                      "title": "23:00",
-                      "value": "23"
-                    }
-                  ]
-                }
-              }
-            ]
-          }
-        ]
-      },
-      {
-        "name": "vertexEssentialsDateSlots",
-        "title": "Date-Based Time Slots (Vertex Essentials)",
-        "type": "array",
-        "description": "Add specific dates with available hours.",
-        "of": [
-          {
-            "type": "object",
-            "fields": [
-              {
-                "name": "date",
-                "title": "Date",
-                "type": "date"
-              },
-              {
-                "name": "times",
-                "title": "Available Hours (24h)",
-                "type": "array",
-                "of": [
-                  {
-                    "type": "string"
-                  }
-                ],
-                "options": {
-                  "layout": "grid",
-                  "list": [
-                    {
-                      "title": "0:00",
-                      "value": "0"
-                    },
-                    {
-                      "title": "1:00",
-                      "value": "1"
-                    },
-                    {
-                      "title": "2:00",
-                      "value": "2"
-                    },
-                    {
-                      "title": "3:00",
-                      "value": "3"
-                    },
-                    {
-                      "title": "4:00",
-                      "value": "4"
-                    },
-                    {
-                      "title": "5:00",
-                      "value": "5"
-                    },
-                    {
-                      "title": "6:00",
-                      "value": "6"
-                    },
-                    {
-                      "title": "7:00",
-                      "value": "7"
-                    },
-                    {
-                      "title": "8:00",
-                      "value": "8"
-                    },
-                    {
-                      "title": "9:00",
-                      "value": "9"
-                    },
-                    {
-                      "title": "10:00",
-                      "value": "10"
-                    },
-                    {
-                      "title": "11:00",
-                      "value": "11"
-                    },
-                    {
-                      "title": "12:00",
-                      "value": "12"
-                    },
-                    {
-                      "title": "13:00",
-                      "value": "13"
-                    },
-                    {
-                      "title": "14:00",
-                      "value": "14"
-                    },
-                    {
-                      "title": "15:00",
-                      "value": "15"
-                    },
-                    {
-                      "title": "16:00",
-                      "value": "16"
-                    },
-                    {
-                      "title": "17:00",
-                      "value": "17"
-                    },
-                    {
-                      "title": "18:00",
-                      "value": "18"
-                    },
-                    {
-                      "title": "19:00",
-                      "value": "19"
-                    },
-                    {
-                      "title": "20:00",
-                      "value": "20"
-                    },
-                    {
-                      "title": "21:00",
-                      "value": "21"
-                    },
-                    {
-                      "title": "22:00",
-                      "value": "22"
-                    },
-                    {
-                      "title": "23:00",
-                      "value": "23"
-                    }
-                  ]
-                }
-              }
-            ]
-          }
-        ]
-      },
-      {
-        "name": "xocDateSlots",
-        "title": "Date-Based Time Slots (XOC / Extreme Overclocking)",
-        "type": "array",
-        "description": "Add specific dates with available hours.",
-        "of": [
-          {
-            "type": "object",
-            "fields": [
-              {
-                "name": "date",
-                "title": "Date",
-                "type": "date"
-              },
-              {
-                "name": "times",
-                "title": "Available Hours (24h)",
-                "type": "array",
-                "of": [
-                  {
-                    "type": "string"
-                  }
-                ],
-                "options": {
-                  "layout": "grid",
-                  "list": [
-                    {
-                      "title": "0:00",
-                      "value": "0"
-                    },
-                    {
-                      "title": "1:00",
-                      "value": "1"
-                    },
-                    {
-                      "title": "2:00",
-                      "value": "2"
-                    },
-                    {
-                      "title": "3:00",
-                      "value": "3"
-                    },
-                    {
-                      "title": "4:00",
-                      "value": "4"
-                    },
-                    {
-                      "title": "5:00",
-                      "value": "5"
-                    },
-                    {
-                      "title": "6:00",
-                      "value": "6"
-                    },
-                    {
-                      "title": "7:00",
-                      "value": "7"
-                    },
-                    {
-                      "title": "8:00",
-                      "value": "8"
-                    },
-                    {
-                      "title": "9:00",
-                      "value": "9"
-                    },
-                    {
-                      "title": "10:00",
-                      "value": "10"
-                    },
-                    {
-                      "title": "11:00",
-                      "value": "11"
-                    },
-                    {
-                      "title": "12:00",
-                      "value": "12"
-                    },
-                    {
-                      "title": "13:00",
-                      "value": "13"
-                    },
-                    {
-                      "title": "14:00",
-                      "value": "14"
-                    },
-                    {
-                      "title": "15:00",
-                      "value": "15"
-                    },
-                    {
-                      "title": "16:00",
-                      "value": "16"
-                    },
-                    {
-                      "title": "17:00",
-                      "value": "17"
-                    },
-                    {
-                      "title": "18:00",
-                      "value": "18"
-                    },
-                    {
-                      "title": "19:00",
-                      "value": "19"
-                    },
-                    {
-                      "title": "20:00",
-                      "value": "20"
-                    },
-                    {
-                      "title": "21:00",
-                      "value": "21"
-                    },
-                    {
-                      "title": "22:00",
-                      "value": "22"
-                    },
-                    {
-                      "title": "23:00",
-                      "value": "23"
-                    }
-                  ]
-                }
-              }
-            ]
-          }
-        ]
-      }
-    ],
-    "preview": {
-      "title": null
-    },
-    "fixedId": "6d8a3646-0ed2-44b5-ad45-c5c9d578126a"
-  },
-  {
-    "name": "contact",
-    "title": "Contact Section",
-    "group": "site",
-    "singleton": true,
-    "fields": [
-      {
-        "name": "title",
-        "title": "Heading",
-        "type": "string",
-        "initialValue": "Get In Touch"
-      },
-      {
-        "name": "subtitle",
-        "title": "Subtitle",
-        "type": "text",
-        "rows": 3,
-        "initialValue": "Ready to optimize your PC? Let's discuss how I can help improve your system's performance."
-      },
-      {
-        "name": "email",
-        "title": "Contact Email",
-        "type": "string",
-        "initialValue": "serviroo@rooindustries.com"
-      },
-      {
-        "name": "formId",
-        "title": "Formspree Form ID",
-        "type": "string",
-        "initialValue": "mpwybpen"
-      }
-    ],
-    "preview": {
-      "title": "title"
-    }
-  },
-  {
-    "name": "coupon",
-    "title": "Coupons",
-    "group": "commerce",
-    "singleton": false,
-    "fields": [
-      {
-        "name": "title",
-        "title": "Coupon Name",
-        "type": "string",
-        "description": "Internal name, e.g. 'Black Friday 10% off'",
-        "required": true
-      },
-      {
-        "name": "code",
-        "title": "Coupon Code",
-        "type": "string",
-        "description": "What customers type at checkout (case-insensitive, e.g. 'BF10')",
-        "required": true,
-        "min": 2,
-        "max": 32,
-        "customRule": "coupon.code"
-      },
-      {
-        "name": "discountType",
-        "title": "Discount Type",
-        "type": "string",
-        "description": "Percent off or a fixed USD amount off.",
-        "initialValue": "percent",
-        "options": {
-          "list": [
-            {
-              "title": "Percent off",
-              "value": "percent"
-            },
-            {
-              "title": "Fixed USD off",
-              "value": "fixed"
-            }
+      required: true,
+    }),
+    num("discountPercent", "Discount Percentage", {
+      description: "How much discount this coupon gives (0–100)",
+      hiddenRule: "({parent}) => parent?.discountType === 'fixed'",
+      customRule: "coupon.discountPercent",
+    }),
+    num("discountAmount", "Discount Amount (USD)", {
+      description: "Fixed USD amount off the selected package.",
+      hiddenRule: "({parent}) => (parent?.discountType || 'percent') !== 'fixed'",
+      customRule: "coupon.discountAmount",
+    }),
+    field("eligiblePackages", "Eligible Packages", "array", {
+      description: "Limit this coupon to selected packages. Leave empty to allow all packages.",
+      of: [{ type: "reference", to: ["package"] }],
+    }),
+    bool("isActive", "Active", { description: "Turn coupon on/off", initialValue: true }),
+    bool("canCombineWithReferral", "Can be clubbed with referral discount?", {
+      description: "If ON, this coupon can stack with referral discount. If OFF, user must choose referral OR coupon.",
+      initialValue: false,
+    }),
+    field("validFrom", "Valid From (optional)", "datetime"),
+    field("validTo", "Valid To (optional)", "datetime"),
+    num("maxUses", "Maximum Uses (optional)", {
+      description: "Total number of times this coupon can be used. Leave empty for unlimited.",
+      min: 1,
+      warning: "Leave empty for unlimited uses.",
+    }),
+    num("timesUsed", "Times Used", {
+      description: "How many times this coupon has been used (auto-updated).",
+      readOnly: true,
+      initialValue: 0,
+    }),
+    num("activeReservations", "Active Checkout Reservations", {
+      readOnly: true,
+      initialValue: 0,
+      description: "Temporary reservations made before a provider order is exposed.",
+    }),
+    str("autoDeactivatedByRedemptionId", undefined, { readOnly: true, hidden: true }),
+    field("autoDeactivatedAt", undefined, "datetime", { readOnly: true, hidden: true }),
+    num("redemptionCount", "Tracked Redemption Documents", { readOnly: true, initialValue: 0 }),
+    text("notes", "Notes", { rows: 3 }),
+  ], { preview: { title: "title" } }),
+  doc("discordBanner", "Discord Banner", "site", true, [
+    str("text", "Banner Text", { initialValue: "Free optimization guide in our Discord" }),
+    str("mobileText", "Mobile Text", { initialValue: "Free guide in Discord" }),
+    url("link", "Link", { initialValue: "https://discord.com/invite/qs5HKNyazD", schemes: ["http", "https"] }),
+  ], { preview: { title: null } }),
+  doc("faqSection", "FAQ", "site", true, [
+    arrObj("questions", "Questions", [
+      str("question", "Question"),
+      text("answer", "Answer", { rows: 4 }),
+    ]),
+  ], {
+    fixedId: "faq",
+    description: "Only the canonical FAQ document is shown on the site. Additional FAQ documents cannot be created here.",
+    preview: { title: null },
+  }),
+  doc("faqSettings", "FAQ Settings", "site", true, [
+    str("eyebrow", "Eyebrow Text", { description: "Small label above the FAQ heading" }),
+    str("title", "Heading"),
+    text("subtitle", "Subtitle", { rows: 2, description: "Short line under the heading" }),
+  ], { preview: { title: "title" } }),
+  doc("footer", "Footer Section", "site", true, [
+    str("title", "Heading"),
+    str("subtitle", "Subtitle"),
+    text("description", "Description", { rows: 3 }),
+    str("availability", "Availability Text"),
+  ], { preview: { title: "title" } }),
+  doc("hero", "Hero Section", "site", true, [
+    str("tagline", "Tagline"),
+    str("headingLine1", "Main Heading (Line 1)"),
+    str("headingLine2", "Main Heading (Line 2)"),
+    text("description", "Short Description", { rows: 3 }),
+    str("subtext", "Small Highlight Text"),
+    str("ctaPrimaryText", "Primary CTA Text", { description: "Label for the Book Optimization button." }),
+    str("ctaSecondaryText", "Secondary CTA Text", { description: "Label for the See FPS Boosts button." }),
+    str("ctaNote", "CTA Note (Line under buttons)", { description: "Optional line shown under hero buttons, above badges." }),
+    str("ctaNoteIcon", "CTA Note Icon"),
+    arrStr("bullets", "Bottom Bullet Points"),
+  ], { preview: { title: null } }),
+  doc("howItWorks", "How It Works Section", "site", true, [
+    str("title", "Section Title"),
+    str("subtitle", "Subtitle"),
+    arrObj("steps", "Steps", [
+      str("badge", "Step Badge"),
+      str("title", "Step Title"),
+      text("text", "Step Description"),
+      str("faqText", "FAQ Link Text"),
+      str("faqLink", "FAQ Link (e.g. /faq#trust)"),
+      str("iconType", "Icon Type", {
+        options: {
+          list: [
+            { title: "Discord", value: "discord" },
+            { title: "Download", value: "download" },
+            { title: "Microchip", value: "microchip" },
+            { title: "Windows", value: "windows" },
           ],
-          "layout": "radio"
         },
-        "required": true
-      },
-      {
-        "name": "discountPercent",
-        "title": "Discount Percentage",
-        "type": "number",
-        "description": "How much discount this coupon gives (0–100)",
-        "hiddenRule": "({parent}) => parent?.discountType === 'fixed'",
-        "customRule": "coupon.discountPercent"
-      },
-      {
-        "name": "discountAmount",
-        "title": "Discount Amount (USD)",
-        "type": "number",
-        "description": "Fixed USD amount off the selected package.",
-        "hiddenRule": "({parent}) => (parent?.discountType || 'percent') !== 'fixed'",
-        "customRule": "coupon.discountAmount"
-      },
-      {
-        "name": "eligiblePackages",
-        "title": "Eligible Packages",
-        "type": "array",
-        "description": "Limit this coupon to selected packages. Leave empty to allow all packages.",
-        "of": [
-          {
-            "type": "reference",
-            "to": [
-              "package"
-            ]
-          }
-        ]
-      },
-      {
-        "name": "isActive",
-        "title": "Active",
-        "type": "boolean",
-        "description": "Turn coupon on/off",
-        "initialValue": true
-      },
-      {
-        "name": "canCombineWithReferral",
-        "title": "Can be clubbed with referral discount?",
-        "type": "boolean",
-        "description": "If ON, this coupon can stack with referral discount. If OFF, user must choose referral OR coupon.",
-        "initialValue": false
-      },
-      {
-        "name": "validFrom",
-        "title": "Valid From (optional)",
-        "type": "datetime"
-      },
-      {
-        "name": "validTo",
-        "title": "Valid To (optional)",
-        "type": "datetime"
-      },
-      {
-        "name": "maxUses",
-        "title": "Maximum Uses (optional)",
-        "type": "number",
-        "description": "Total number of times this coupon can be used. Leave empty for unlimited.",
-        "min": 1,
-        "warning": "Leave empty for unlimited uses."
-      },
-      {
-        "name": "timesUsed",
-        "title": "Times Used",
-        "type": "number",
-        "description": "How many times this coupon has been used (auto-updated).",
-        "readOnly": true,
-        "initialValue": 0
-      },
-      {
-        "name": "activeReservations",
-        "title": "Active Checkout Reservations",
-        "type": "number",
-        "readOnly": true,
-        "initialValue": 0,
-        "description": "Temporary reservations made before a provider order is exposed."
-      },
-      {
-        "name": "autoDeactivatedByRedemptionId",
-        "type": "string",
-        "readOnly": true,
-        "hidden": true
-      },
-      {
-        "name": "autoDeactivatedAt",
-        "type": "datetime",
-        "readOnly": true,
-        "hidden": true
-      },
-      {
-        "name": "redemptionCount",
-        "title": "Tracked Redemption Documents",
-        "type": "number",
-        "readOnly": true,
-        "initialValue": 0
-      },
-      {
-        "name": "notes",
-        "title": "Notes",
-        "type": "text",
-        "rows": 3
-      }
-    ],
-    "preview": {
-      "title": "title"
-    }
-  },
-  {
-    "name": "discordBanner",
-    "title": "Discord Banner",
-    "group": "site",
-    "singleton": true,
-    "fields": [
-      {
-        "name": "text",
-        "title": "Banner Text",
-        "type": "string",
-        "initialValue": "Free optimization guide in our Discord"
-      },
-      {
-        "name": "mobileText",
-        "title": "Mobile Text",
-        "type": "string",
-        "initialValue": "Free guide in Discord"
-      },
-      {
-        "name": "link",
-        "title": "Link",
-        "type": "url",
-        "initialValue": "https://discord.com/invite/qs5HKNyazD",
-        "schemes": [
-          "http",
-          "https"
-        ]
-      }
-    ],
-    "preview": {
-      "title": null
-    }
-  },
-  {
-    "name": "faqSection",
-    "title": "FAQ",
-    "group": "site",
-    "singleton": true,
-    "fixedId": "faq",
-    "description": "Only the canonical FAQ document is shown on the site. Additional FAQ documents cannot be created here.",
-    "fields": [
-      {
-        "name": "questions",
-        "title": "Questions",
-        "type": "array",
-        "of": [
-          {
-            "type": "object",
-            "fields": [
-              {
-                "name": "question",
-                "title": "Question",
-                "type": "string"
-              },
-              {
-                "name": "answer",
-                "title": "Answer",
-                "type": "text",
-                "rows": 4
-              }
-            ]
-          }
-        ]
-      }
-    ],
-    "preview": {
-      "title": null
-    }
-  },
-  {
-    "name": "faqSettings",
-    "title": "FAQ Settings",
-    "group": "site",
-    "singleton": true,
-    "fields": [
-      {
-        "name": "eyebrow",
-        "title": "Eyebrow Text",
-        "type": "string",
-        "description": "Small label above the FAQ heading"
-      },
-      {
-        "name": "title",
-        "title": "Heading",
-        "type": "string"
-      },
-      {
-        "name": "subtitle",
-        "title": "Subtitle",
-        "type": "text",
-        "rows": 2,
-        "description": "Short line under the heading"
-      }
-    ],
-    "preview": {
-      "title": "title"
-    }
-  },
-  {
-    "name": "footer",
-    "title": "Footer Section",
-    "group": "site",
-    "singleton": true,
-    "fields": [
-      {
-        "name": "title",
-        "title": "Heading",
-        "type": "string"
-      },
-      {
-        "name": "subtitle",
-        "title": "Subtitle",
-        "type": "string"
-      },
-      {
-        "name": "description",
-        "title": "Description",
-        "type": "text",
-        "rows": 3
-      },
-      {
-        "name": "availability",
-        "title": "Availability Text",
-        "type": "string"
-      }
-    ],
-    "preview": {
-      "title": "title"
-    }
-  },
-  {
-    "name": "hero",
-    "title": "Hero Section",
-    "group": "site",
-    "singleton": true,
-    "fields": [
-      {
-        "name": "tagline",
-        "title": "Tagline",
-        "type": "string"
-      },
-      {
-        "name": "headingLine1",
-        "title": "Main Heading (Line 1)",
-        "type": "string"
-      },
-      {
-        "name": "headingLine2",
-        "title": "Main Heading (Line 2)",
-        "type": "string"
-      },
-      {
-        "name": "description",
-        "title": "Short Description",
-        "type": "text",
-        "rows": 3
-      },
-      {
-        "name": "subtext",
-        "title": "Small Highlight Text",
-        "type": "string"
-      },
-      {
-        "name": "ctaPrimaryText",
-        "title": "Primary CTA Text",
-        "type": "string",
-        "description": "Label for the Book Optimization button."
-      },
-      {
-        "name": "ctaSecondaryText",
-        "title": "Secondary CTA Text",
-        "type": "string",
-        "description": "Label for the See FPS Boosts button."
-      },
-      {
-        "name": "ctaNote",
-        "title": "CTA Note (Line under buttons)",
-        "type": "string",
-        "description": "Optional line shown under hero buttons, above badges."
-      },
-      {
-        "name": "ctaNoteIcon",
-        "title": "CTA Note Icon",
-        "type": "string"
-      },
-      {
-        "name": "bullets",
-        "title": "Bottom Bullet Points",
-        "type": "array",
-        "of": [
-          {
-            "type": "string"
-          }
-        ]
-      }
-    ],
-    "preview": {
-      "title": null
-    }
-  },
-  {
-    "name": "howItWorks",
-    "title": "How It Works Section",
-    "group": "site",
-    "singleton": true,
-    "fields": [
-      {
-        "name": "title",
-        "title": "Section Title",
-        "type": "string"
-      },
-      {
-        "name": "subtitle",
-        "title": "Subtitle",
-        "type": "string"
-      },
-      {
-        "name": "steps",
-        "title": "Steps",
-        "type": "array",
-        "of": [
-          {
-            "type": "object",
-            "fields": [
-              {
-                "name": "badge",
-                "title": "Step Badge",
-                "type": "string"
-              },
-              {
-                "name": "title",
-                "title": "Step Title",
-                "type": "string"
-              },
-              {
-                "name": "text",
-                "title": "Step Description",
-                "type": "text"
-              },
-              {
-                "name": "faqText",
-                "title": "FAQ Link Text",
-                "type": "string"
-              },
-              {
-                "name": "faqLink",
-                "title": "FAQ Link (e.g. /faq#trust)",
-                "type": "string"
-              },
-              {
-                "name": "iconType",
-                "title": "Icon Type",
-                "type": "string",
-                "options": {
-                  "list": [
-                    {
-                      "title": "Discord",
-                      "value": "discord"
-                    },
-                    {
-                      "title": "Download",
-                      "value": "download"
-                    },
-                    {
-                      "title": "Microchip",
-                      "value": "microchip"
-                    },
-                    {
-                      "title": "Windows",
-                      "value": "windows"
-                    }
-                  ]
-                }
-              }
-            ]
-          }
-        ]
-      }
-    ],
-    "preview": {
-      "title": "title"
-    }
-  },
-  {
-    "name": "meetTheTeam",
-    "title": "Meet The Team Page",
-    "group": "site",
-    "singleton": true,
-    "fields": [
-      {
-        "name": "seoTitle",
-        "title": "SEO Title",
-        "type": "string"
-      },
-      {
-        "name": "seoDescription",
-        "title": "SEO Description",
-        "type": "text"
-      },
-      {
-        "name": "heroTitle",
-        "title": "Hero Title",
-        "type": "string"
-      },
-      {
-        "name": "heroSubtitle",
-        "title": "Hero Subtitle",
-        "type": "string"
-      },
-      {
-        "name": "showFounder",
-        "title": "Show Founder Section",
-        "type": "boolean",
-        "initialValue": true
-      },
-      {
-        "name": "founder",
-        "title": "Founder Card",
-        "type": "object",
-        "fields": [
-          {
-            "name": "badgeText",
-            "title": "Badge Text",
-            "type": "string"
-          },
-          {
-            "name": "name",
-            "title": "Name",
-            "type": "string"
-          },
-          {
-            "name": "title",
-            "title": "Title",
-            "type": "string"
-          },
-          {
-            "name": "bio",
-            "title": "Bio",
-            "type": "text"
-          },
-          {
-            "name": "avatar",
-            "title": "Avatar",
-            "type": "image",
-            "options": {
-              "hotspot": true
-            }
-          },
-          {
-            "name": "stats",
-            "title": "Stats",
-            "type": "array",
-            "of": [
-              {
-                "type": "object",
-                "fields": [
-                  {
-                    "name": "value",
-                    "title": "Value",
-                    "type": "string"
-                  },
-                  {
-                    "name": "label",
-                    "title": "Label",
-                    "type": "string"
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "name": "tags",
-            "title": "Tags",
-            "type": "array",
-            "of": [
-              {
-                "type": "string"
-              }
-            ]
-          },
-          {
-            "name": "socialLinks",
-            "title": "Social Links",
-            "type": "array",
-            "of": [
-              {
-                "type": "object",
-                "fields": [
-                  {
-                    "name": "label",
-                    "title": "Label",
-                    "type": "string"
-                  },
-                  {
-                    "name": "url",
-                    "title": "URL",
-                    "type": "url",
-                    "schemes": [
-                      "http",
-                      "https"
-                    ]
-                  },
-                  {
-                    "name": "icon",
-                    "title": "Icon",
-                    "type": "string",
-                    "options": {
-                      "list": [
-                        {
-                          "title": "X (Twitter)",
-                          "value": "x"
-                        },
-                        {
-                          "title": "Twitch",
-                          "value": "twitch"
-                        },
-                        {
-                          "title": "Discord",
-                          "value": "discord"
-                        },
-                        {
-                          "title": "Link",
-                          "value": "link"
-                        }
-                      ]
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      {
-        "name": "sections",
-        "title": "Team Sections",
-        "type": "array",
-        "of": [
-          {
-            "type": "object",
-            "fields": [
-              {
-                "name": "title",
-                "title": "Title",
-                "type": "string"
-              },
-              {
-                "name": "variant",
-                "title": "Card Style",
-                "type": "string",
-                "options": {
-                  "list": [
-                    {
-                      "title": "Standard",
-                      "value": "standard"
-                    },
-                    {
-                      "title": "Ambassador",
-                      "value": "ambassador"
-                    }
-                  ]
-                },
-                "initialValue": "standard"
-              },
-              {
-                "name": "cards",
-                "title": "Cards",
-                "type": "array",
-                "of": [
-                  {
-                    "type": "object",
-                    "fields": [
-                      {
-                        "name": "name",
-                        "title": "Name",
-                        "type": "string"
-                      },
-                      {
-                        "name": "title",
-                        "title": "Title",
-                        "type": "string"
-                      },
-                      {
-                        "name": "bio",
-                        "title": "Bio",
-                        "type": "text"
-                      },
-                      {
-                        "name": "avatar",
-                        "title": "Avatar",
-                        "type": "image",
-                        "options": {
-                          "hotspot": true
-                        }
-                      },
-                      {
-                        "name": "initials",
-                        "title": "Initials",
-                        "type": "string",
-                        "description": "Shown if no avatar image is provided."
-                      },
-                      {
-                        "name": "tags",
-                        "title": "Tags",
-                        "type": "array",
-                        "of": [
-                          {
-                            "type": "string"
-                          }
-                        ]
-                      },
-                      {
-                        "name": "platformBadge",
-                        "title": "Platform Badge",
-                        "type": "string"
-                      },
-                      {
-                        "name": "ctaLabel",
-                        "title": "CTA Label",
-                        "type": "string"
-                      },
-                      {
-                        "name": "ctaUrl",
-                        "title": "CTA URL",
-                        "type": "url",
-                        "schemes": [
-                          "http",
-                          "https"
-                        ]
-                      }
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      {
-        "name": "footer",
-        "title": "Footer CTA",
-        "type": "object",
-        "fields": [
-          {
-            "name": "note",
-            "title": "Note",
-            "type": "string"
-          },
-          {
-            "name": "buttonText",
-            "title": "Button Text",
-            "type": "string"
-          },
-          {
-            "name": "buttonUrl",
-            "title": "Button URL",
-            "type": "url",
-            "schemes": [
-              "http",
-              "https"
-            ]
-          },
-          {
-            "name": "showDiscordIcon",
-            "title": "Show Discord Icon",
-            "type": "boolean",
-            "initialValue": true
-          }
-        ]
-      }
-    ],
-    "preview": {
-      "title": "heroTitle"
-    }
-  },
-  {
-    "name": "package",
-    "title": "Packages",
-    "group": "commerce",
-    "singleton": false,
-    "fields": [
-      {
-        "name": "title",
-        "title": "Package Title",
-        "type": "string",
-        "description": "e.g. Performance Vertex Overhaul, XOC / Extreme Overclocking",
-        "required": true
-      },
-      {
-        "name": "price",
-        "title": "Price",
-        "type": "string",
-        "description": "Displayed as text, e.g. $79.99 or $199.99",
-        "required": true
-      },
-      {
-        "name": "description",
-        "title": "Short Description (shows under price)",
-        "type": "text",
-        "rows": 3,
-        "description": "One or two lines that summarize the package."
-      },
-      {
-        "name": "order",
-        "title": "Display Order",
-        "type": "number",
-        "description": "Controls package ordering (1 renders leftmost)",
-        "initialValue": 1,
-        "integer": true,
-        "min": 1
-      },
-      {
-        "name": "tag",
-        "title": "Highlight Tag",
-        "type": "string",
-        "description": "Optional label like 'Most Popular' (leave blank if none)"
-      },
-      {
-        "name": "tagGoldGlow",
-        "title": "Highlight Tag Gold Glow",
-        "type": "boolean",
-        "description": "Uses the gold glow styling for the highlight tag.",
-        "initialValue": false
-      },
-      {
-        "name": "checkedBullets",
-        "title": "Checked Bullet Points",
-        "type": "array",
-        "of": [
-          {
-            "type": "string"
-          }
-        ],
-        "description": "Bullet points shown as checked for this package.",
-        "unique": true
-      },
-      {
-        "name": "uncheckedBullets",
-        "title": "Unchecked Bullet Points",
-        "type": "array",
-        "of": [
-          {
-            "type": "string"
-          }
-        ],
-        "description": "Bullet points shown as unchecked for this package.",
-        "unique": true
-      },
-      {
-        "name": "features",
-        "title": "Full Breakdown Features (Modal)",
-        "type": "array",
-        "of": [
-          {
-            "type": "string"
-          }
-        ],
-        "description": "Detailed bullet points shown in Full Breakdown modal"
-      },
-      {
-        "name": "buttonText",
-        "title": "Button Text",
-        "type": "string",
-        "initialValue": "Book Now"
-      },
-      {
-        "name": "detailsButtonText",
-        "title": "Details Button Text",
-        "type": "string",
-        "description": "Label for the breakdown button on the packages page.",
-        "initialValue": "See What's Included"
-      },
-      {
-        "name": "isHighlighted",
-        "title": "Highlight Card",
-        "type": "boolean",
-        "description": "If true, adds glow & 'most popular' look.",
-        "initialValue": false
-      }
-    ],
-    "preview": {
-      "title": "title"
-    }
-  },
-  {
-    "name": "packagesSettings",
-    "title": "Packages Section",
-    "group": "site",
-    "singleton": true,
-    "fields": [
-      {
-        "name": "heading",
-        "title": "Heading",
-        "type": "string"
-      },
-      {
-        "name": "badgeText",
-        "title": "Badge Text",
-        "type": "string",
-        "description": "Small pill text shown under the heading."
-      },
-      {
-        "name": "subheading",
-        "title": "Subheading",
-        "type": "text",
-        "rows": 2,
-        "description": "Short line under the badge."
-      },
-      {
-        "name": "dividerText",
-        "title": "Divider Text",
-        "type": "text",
-        "rows": 3,
-        "description": "Text shown above the glow divider under the packages list."
-      }
-    ],
-    "preview": {
-      "title": "heading"
-    }
-  },
-  {
-    "name": "privacyPolicy",
-    "title": "Privacy Policy Page",
-    "group": "policies",
-    "singleton": true,
-    "fields": [
-      {
-        "name": "title",
-        "title": "Page Title",
-        "type": "string"
-      },
-      {
-        "name": "sections",
-        "title": "Sections",
-        "type": "array",
-        "of": [
-          {
-            "type": "object",
-            "fields": [
-              {
-                "name": "heading",
-                "title": "Heading",
-                "type": "string"
-              },
-              {
-                "name": "content",
-                "title": "Content",
-                "type": "array",
-                "of": [
-                  {
-                    "type": "block",
-                    "styles": [
-                      "normal",
-                      "h1",
-                      "h2",
-                      "h3",
-                      "h4",
-                      "h5",
-                      "h6",
-                      "blockquote"
-                    ],
-                    "lists": [
-                      "bullet",
-                      "number"
-                    ],
-                    "decorators": [
-                      "strong",
-                      "em",
-                      "code",
-                      "underline",
-                      "strike-through"
-                    ],
-                    "annotations": [
-                      {
-                        "name": "link",
-                        "type": "object",
-                        "fields": [
-                          {
-                            "name": "href",
-                            "title": "URL",
-                            "type": "url",
-                            "schemes": [
-                              "http",
-                              "https",
-                              "mailto",
-                              "tel"
-                            ],
-                            "allowRelative": true
-                          }
-                        ]
-                      }
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      {
-        "name": "lastUpdated",
-        "title": "Last Updated",
-        "type": "string"
-      }
-    ],
-    "preview": {
-      "title": "title"
-    }
-  },
-  {
-    "name": "proReviewsCarousel",
-    "title": "Pro Reviews Carousel",
-    "group": "site",
-    "singleton": true,
-    "fields": [
-      {
-        "name": "title",
-        "title": "Section Title",
-        "type": "string"
-      },
-      {
-        "name": "subtitle",
-        "title": "Subtitle",
-        "type": "string"
-      },
-      {
-        "name": "reviews",
-        "title": "Reviews",
-        "type": "array",
-        "of": [
-          {
-            "type": "object",
-            "fields": [
-              {
-                "name": "pfp",
-                "title": "Profile Picture",
-                "type": "image",
-                "options": {
-                  "hotspot": true
-                }
-              },
-              {
-                "name": "isVip",
-                "title": "VIP Glow Effect",
-                "type": "boolean",
-                "description": "Enable for important creators. Adds a golden border and glow.",
-                "initialValue": false
-              },
-              {
-                "name": "name",
-                "title": "Reviewer Name",
-                "type": "string",
-                "required": true
-              },
-              {
-                "name": "profession",
-                "title": "Profession",
-                "type": "string"
-              },
-              {
-                "name": "game",
-                "title": "Game",
-                "type": "string",
-                "description": "Shown above the FPS result."
-              },
-              {
-                "name": "optimizationResult",
-                "title": "Optimization Result",
-                "type": "string",
-                "description": "e.g. \"200 -> 1000\" or \"FPS Boosted\""
-              },
-              {
-                "name": "text",
-                "title": "Review Text",
-                "type": "text",
-                "description": "Make sure to check if it fits well in the cards, some can fit differently even when same size.",
-                "required": true,
-                "max": 290
-              },
-              {
-                "name": "rating",
-                "title": "Star Rating",
-                "type": "number",
-                "options": {
-                  "list": [
-                    {
-                      "title": "1 Star",
-                      "value": 1
-                    },
-                    {
-                      "title": "2 Stars",
-                      "value": 2
-                    },
-                    {
-                      "title": "3 Stars",
-                      "value": 3
-                    },
-                    {
-                      "title": "4 Stars",
-                      "value": 4
-                    },
-                    {
-                      "title": "5 Stars",
-                      "value": 5
-                    }
-                  ]
-                }
-              }
+      }),
+    ]),
+  ], { preview: { title: "title" } }),
+  doc("meetTheTeam", "Meet The Team Page", "site", true, [
+    str("seoTitle", "SEO Title"),
+    text("seoDescription", "SEO Description"),
+    str("heroTitle", "Hero Title"),
+    str("heroSubtitle", "Hero Subtitle"),
+    bool("showFounder", "Show Founder Section", { initialValue: true }),
+    obj("founder", "Founder Card", [
+      str("badgeText", "Badge Text"),
+      str("name", "Name"),
+      str("title", "Title"),
+      text("bio", "Bio"),
+      img("avatar", "Avatar"),
+      arrObj("stats", "Stats", [
+        str("value", "Value"),
+        str("label", "Label"),
+      ]),
+      arrStr("tags", "Tags"),
+      arrObj("socialLinks", "Social Links", [
+        str("label", "Label"),
+        url("url", "URL", { schemes: ["http", "https"] }),
+        str("icon", "Icon", {
+          options: {
+            list: [
+              { title: "X (Twitter)", value: "x" },
+              { title: "Twitch", value: "twitch" },
+              { title: "Discord", value: "discord" },
+              { title: "Link", value: "link" },
             ],
-            "preview": {
-              "title": "name",
-              "subtitle": "profession",
-              "media": "pfp"
-            }
-          }
-        ]
-      }
-    ],
-    "preview": {
-      "title": "title"
-    }
-  },
-  {
-    "name": "referralBox",
-    "title": "Referral Box",
-    "group": "site",
-    "singleton": true,
-    "fields": [
-      {
-        "name": "heading",
-        "title": "Heading",
-        "type": "string",
-        "required": true
-      },
-      {
-        "name": "description",
-        "title": "Description",
-        "type": "text",
-        "rows": 3
-      },
-      {
-        "name": "emailPlaceholder",
-        "title": "Email Placeholder",
-        "type": "string",
-        "initialValue": "Enter your email..."
-      },
-      {
-        "name": "startButtonText",
-        "title": "Get Started Button Text",
-        "type": "string",
-        "initialValue": "Get Started"
-      },
-      {
-        "name": "loginButtonText",
-        "title": "Login Button Text",
-        "type": "string",
-        "initialValue": "Login"
-      },
-      {
-        "name": "registerPath",
-        "title": "Register Path",
-        "type": "string",
-        "initialValue": "/referrals/register"
-      },
-      {
-        "name": "loginPath",
-        "title": "Login Path",
-        "type": "string",
-        "initialValue": "/login"
-      }
-    ],
-    "preview": {
-      "title": "heading"
-    },
-    "previewRule": "prepare({title}) {\n      return {title: title || 'Referral Box'}\n    }"
-  },
-  {
-    "name": "review",
-    "title": "Reviews",
-    "group": "site",
-    "singleton": false,
-    "fields": [
-      {
-        "name": "title",
-        "title": "Title",
-        "type": "string"
-      },
-      {
-        "name": "image",
-        "title": "Review Image",
-        "type": "image",
-        "options": {
-          "hotspot": true
-        }
-      },
-      {
-        "name": "alt",
-        "title": "Alt Text",
-        "type": "string"
-      }
-    ],
-    "preview": {
-      "title": "title"
-    }
-  },
-  {
-    "name": "services",
-    "title": "Services Section",
-    "group": "site",
-    "singleton": true,
-    "fields": [
-      {
-        "name": "heading",
-        "title": "Heading",
-        "type": "string"
-      },
-      {
-        "name": "subheading",
-        "title": "Subheading",
-        "type": "string"
-      },
-      {
-        "name": "cards",
-        "title": "Top Service Cards",
-        "type": "array",
-        "initialValue": [
-          {
-            "title": "Zero Lag",
-            "description": "Click. It happens. No delay in between.",
-            "iconType": "clock"
           },
-          {
-            "title": "Stutter Free",
-            "description": "Consistent frametimes across the board.",
-            "iconType": "zap"
-          },
-          {
-            "title": "FPS Unlocked",
-            "description": "You had more headroom than you thought.",
-            "iconType": "shield"
-          },
-          {
-            "title": "Deep Scan",
-            "description": "Shows you the actual bottleneck, not a guess.",
-            "iconType": "wrench"
-          },
-          {
-            "title": "Go Live",
-            "description": "OBS and your game stop competing for CPU.",
-            "iconType": "video"
-          },
-          {
-            "title": "No Throttle",
-            "description": "Stays fast through long renders and edits.",
-            "iconType": "cpu"
-          }
-        ],
-        "of": [
-          {
-            "type": "object",
-            "fields": [
-              {
-                "name": "title",
-                "title": "Title",
-                "type": "string"
-              },
-              {
-                "name": "description",
-                "title": "Description",
-                "type": "text"
-              },
-              {
-                "name": "iconType",
-                "title": "Icon (Preset)",
-                "type": "string",
-                "description": "Select a built-in icon OR upload a custom one below.",
-                "options": {
-                  "list": [
-                    {
-                      "title": "Zap (Lightning)",
-                      "value": "zap"
-                    },
-                    {
-                      "title": "Clock (Time)",
-                      "value": "clock"
-                    },
-                    {
-                      "title": "Shield (Security)",
-                      "value": "shield"
-                    },
-                    {
-                      "title": "Wrench (Tools)",
-                      "value": "wrench"
-                    },
-                    {
-                      "title": "Video (Camera)",
-                      "value": "video"
-                    },
-                    {
-                      "title": "CPU (Processor)",
-                      "value": "cpu"
-                    }
-                  ]
-                }
-              },
-              {
-                "name": "customIcon",
-                "title": "Custom Icon (Upload)",
-                "type": "image",
-                "description": "Upload an SVG or PNG. This overrides the preset icon selection.",
-                "options": {
-                  "hotspot": true
-                }
-              }
-            ]
-          }
-        ]
-      },
-      {
-        "name": "benchMetricLabel",
-        "title": "Default Metric Badge",
-        "type": "string",
-        "description": "Fallback badge if a game does not set its own (e.g., Avg FPS or 1% Lows).",
-        "initialValue": "Avg FPS"
-      },
-      {
-        "name": "benchBeforeLabel",
-        "title": "Before Label",
-        "type": "string",
-        "initialValue": "Before"
-      },
-      {
-        "name": "benchAfterLabel",
-        "title": "Optimized Label",
-        "type": "string",
-        "initialValue": "Optimized"
-      },
-      {
-        "name": "benchBadgeSuffix",
-        "title": "Badge Suffix",
-        "type": "string",
-        "description": "Suffix for the percent badge (e.g., FPS).",
-        "initialValue": "FPS"
-      },
-      {
-        "name": "benchPagePrefix",
-        "title": "Page Prefix",
-        "type": "string",
-        "initialValue": "Page"
-      },
-      {
-        "name": "benchPages",
-        "title": "Bench Pages",
-        "type": "array",
-        "of": [
-          {
-            "type": "object",
-            "name": "benchPage",
-            "fields": [
-              {
-                "name": "games",
-                "title": "Games (3 per page recommended)",
-                "type": "array",
-                "of": [
-                  {
-                    "type": "object",
-                    "name": "benchGame",
-                    "fields": [
-                      {
-                        "name": "gameTitle",
-                        "title": "Game Title",
-                        "type": "string"
-                      },
-                      {
-                        "name": "gameLogo",
-                        "title": "Game Logo",
-                        "type": "image",
-                        "options": {
-                          "hotspot": true
-                        }
-                      },
-                      {
-                        "name": "beforeFps",
-                        "title": "Before FPS",
-                        "type": "number"
-                      },
-                      {
-                        "name": "afterFps",
-                        "title": "Optimized FPS",
-                        "type": "number"
-                      },
-                      {
-                        "name": "metricLabel",
-                        "title": "Avg/low Badge",
-                        "type": "string",
-                        "description": "Shown under the game name",
-                        "initialValue": "Avg FPS"
-                      },
-                      {
-                        "name": "gpu",
-                        "title": "GPU",
-                        "type": "string"
-                      },
-                      {
-                        "name": "cpu",
-                        "title": "CPU",
-                        "type": "string"
-                      },
-                      {
-                        "name": "ram",
-                        "title": "RAM",
-                        "type": "string"
-                      }
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      }
-    ],
-    "preview": {
-      "title": "heading"
-    }
-  },
-  {
-    "name": "siteSettings",
-    "title": "Site Control",
-    "group": "site",
-    "singleton": true,
-    "fields": [
-      {
-        "name": "siteMode",
-        "title": "Site Mode",
-        "type": "string",
-        "initialValue": "maintenance",
-        "options": {
-          "layout": "radio",
-          "direction": "horizontal",
-          "list": [
-            {
-              "title": "Site Maintenance",
-              "value": "maintenance"
-            },
-            {
-              "title": "Site Live",
-              "value": "live"
-            }
-          ]
-        },
-        "required": true
-      }
-    ],
-    "preview": {
-      "siteMode": "siteMode"
-    },
-    "previewRule": "({siteMode}) => ({\n      title: 'Site Control',\n      subtitle: siteMode === 'live' ? 'Site Live' : 'Site Maintenance',\n    })"
-  },
-  {
-    "name": "supportedGames",
-    "title": "Supported Games Section",
-    "group": "site",
-    "singleton": true,
-    "fields": [
-      {
-        "name": "title",
-        "title": "Title",
-        "type": "string",
-        "initialValue": "Supported Games"
-      },
-      {
-        "name": "subtitle",
-        "title": "Subtitle",
-        "type": "string"
-      },
-      {
-        "name": "showAllLabel",
-        "title": "Show All Button Label",
-        "type": "string",
-        "initialValue": "Show All"
-      },
-      {
-        "name": "showLessLabel",
-        "title": "Show Less Button Label",
-        "type": "string",
-        "initialValue": "Show Less"
-      },
-      {
-        "name": "featuredGames",
-        "title": "Featured Games (max 6)",
-        "type": "array",
-        "max": 6,
-        "of": [
-          {
-            "type": "object",
-            "fields": [
-              {
-                "name": "title",
-                "title": "Game Title",
-                "type": "string"
-              },
-              {
-                "name": "coverImage",
-                "title": "Cover Image",
-                "type": "image",
-                "options": {
-                  "hotspot": true
-                }
-              }
-            ]
-          }
-        ]
-      },
-      {
-        "name": "moreGames",
-        "title": "More Games",
-        "type": "array",
-        "of": [
-          {
-            "type": "object",
-            "fields": [
-              {
-                "name": "title",
-                "title": "Game Title",
-                "type": "string"
-              },
-              {
-                "name": "coverImage",
-                "title": "Cover Image",
-                "type": "image",
-                "options": {
-                  "hotspot": true
-                }
-              }
-            ]
-          }
-        ]
-      }
-    ],
-    "preview": {
-      "title": "title"
-    }
-  },
-  {
-    "name": "terms",
-    "title": "Terms and Conditions",
-    "group": "policies",
-    "singleton": true,
-    "fields": [
-      {
-        "name": "title",
-        "title": "Main Title",
-        "type": "string"
-      },
-      {
-        "name": "lastUpdated",
-        "title": "Last Updated",
-        "type": "string"
-      },
-      {
-        "name": "sections",
-        "title": "Sections",
-        "type": "array",
-        "of": [
-          {
-            "type": "object",
-            "fields": [
-              {
-                "name": "heading",
-                "title": "Section Heading",
-                "type": "string"
-              },
-              {
-                "name": "content",
-                "title": "Content",
-                "type": "array",
-                "of": [
-                  {
-                    "type": "block",
-                    "styles": [
-                      "normal",
-                      "h1",
-                      "h2",
-                      "h3",
-                      "h4",
-                      "h5",
-                      "h6",
-                      "blockquote"
-                    ],
-                    "lists": [
-                      "bullet",
-                      "number"
-                    ],
-                    "decorators": [
-                      "strong",
-                      "em",
-                      "code",
-                      "underline",
-                      "strike-through"
-                    ],
-                    "annotations": [
-                      {
-                        "name": "link",
-                        "type": "object",
-                        "fields": [
-                          {
-                            "name": "href",
-                            "title": "URL",
-                            "type": "url",
-                            "schemes": [
-                              "http",
-                              "https",
-                              "mailto",
-                              "tel"
-                            ],
-                            "allowRelative": true
-                          }
-                        ]
-                      }
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      }
-    ],
-    "preview": {
-      "title": "title"
-    }
-  },
-  {
-    "name": "tool",
-    "title": "Tool",
-    "group": "site",
-    "singleton": false,
-    "fields": [
-      {
-        "name": "title",
-        "title": "Tool Name",
-        "type": "string",
-        "required": true
-      },
-      {
-        "name": "sortOrder",
-        "title": "Sort Order",
-        "type": "number",
-        "description": "Lower number = appears earlier in the list"
-      },
-      {
-        "name": "category",
-        "title": "Category",
-        "type": "string",
-        "description": "Type any label you want (e.g. Monitoring, Benchmarks, Overclocking, RAM, BIOS, etc.)"
-      },
-      {
-        "name": "shortDescription",
-        "title": "Short Description",
-        "type": "text",
-        "rows": 3,
-        "description": "A brief line about what this tool is used for."
-      },
-      {
-        "name": "icon",
-        "title": "Icon",
-        "type": "image",
-        "options": {
-          "hotspot": true
-        },
-        "description": "Small square logo for the card."
-      },
-      {
-        "name": "downloadMode",
-        "title": "Download Mode",
-        "type": "string",
-        "options": {
-          "list": [
-            {
-              "title": "Official / External link",
-              "value": "external"
-            },
-            {
-              "title": "Hosted file on Roo",
-              "value": "hosted"
-            }
+        }),
+      ]),
+    ]),
+    arrObj("sections", "Team Sections", [
+      str("title", "Title"),
+      str("variant", "Card Style", {
+        options: {
+          list: [
+            { title: "Standard", value: "standard" },
+            { title: "Ambassador", value: "ambassador" },
           ],
-          "layout": "radio"
         },
-        "initialValue": "external",
-        "required": true
-      },
-      {
-        "name": "downloadUrl",
-        "title": "External Download URL",
-        "type": "url",
-        "description": "Used when mode = external (e.g. CPUID download link).",
-        "hiddenRule": "({parent}) => parent?.downloadMode !== 'external'",
-        "customRule": "tool.downloadUrl",
-        "schemes": [
-          "http",
-          "https"
-        ]
-      },
-      {
-        "name": "downloadFile",
-        "title": "Hosted Installer / ZIP",
-        "type": "file",
-        "description": "Upload the installer if you want to serve it directly from Roo (used when mode = hosted).",
-        "hiddenRule": "({parent}) => parent?.downloadMode !== 'hosted'",
-        "customRule": "tool.downloadFile"
-      },
-      {
-        "name": "officialSite",
-        "title": "Official Website",
-        "type": "url",
-        "description": "Main site for the tool, if you want a separate Official Site button.",
-        "schemes": [
-          "http",
-          "https"
-        ]
-      },
-      {
-        "name": "downloadNote",
-        "title": "Download Note",
-        "type": "string",
-        "description": "e.g.\"Download from official CPUID mirror\" or \"Installer hosted directly by Roo Industries.\""
-      }
-    ],
-    "preview": {
-      "title": "title"
-    }
-  },
-  {
-    "name": "upgradeLink",
-    "title": "Upgrade Links",
-    "group": "commerce",
-    "singleton": false,
-    "fields": [
-      {
-        "name": "title",
-        "title": "Link Title",
-        "type": "string",
-        "description": "Shown as the page heading.",
-        "required": true
-      },
-      {
-        "name": "slug",
-        "title": "Link Slug",
-        "type": "slug",
-        "options": {
-          "source": "title"
+        initialValue: "standard",
+      }),
+      arrObj("cards", "Cards", [
+        str("name", "Name"),
+        str("title", "Title"),
+        text("bio", "Bio"),
+        img("avatar", "Avatar"),
+        str("initials", "Initials", { description: "Shown if no avatar image is provided." }),
+        arrStr("tags", "Tags"),
+        str("platformBadge", "Platform Badge"),
+        str("ctaLabel", "CTA Label"),
+        url("ctaUrl", "CTA URL", { schemes: ["http", "https"] }),
+      ]),
+    ]),
+    obj("footer", "Footer CTA", [
+      str("note", "Note"),
+      str("buttonText", "Button Text"),
+      url("buttonUrl", "Button URL", { schemes: ["http", "https"] }),
+      bool("showDiscordIcon", "Show Discord Icon", { initialValue: true }),
+    ]),
+  ], { preview: { title: "heroTitle" } }),
+  doc("package", "Packages", "commerce", false, [
+    str("title", "Package Title", {
+      description: "e.g. Performance Vertex Overhaul, XOC / Extreme Overclocking",
+      required: true,
+    }),
+    str("price", "Price", { description: "Displayed as text, e.g. $79.99 or $199.99", required: true }),
+    text("description", "Short Description (shows under price)", { rows: 3, description: "One or two lines that summarize the package." }),
+    num("order", "Display Order", {
+      description: "Controls package ordering (1 renders leftmost)",
+      initialValue: 1,
+      integer: true,
+      min: 1,
+    }),
+    str("tag", "Highlight Tag", { description: "Optional label like 'Most Popular' (leave blank if none)" }),
+    bool("tagGoldGlow", "Highlight Tag Gold Glow", {
+      description: "Uses the gold glow styling for the highlight tag.",
+      initialValue: false,
+    }),
+    arrStr("checkedBullets", "Checked Bullet Points", { description: "Bullet points shown as checked for this package.", unique: true }),
+    arrStr("uncheckedBullets", "Unchecked Bullet Points", { description: "Bullet points shown as unchecked for this package.", unique: true }),
+    arrStr("features", "Full Breakdown Features (Modal)", { description: "Detailed bullet points shown in Full Breakdown modal" }),
+    str("buttonText", "Button Text", { initialValue: "Book Now" }),
+    str("detailsButtonText", "Details Button Text", {
+      description: "Label for the breakdown button on the packages page.",
+      initialValue: "See What's Included",
+    }),
+    bool("isHighlighted", "Highlight Card", { description: "If true, adds glow & 'most popular' look.", initialValue: false }),
+  ], { preview: { title: "title" } }),
+  doc("packagesSettings", "Packages Section", "site", true, [
+    str("heading", "Heading"),
+    str("badgeText", "Badge Text", { description: "Small pill text shown under the heading." }),
+    text("subheading", "Subheading", { rows: 2, description: "Short line under the badge." }),
+    text("dividerText", "Divider Text", {
+      rows: 3,
+      description: "Text shown above the glow divider under the packages list.",
+    }),
+  ], { preview: { title: "heading" } }),
+  doc("privacyPolicy", "Privacy Policy Page", "policies", true, [
+    str("title", "Page Title"),
+    arrObj("sections", "Sections", [
+      str("heading", "Heading"),
+      portableTextField("content", "Content"),
+    ]),
+    str("lastUpdated", "Last Updated"),
+  ], { preview: { title: "title" } }),
+  doc("proReviewsCarousel", "Pro Reviews Carousel", "site", true, [
+    str("title", "Section Title"),
+    str("subtitle", "Subtitle"),
+    arrObj("reviews", "Reviews", [
+      img("pfp", "Profile Picture"),
+      bool("isVip", "VIP Glow Effect", {
+        description: "Enable for important creators. Adds a golden border and glow.",
+        initialValue: false,
+      }),
+      str("name", "Reviewer Name", { required: true }),
+      str("profession", "Profession"),
+      str("game", "Game", { description: "Shown above the FPS result." }),
+      str("optimizationResult", "Optimization Result", { description: "e.g. \"200 -> 1000\" or \"FPS Boosted\"" }),
+      text("text", "Review Text", {
+        description: "Make sure to check if it fits well in the cards, some can fit differently even when same size.",
+        required: true,
+        max: 290,
+      }),
+      num("rating", "Star Rating", {
+        options: {
+          list: [
+            { title: "1 Star", value: 1 },
+            { title: "2 Stars", value: 2 },
+            { title: "3 Stars", value: 3 },
+            { title: "4 Stars", value: 4 },
+            { title: "5 Stars", value: 5 },
+          ],
         },
-        "description": "Use in URL: rooindustries/upgrade/<link that you put in the field down here>",
-        "required": true
-      },
-      {
-        "name": "targetPackage",
-        "title": "Upgrade To Package",
-        "type": "reference",
-        "to": [
-          "package"
+      }),
+    ], {  }, { preview: { title: "name", subtitle: "profession", media: "pfp" } }),
+  ], { preview: { title: "title" } }),
+  doc("referralBox", "Referral Box", "site", true, [
+    str("heading", "Heading", { required: true }),
+    text("description", "Description", { rows: 3 }),
+    str("emailPlaceholder", "Email Placeholder", { initialValue: "Enter your email..." }),
+    str("startButtonText", "Get Started Button Text", { initialValue: "Get Started" }),
+    str("loginButtonText", "Login Button Text", { initialValue: "Login" }),
+    str("registerPath", "Register Path", { initialValue: "/referrals/register" }),
+    str("loginPath", "Login Path", { initialValue: "/login" }),
+  ], {
+    preview: { title: "heading" },
+    previewRule: "prepare({title}) {\n      return {title: title || 'Referral Box'}\n    }",
+  }),
+  doc("review", "Reviews", "site", false, [
+    str("title", "Title"),
+    img("image", "Review Image"),
+    str("alt", "Alt Text"),
+  ], { preview: { title: "title" } }),
+  doc("services", "Services Section", "site", true, [
+    str("heading", "Heading"),
+    str("subheading", "Subheading"),
+    arrObj("cards", "Top Service Cards", [
+      str("title", "Title"),
+      text("description", "Description"),
+      str("iconType", "Icon (Preset)", {
+        description: "Select a built-in icon OR upload a custom one below.",
+        options: {
+          list: [
+            { title: "Zap (Lightning)", value: "zap" },
+            { title: "Clock (Time)", value: "clock" },
+            { title: "Shield (Security)", value: "shield" },
+            { title: "Wrench (Tools)", value: "wrench" },
+            { title: "Video (Camera)", value: "video" },
+            { title: "CPU (Processor)", value: "cpu" },
+          ],
+        },
+      }),
+      img("customIcon", "Custom Icon (Upload)", { description: "Upload an SVG or PNG. This overrides the preset icon selection." }),
+    ], {
+      initialValue: [
+        {
+          title: "Zero Lag",
+          description: "Click. It happens. No delay in between.",
+          iconType: "clock",
+        },
+        {
+          title: "Stutter Free",
+          description: "Consistent frametimes across the board.",
+          iconType: "zap",
+        },
+        {
+          title: "FPS Unlocked",
+          description: "You had more headroom than you thought.",
+          iconType: "shield",
+        },
+        {
+          title: "Deep Scan",
+          description: "Shows you the actual bottleneck, not a guess.",
+          iconType: "wrench",
+        },
+        {
+          title: "Go Live",
+          description: "OBS and your game stop competing for CPU.",
+          iconType: "video",
+        },
+        {
+          title: "No Throttle",
+          description: "Stays fast through long renders and edits.",
+          iconType: "cpu",
+        },
+      ],
+    }),
+    str("benchMetricLabel", "Default Metric Badge", {
+      description: "Fallback badge if a game does not set its own (e.g., Avg FPS or 1% Lows).",
+      initialValue: "Avg FPS",
+    }),
+    str("benchBeforeLabel", "Before Label", { initialValue: "Before" }),
+    str("benchAfterLabel", "Optimized Label", { initialValue: "Optimized" }),
+    str("benchBadgeSuffix", "Badge Suffix", { description: "Suffix for the percent badge (e.g., FPS).", initialValue: "FPS" }),
+    str("benchPagePrefix", "Page Prefix", { initialValue: "Page" }),
+    arrObj("benchPages", "Bench Pages", [
+      arrObj("games", "Games (3 per page recommended)", [
+        str("gameTitle", "Game Title"),
+        img("gameLogo", "Game Logo"),
+        num("beforeFps", "Before FPS"),
+        num("afterFps", "Optimized FPS"),
+        str("metricLabel", "Avg/low Badge", { description: "Shown under the game name", initialValue: "Avg FPS" }),
+        str("gpu", "GPU"),
+        str("cpu", "CPU"),
+        str("ram", "RAM"),
+      ], {  }, { name: "benchGame" }),
+    ], {  }, { name: "benchPage" }),
+  ], { preview: { title: "heading" } }),
+  doc("siteSettings", "Site Control", "site", true, [
+    str("siteMode", "Site Mode", {
+      initialValue: "maintenance",
+      options: {
+        layout: "radio",
+        direction: "horizontal",
+        list: [
+          { title: "Site Maintenance", value: "maintenance" },
+          { title: "Site Live", value: "live" },
         ],
-        "required": true
       },
-      {
-        "name": "intro",
-        "title": "Short Intro Text",
-        "type": "text",
-        "rows": 3,
-        "description": "short line shown under the heading if u want."
-      }
-    ],
-    "preview": {
-      "title": "title",
-      "packageTitle": "targetPackage.title",
-      "slug": "slug.current"
-    },
-    "previewRule": "prepare({title, packageTitle, slug}) {\n      return {\n        title: title || 'Upgrade Link',\n        subtitle: [packageTitle, slug ? `/${slug}` : ''].filter(Boolean).join(' - '),\n      }\n    }"
-  }
+      required: true,
+    }),
+  ], {
+    preview: { siteMode: "siteMode" },
+    previewRule: "({siteMode}) => ({\n      title: 'Site Control',\n      subtitle: siteMode === 'live' ? 'Site Live' : 'Site Maintenance',\n    })",
+  }),
+  doc("supportedGames", "Supported Games Section", "site", true, [
+    str("title", "Title", { initialValue: "Supported Games" }),
+    str("subtitle", "Subtitle"),
+    str("showAllLabel", "Show All Button Label", { initialValue: "Show All" }),
+    str("showLessLabel", "Show Less Button Label", { initialValue: "Show Less" }),
+    arrObj("featuredGames", "Featured Games (max 6)", [
+      str("title", "Game Title"),
+      img("coverImage", "Cover Image"),
+    ], { max: 6 }),
+    arrObj("moreGames", "More Games", [
+      str("title", "Game Title"),
+      img("coverImage", "Cover Image"),
+    ]),
+  ], { preview: { title: "title" } }),
+  doc("terms", "Terms and Conditions", "policies", true, [
+    str("title", "Main Title"),
+    str("lastUpdated", "Last Updated"),
+    arrObj("sections", "Sections", [
+      str("heading", "Section Heading"),
+      portableTextField("content", "Content"),
+    ]),
+  ], { preview: { title: "title" } }),
+  doc("tool", "Tool", "site", false, [
+    str("title", "Tool Name", { required: true }),
+    num("sortOrder", "Sort Order", { description: "Lower number = appears earlier in the list" }),
+    str("category", "Category", {
+      description: "Type any label you want (e.g. Monitoring, Benchmarks, Overclocking, RAM, BIOS, etc.)",
+    }),
+    text("shortDescription", "Short Description", { rows: 3, description: "A brief line about what this tool is used for." }),
+    img("icon", "Icon", { description: "Small square logo for the card." }),
+    str("downloadMode", "Download Mode", {
+      options: {
+        list: [
+          { title: "Official / External link", value: "external" },
+          { title: "Hosted file on Roo", value: "hosted" },
+        ],
+        layout: "radio",
+      },
+      initialValue: "external",
+      required: true,
+    }),
+    url("downloadUrl", "External Download URL", {
+      description: "Used when mode = external (e.g. CPUID download link).",
+      hiddenRule: "({parent}) => parent?.downloadMode !== 'external'",
+      customRule: "tool.downloadUrl",
+      schemes: ["http", "https"],
+    }),
+    field("downloadFile", "Hosted Installer / ZIP", "file", {
+      description: "Upload the installer if you want to serve it directly from Roo (used when mode = hosted).",
+      hiddenRule: "({parent}) => parent?.downloadMode !== 'hosted'",
+      customRule: "tool.downloadFile",
+    }),
+    url("officialSite", "Official Website", {
+      description: "Main site for the tool, if you want a separate Official Site button.",
+      schemes: ["http", "https"],
+    }),
+    str("downloadNote", "Download Note", {
+      description: "e.g.\"Download from official CPUID mirror\" or \"Installer hosted directly by Roo Industries.\"",
+    }),
+  ], { preview: { title: "title" } }),
+  doc("upgradeLink", "Upgrade Links", "commerce", false, [
+    str("title", "Link Title", { description: "Shown as the page heading.", required: true }),
+    field("slug", "Link Slug", "slug", {
+      options: { source: "title" },
+      description: "Use in URL: rooindustries/upgrade/<link that you put in the field down here>",
+      required: true,
+    }),
+    field("targetPackage", "Upgrade To Package", "reference", { to: ["package"], required: true }),
+    text("intro", "Short Intro Text", { rows: 3, description: "short line shown under the heading if u want." }),
+  ], {
+    preview: { title: "title", packageTitle: "targetPackage.title", slug: "slug.current" },
+    previewRule: "prepare({title, packageTitle, slug}) {\n      return {\n        title: title || 'Upgrade Link',\n        subtitle: [packageTitle, slug ? `/${slug}` : ''].filter(Boolean).join(' - '),\n      }\n    }",
+  }),
 ];
 
 export const CONTENT_TYPES = Object.freeze(definitions.map(markFieldUsage));
 
-export const PORTABLE_TEXT_DEFAULTS = Object.freeze({
-  styles: ["normal", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote"],
-  lists: ["bullet", "number"],
-  decorators: ["strong", "em", "code", "underline", "strike-through"],
-});
+export const PORTABLE_TEXT_DEFAULTS = Object.freeze({ ...PORTABLE_TEXT_BLOCK_DEFAULTS });
 
 const plainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const canonical = (value) => JSON.stringify(value, (_, item) => plainObject(item) ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);

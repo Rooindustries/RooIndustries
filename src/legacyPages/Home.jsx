@@ -1,24 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import Hero from "../components/Hero";
 import Services from "../components/Services";
 import Packages from "../components/Packages";
 import Faq from "../components/Faq";
-import { Link, useLocation } from "react-router-dom";
-import {
-  HOME_SECTION_PREFETCH_BY_HASH,
-  prefetchHomeSectionData,
-} from "../lib/homeSectionData";
-import {
-  isHomeSectionHash,
-  normalizeSectionHash,
-  readPendingSectionTarget,
-} from "../lib/sectionNavigation";
-import { useLowPerformanceMode } from "../lib/performanceMode";
 import StreamerYoutuberReviews from "../components/StreamerYoutuberReviews";
 import Footer from "../components/Footer";
 import HowItWorks from "../components/HowItWorks";
 import ReferralBox from "../components/ReferralBox";
 import SupportedGames from "../components/SupportedGames";
+import { HOME_SECTION_PREFETCH_BY_HASH, prefetchHomeSectionData } from "../lib/homeSectionData";
+import { isHomeSectionHash, normalizeSectionHash, readPendingSectionTarget } from "../lib/sectionNavigation";
+import { useLowPerformanceMode } from "../lib/performanceMode";
 import useHomeSectionLinkHandler from "../lib/useHomeSectionLinkHandler";
 
 const DEFERRED_HEIGHTS = {
@@ -28,29 +21,22 @@ const DEFERRED_HEIGHTS = {
   faq: "[--deferred-height:1180px]",
   referral: "[--deferred-height:300px] sm:[--deferred-height:175px] lg:[--deferred-height:128px]",
 };
+const SECTION_STYLE = { scrollMarginTop: "var(--section-nav-offset)" };
 
-function DeferredSection({
-  children,
-  fallbackClassName,
-  rootMargin = "240px 0px",
-  eager = false,
-}) {
+function DeferredSection({ children, fallbackClassName, rootMargin = "240px 0px", eager = false, heightClass, contentStyle }) {
   const ref = useRef(null);
   const [isVisible, setIsVisible] = useState(eager);
 
   useEffect(() => {
-    if (eager) {
-      setIsVisible(true);
-    }
+    if (eager) setIsVisible(true);
   }, [eager]);
 
   useEffect(() => {
-    if (isVisible) return;
+    if (isVisible) return undefined;
     if (typeof IntersectionObserver === "undefined" || !ref.current) {
       setIsVisible(true);
-      return;
+      return undefined;
     }
-
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) {
@@ -60,7 +46,6 @@ function DeferredSection({
       },
       { rootMargin }
     );
-
     observer.observe(ref.current);
     return () => observer.disconnect();
   }, [isVisible, rootMargin]);
@@ -68,7 +53,9 @@ function DeferredSection({
   return (
     <div ref={ref}>
       {isVisible ? (
-        children
+        heightClass ? (
+          <div className={`deferred-section-content ${heightClass}`} style={contentStyle}>{children}</div>
+        ) : children
       ) : (
         <div aria-hidden="true" data-section-placeholder="" className={fallbackClassName} />
       )}
@@ -80,123 +67,61 @@ export default function Home({ initialData = null, heroHeadingTag = "h1" }) {
   const location = useLocation();
   const isLowPerf = useLowPerformanceMode();
   const handleHomeSectionLink = useHomeSectionLinkHandler();
-  const resolveSectionIntentHash = () =>
-    normalizeSectionHash(
-      (typeof window !== "undefined" ? window.location.hash : "") ||
-        location.hash ||
-        ""
-    );
   const [forceEagerSections, setForceEagerSections] = useState(false);
   // Render sections eagerly in low-perf mode to avoid React render bursts; content-visibility defers painting.
   const eagerAll = forceEagerSections || isLowPerf;
-  const sectionContentStyle = forceEagerSections
-    ? { contentVisibility: "visible" }
-    : undefined;
+  const contentStyle = forceEagerSections ? { contentVisibility: "visible" } : undefined;
 
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
-
     const syncForceEagerSections = () => {
-      const hasSectionIntent = isHomeSectionHash(resolveSectionIntentHash());
-      const hasPendingSectionIntent = isHomeSectionHash(
-        readPendingSectionTarget()
-      );
-      if (hasSectionIntent || hasPendingSectionIntent) {
+      const hash = normalizeSectionHash((window.location.hash || "") || location.hash || "");
+      if (isHomeSectionHash(hash) || isHomeSectionHash(readPendingSectionTarget())) {
         setForceEagerSections(true);
       }
     };
-
     syncForceEagerSections();
     window.addEventListener("hashchange", syncForceEagerSections);
-    window.addEventListener(
-      "roo:pending-section-target",
-      syncForceEagerSections
-    );
-
+    window.addEventListener("roo:pending-section-target", syncForceEagerSections);
     return () => {
       window.removeEventListener("hashchange", syncForceEagerSections);
-      window.removeEventListener(
-        "roo:pending-section-target",
-        syncForceEagerSections
-      );
+      window.removeEventListener("roo:pending-section-target", syncForceEagerSections);
     };
   }, [location.hash]);
 
   useEffect(() => {
-    if (typeof window === "undefined" || isLowPerf) {
-      return undefined;
-    }
-
+    if (typeof window === "undefined" || isLowPerf) return undefined;
     const isPhone =
-      window.matchMedia("(max-width: 767px)").matches &&
-      window.matchMedia("(pointer: coarse)").matches;
-    if (!isPhone) {
-      return undefined;
-    }
-
-    const warmCtaSections = () => {
-      const warmKeys = Array.from(
-        new Set([
-          ...(HOME_SECTION_PREFETCH_BY_HASH["#packages"] || []),
-          ...(HOME_SECTION_PREFETCH_BY_HASH["#how-it-works"] || []),
-        ])
-      );
-      prefetchHomeSectionData(warmKeys).catch(() => {});
-    };
-
-    warmCtaSections();
+      window.matchMedia("(max-width: 767px)").matches && window.matchMedia("(pointer: coarse)").matches;
+    if (!isPhone) return undefined;
+    const warmKeys = Array.from(
+      new Set([...(HOME_SECTION_PREFETCH_BY_HASH["#packages"] || []), ...(HOME_SECTION_PREFETCH_BY_HASH["#how-it-works"] || [])])
+    );
+    prefetchHomeSectionData(warmKeys).catch(() => null);
     return undefined;
   }, [isLowPerf]);
 
   return (
     <>
       <Hero initialData={initialData?.hero || null} headingTag={heroHeadingTag} />
-      <DeferredSection
-        fallbackClassName="min-h-[480px] sm:min-h-[348px]"
-        rootMargin="160px 0px"
-        eager={eagerAll}
-      >
+      <DeferredSection fallbackClassName="min-h-[480px] sm:min-h-[348px]" rootMargin="160px 0px" eager={eagerAll}>
         <StreamerYoutuberReviews initialData={initialData?.reviews || null} />
       </DeferredSection>
-      <section id="services" style={{ scrollMarginTop: "var(--section-nav-offset)" }}>
-        <Services
-          initialData={initialData?.services || null}
-          initialAboutData={initialData?.about || null}
-        />
+      <section id="services" style={SECTION_STYLE}>
+        <Services initialData={initialData?.services || null} initialAboutData={initialData?.about || null} />
       </section>
-      <section id="packages" style={{ scrollMarginTop: "var(--section-nav-offset)" }}>
-        <DeferredSection
-          fallbackClassName="min-h-[2800px] sm:min-h-[620px]"
-          rootMargin="300px 0px"
-          eager={eagerAll}
-        >
-          <div
-            className={`deferred-section-content ${DEFERRED_HEIGHTS.packages}`}
-            style={sectionContentStyle}
-          >
-            <Packages
-              initialPackages={initialData?.packagesList || null}
-              initialSectionCopy={initialData?.packagesSettings || null}
-              initialReviews={Array.isArray(initialData?.reviews?.reviews) ? initialData.reviews : null}
-            />
-          </div>
+      <section id="packages" style={SECTION_STYLE}>
+        <DeferredSection fallbackClassName="min-h-[2800px] sm:min-h-[620px]" rootMargin="300px 0px" eager={eagerAll} heightClass={DEFERRED_HEIGHTS.packages} contentStyle={contentStyle}>
+          <Packages
+            initialPackages={initialData?.packagesList || null}
+            initialSectionCopy={initialData?.packagesSettings || null}
+            initialReviews={Array.isArray(initialData?.reviews?.reviews) ? initialData.reviews : null}
+          />
         </DeferredSection>
       </section>
-      <section
-        id="how-it-works"
-        style={{ scrollMarginTop: "var(--section-nav-offset)" }}
-      >
-        <DeferredSection
-          fallbackClassName="min-h-[340px]"
-          rootMargin="220px 0px"
-          eager={eagerAll}
-        >
-          <div
-            className={`deferred-section-content ${DEFERRED_HEIGHTS.howItWorks}`}
-            style={sectionContentStyle}
-          >
-            <HowItWorks initialData={initialData?.howItWorks || null} />
-          </div>
+      <section id="how-it-works" style={SECTION_STYLE}>
+        <DeferredSection fallbackClassName="min-h-[340px]" rootMargin="220px 0px" eager={eagerAll} heightClass={DEFERRED_HEIGHTS.howItWorks} contentStyle={contentStyle}>
+          <HowItWorks initialData={initialData?.howItWorks || null} />
         </DeferredSection>
       </section>
       <div className="mt-4 flex items-center justify-center">
@@ -212,48 +137,21 @@ export default function Home({ initialData = null, heroHeadingTag = "h1" }) {
           <span className="glow-line glow-line-left" />
         </Link>
       </div>
-      <DeferredSection
-        fallbackClassName="min-h-[360px]"
-        rootMargin="220px 0px"
-        eager={eagerAll}
-      >
-        <div
-          className={`deferred-section-content ${DEFERRED_HEIGHTS.supportedGames}`}
-          style={sectionContentStyle}
-        >
-          <SupportedGames initialData={initialData?.supportedGames || null} />
-        </div>
+      <DeferredSection fallbackClassName="min-h-[360px]" rootMargin="220px 0px" eager={eagerAll} heightClass={DEFERRED_HEIGHTS.supportedGames} contentStyle={contentStyle}>
+        <SupportedGames initialData={initialData?.supportedGames || null} />
       </DeferredSection>
-      <section id="faq" style={{ scrollMarginTop: "var(--section-nav-offset)" }}>
-        <DeferredSection
-          fallbackClassName="min-h-[380px]"
-          rootMargin="220px 0px"
-          eager={eagerAll}
-        >
-          <div
-            className={`deferred-section-content ${DEFERRED_HEIGHTS.faq}`}
-            style={sectionContentStyle}
-          >
-            <Faq
-              compact
-              onPaginationStart={() => setForceEagerSections(true)}
-              initialFaqCopy={initialData?.faqSettings || null}
-              initialQuestions={initialData?.faqQuestions || null}
-            />
-          </div>
+      <section id="faq" style={SECTION_STYLE}>
+        <DeferredSection fallbackClassName="min-h-[380px]" rootMargin="220px 0px" eager={eagerAll} heightClass={DEFERRED_HEIGHTS.faq} contentStyle={contentStyle}>
+          <Faq
+            compact
+            onPaginationStart={() => setForceEagerSections(true)}
+            initialFaqCopy={initialData?.faqSettings || null}
+            initialQuestions={initialData?.faqQuestions || null}
+          />
         </DeferredSection>
       </section>
-      <DeferredSection
-        fallbackClassName="min-h-[160px]"
-        rootMargin="220px 0px"
-        eager={eagerAll}
-      >
-        <div
-          className={`deferred-section-content ${DEFERRED_HEIGHTS.referral}`}
-          style={sectionContentStyle}
-        >
-          <ReferralBox initialData={initialData?.referralBox || null} />
-        </div>
+      <DeferredSection fallbackClassName="min-h-[160px]" rootMargin="220px 0px" eager={eagerAll} heightClass={DEFERRED_HEIGHTS.referral} contentStyle={contentStyle}>
+        <ReferralBox initialData={initialData?.referralBox || null} />
       </DeferredSection>
       <Footer />
     </>

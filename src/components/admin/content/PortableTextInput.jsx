@@ -1,29 +1,9 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import {
-  ArrowDown,
-  ArrowUp,
-  Bold,
-  Code,
-  Italic,
-  Link2,
-  Link2Off,
-  Plus,
-  Strikethrough,
-  Trash2,
-  Underline,
-} from "lucide-react";
+import { ArrowDown, ArrowUp, Bold, Code, Italic, Link2, Link2Off, Plus, Strikethrough, Trash2, Underline } from "lucide-react";
 import styles from "./ContentAdmin.module.css";
-import {
-  BLOCK_STYLES,
-  LIST_TYPES,
-  SAFE_LINK,
-  emptyBlock,
-  endsWithLineBreakNode,
-  readBlockFrom,
-  renderBlockInto,
-} from "./portableText";
+import { BLOCK_STYLES, LIST_TYPES, SAFE_LINK, emptyBlock, endsWithLineBreakNode, readBlockFrom, renderBlockInto } from "./portableText";
 
 const runCommand = (command, value) => {
   try {
@@ -100,9 +80,9 @@ function BlockEditor({ block, label, onChange, onSplit, onRemoveEmpty, registerE
   };
 
   const handleKeyDown = (event) => {
+    const editor = editorRef.current;
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      const editor = editorRef.current;
       const selection = window.getSelection();
       if (!editor || !selection || selection.rangeCount === 0) return;
       const range = selection.getRangeAt(0);
@@ -110,9 +90,8 @@ function BlockEditor({ block, label, onChange, onSplit, onRemoveEmpty, registerE
       const tail = document.createRange();
       tail.setStart(range.startContainer, range.startOffset);
       tail.setEnd(editor, editor.childNodes.length);
-      const fragment = tail.extractContents();
       const holder = document.createElement("div");
-      holder.appendChild(fragment);
+      holder.appendChild(tail.extractContents());
       const current = readBlockFrom(editor, blockRef.current);
       const template = emptyBlock(current);
       const rest = readBlockFrom(holder, { ...template, markDefs: current.markDefs, children: [] });
@@ -121,25 +100,21 @@ function BlockEditor({ block, label, onChange, onSplit, onRemoveEmpty, registerE
     }
     if (event.key === "Enter" && event.shiftKey) {
       event.preventDefault();
-      if (editorRef.current && insertNewlineAtCaret(editorRef.current)) {
+      if (editor && insertNewlineAtCaret(editor)) {
         editedRef.current = true;
         commit();
       }
       return;
     }
-    if (event.key === "Backspace") {
-      const editor = editorRef.current;
-      if (editor && editor.textContent === "" && !editor.querySelector("[data-inline-object]")) {
-        event.preventDefault();
-        onRemoveEmpty();
-      }
+    if (event.key === "Backspace" && editor && editor.textContent === "" && !editor.querySelector("[data-inline-object]")) {
+      event.preventDefault();
+      onRemoveEmpty();
     }
   };
 
   const handlePaste = (event) => {
     event.preventDefault();
-    const text = event.clipboardData?.getData("text/plain") || "";
-    text.split(/\r?\n/).forEach((line, index) => {
+    (event.clipboardData?.getData("text/plain") || "").split(/\r?\n/).forEach((line, index) => {
       if (index > 0 && editorRef.current) insertNewlineAtCaret(editorRef.current);
       if (line) runCommand("insertText", line);
     });
@@ -169,6 +144,13 @@ function BlockEditor({ block, label, onChange, onSplit, onRemoveEmpty, registerE
   );
 }
 
+const FORMAT_COMMANDS = [
+  ["Bold", Bold, "bold"],
+  ["Italic", Italic, "italic"],
+  ["Underline", Underline, "underline"],
+  ["Strikethrough", Strikethrough, "strikeThrough"],
+];
+
 export default function PortableTextInput({ value, onChange, label, readOnly = false, inputAria }) {
   const blocks = Array.isArray(value) ? value : [];
   const editors = useRef(new Map());
@@ -182,8 +164,7 @@ export default function PortableTextInput({ value, onChange, label, readOnly = f
 
   useEffect(() => {
     const request = focusRequest.current;
-    if (!request) return;
-    const element = editors.current.get(request.key);
+    const element = request && editors.current.get(request.key);
     if (!element) return;
     focusRequest.current = null;
     element.focus();
@@ -203,8 +184,7 @@ export default function PortableTextInput({ value, onChange, label, readOnly = f
   };
 
   const updateBlock = (index, patch) => {
-    const block = blocks[index];
-    const next = { ...block, ...patch };
+    const next = { ...blocks[index], ...patch };
     if (!next.listItem) {
       delete next.listItem;
       delete next.level;
@@ -269,6 +249,7 @@ export default function PortableTextInput({ value, onChange, label, readOnly = f
 
   const toolbarButton = (title, Icon, action) => (
     <button
+      key={title}
       type="button"
       title={title}
       aria-label={title}
@@ -283,12 +264,7 @@ export default function PortableTextInput({ value, onChange, label, readOnly = f
   return (
     <div className={styles.ptField}>
       <div className={styles.ptToolbar} role="toolbar" aria-label={`${label} formatting`}>
-        {toolbarButton("Bold", Bold, () => applyToActive(() => runCommand("bold")))}
-        {toolbarButton("Italic", Italic, () => applyToActive(() => runCommand("italic")))}
-        {toolbarButton("Underline", Underline, () => applyToActive(() => runCommand("underline")))}
-        {toolbarButton("Strikethrough", Strikethrough, () =>
-          applyToActive(() => runCommand("strikeThrough"))
-        )}
+        {FORMAT_COMMANDS.map(([title, Icon, cmd]) => toolbarButton(title, Icon, () => applyToActive(() => runCommand(cmd))))}
         {toolbarButton("Inline code", Code, () => applyToActive(toggleCode))}
         {toolbarButton("Add link", Link2, addLink)}
         {toolbarButton("Remove link", Link2Off, () => applyToActive(() => runCommand("unlink")))}
@@ -296,47 +272,23 @@ export default function PortableTextInput({ value, onChange, label, readOnly = f
       {blocks.length === 0 ? <p className={styles.muted}>No text yet.</p> : null}
       {blocks.map((block, index) =>
         block?._type === "block" ? (
-          <div
-            key={block._key}
-            className={styles.ptBlock}
-            onFocusCapture={() => {
-              activeKey.current = block._key;
-            }}
-          >
+          <div key={block._key} className={styles.ptBlock} onFocusCapture={() => { activeKey.current = block._key; }}>
             <div className={styles.ptBlockControls}>
-              <select
-                aria-label="Text style"
-                value={block.style || "normal"}
-                onChange={(event) => updateBlock(index, { style: event.target.value })}
-              >
-                {BLOCK_STYLES.map((style) => (
-                  <option key={style.value} value={style.value}>{style.title}</option>
-                ))}
+              <select aria-label="Text style" value={block.style || "normal"} onChange={(e) => updateBlock(index, { style: e.target.value })}>
+                {BLOCK_STYLES.map((style) => <option key={style.value} value={style.value}>{style.title}</option>)}
                 {!BLOCK_STYLES.some((style) => style.value === (block.style || "normal")) ? (
                   <option value={block.style}>{block.style}</option>
                 ) : null}
               </select>
-              <select
-                aria-label="List type"
-                value={block.listItem || ""}
-                onChange={(event) => updateBlock(index, { listItem: event.target.value })}
-              >
-                {LIST_TYPES.map((list) => (
-                  <option key={list.value} value={list.value}>{list.title}</option>
-                ))}
+              <select aria-label="List type" value={block.listItem || ""} onChange={(e) => updateBlock(index, { listItem: e.target.value })}>
+                {LIST_TYPES.map((list) => <option key={list.value} value={list.value}>{list.title}</option>)}
                 {block.listItem && !LIST_TYPES.some((list) => list.value === block.listItem) ? (
                   <option value={block.listItem}>{block.listItem}</option>
                 ) : null}
               </select>
               {block.listItem ? (
-                <select
-                  aria-label="List level"
-                  value={block.level || 1}
-                  onChange={(event) => updateBlock(index, { level: Number(event.target.value) })}
-                >
-                  {[1, 2, 3, 4].map((level) => (
-                    <option key={level} value={level}>Level {level}</option>
-                  ))}
+                <select aria-label="List level" value={block.level || 1} onChange={(e) => updateBlock(index, { level: Number(e.target.value) })}>
+                  {[1, 2, 3, 4].map((level) => <option key={level} value={level}>Level {level}</option>)}
                 </select>
               ) : null}
               <span className={styles.ptBlockActions}>
@@ -368,11 +320,7 @@ export default function PortableTextInput({ value, onChange, label, readOnly = f
           </div>
         )
       )}
-      <button
-        type="button"
-        className={styles.addButton}
-        onClick={() => insertAfter(blocks.length - 1, emptyBlock())}
-      >
+      <button type="button" className={styles.addButton} onClick={() => insertAfter(blocks.length - 1, emptyBlock())}>
         <Plus size={16} aria-hidden="true" /> Add paragraph
       </button>
     </div>

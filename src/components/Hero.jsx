@@ -7,17 +7,21 @@ import useHomeSectionLinkHandler from "../lib/useHomeSectionLinkHandler";
 import { trackEvent } from "../lib/analytics";
 
 const { resolveHeroCopy } = homeCopy;
+const HERO_HEADING_STYLE = { fontSize: "clamp(1.75rem, 0.5rem + 5vw, 3.75rem)", lineHeight: 1.08 };
+const normalizeText = (s = "") => String(s).replace(/\\u00a0/g, " ").replace(/\u00a0/g, " ");
 
-const normalizeText = (s = "") =>
-  String(s)
-    .replace(/\\u00a0/g, " ")
-    .replace(/\u00a0/g, " ");
-
+const GlowLines = () => (
+  <>
+    <span className="glow-line glow-line-top" />
+    <span className="glow-line glow-line-right" />
+    <span className="glow-line glow-line-bottom" />
+    <span className="glow-line glow-line-left" />
+  </>
+);
 
 function CtaNote({ text }) {
   const parts = normalizeText(text).trim().split(/\s+·\s+/).filter(Boolean);
   if (parts.length === 0) return null;
-
   return (
     <ul className="ri-hero-cta-note mx-auto mt-4 flex w-fit max-w-full flex-col items-start gap-y-1.5 text-left text-sm md:max-w-2xl md:flex-row md:flex-wrap md:items-center md:justify-center md:gap-x-4 font-semibold text-ink-secondary sm:mt-5 sm:text-[15px]">
       {parts.map((part, index) => (
@@ -30,11 +34,40 @@ function CtaNote({ text }) {
   );
 }
 
+const renderWithGlow110 = (text) => {
+  const cleaned = normalizeText(text);
+  const target = "110% FPS";
+  if (!cleaned || !cleaned.includes(target)) return cleaned;
+  const parts = cleaned.split(target);
+  return (
+    <>
+      {parts[0]}
+      <span className="text-accent" style={{ textShadow: "0 0 10px var(--color-accent-glow)" }}>{target}</span>
+      {parts.slice(1).join(target)}
+    </>
+  );
+};
+
+const renderHeadingLine1 = (text) => {
+  if (!text) return null;
+  const cleaned = normalizeText(text);
+  if (!cleaned.includes("-")) return <span className="text-ink">{renderWithGlow110(cleaned)}</span>;
+  const parts = cleaned.split("-");
+  return (
+    <>
+      <span className="text-ink">{renderWithGlow110(`${parts[0].trim()} - `)}</span>
+      <span className="text-gradient-display">{renderWithGlow110(parts.slice(1).join("-").trim())}</span>
+    </>
+  );
+};
+
 export default function Hero({ initialData = null, headingTag = "h1" }) {
   const Heading = headingTag;
   const [fetchedHero, setFetchedHero] = useState(null);
   const heroData = resolveHeroCopy(initialData || fetchedHero);
   const handleHomeSectionLink = useHomeSectionLinkHandler();
+  const line1Ref = useRef(null);
+  const line2Ref = useRef(null);
 
   const handleHeroCta = (event, hash, cta) => {
     trackEvent("home_cta_click", { cta, surface: "hero" });
@@ -45,13 +78,9 @@ export default function Hero({ initialData = null, headingTag = "h1" }) {
     if (initialData) return undefined;
     let cancelled = false;
     getPublicContent("hero")
-      .then((data) => {
-        if (!cancelled) setFetchedHero(data);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
+      .then((data) => { if (!cancelled) setFetchedHero(data); })
+      .catch(() => null);
+    return () => { cancelled = true; };
   }, [initialData]);
 
   const {
@@ -64,66 +93,10 @@ export default function Hero({ initialData = null, headingTag = "h1" }) {
     ctaNote,
   } = heroData;
 
-  const headingLine2BaseClass = "text-gradient-display";
-
-  const renderWithGlow110 = (text) => {
-    const cleaned = normalizeText(text);
-    const target = "110% FPS";
-    if (!cleaned || !cleaned.includes(target)) return cleaned;
-
-    const parts = cleaned.split(target);
-
-    return (
-      <>
-        {parts[0]}
-        <span
-          className="text-accent"
-          style={{ textShadow: "0 0 10px var(--color-accent-glow)" }}
-        >
-          {target}
-        </span>
-        {parts.slice(1).join(target)}
-      </>
-    );
-  };
-
-  const renderHeadingLine1 = (text) => {
-    if (!text) return null;
-
-    const cleaned = normalizeText(text);
-
-    if (cleaned.includes("-")) {
-      const parts = cleaned.split("-");
-      const firstPart = parts[0].trim();
-      const secondPart = parts.slice(1).join("-").trim();
-
-      return (
-        <>
-          <span className="text-ink">
-            {renderWithGlow110(`${firstPart} - `)}
-          </span>
-          <span className="text-gradient-display">
-            {renderWithGlow110(secondPart)}
-          </span>
-        </>
-      );
-    }
-
-    return <span className="text-ink">{renderWithGlow110(cleaned)}</span>;
-  };
-
-  const heroHeadingStyle = {
-    fontSize: "clamp(1.75rem, 0.5rem + 5vw, 3.75rem)",
-    lineHeight: 1.08,
-  };
-
-  const line1Ref = useRef(null);
-  const line2Ref = useRef(null);
-
   useEffect(() => {
     const el1 = line1Ref.current;
     const el2 = line2Ref.current;
-    if (!el1 || !el2 || !headingLine1 || !headingLine2) return;
+    if (!el1 || !el2 || !headingLine1 || !headingLine2) return undefined;
 
     const probe = document.createElement("span");
     probe.style.cssText =
@@ -139,28 +112,18 @@ export default function Hero({ initialData = null, headingTag = "h1" }) {
     };
 
     const adjust = () => {
-      el2.style.fontSize = "clamp(1.75rem, 0.5rem + 5vw, 3.75rem)";
-      el1.style.fontSize = "clamp(1.75rem, 0.5rem + 5vw, 3.75rem)";
-
+      el2.style.fontSize = HERO_HEADING_STYLE.fontSize;
+      el1.style.fontSize = HERO_HEADING_STYLE.fontSize;
       const s = getComputedStyle(el2);
       const base = parseFloat(s.fontSize);
       const container = el2.parentElement?.parentElement;
-      const avail = container
-        ? container.getBoundingClientRect().width
-        : window.innerWidth - 48;
-
-      const text1 = normalizeText(headingLine1);
-      const text2 = normalizeText(headingLine2);
-      const nw1 = measureWidth(text1, base, s);
-      const nw2 = measureWidth(text2, base, s);
+      const avail = container ? container.getBoundingClientRect().width : window.innerWidth - 48;
+      const nw1 = measureWidth(normalizeText(headingLine1), base, s);
+      const nw2 = measureWidth(normalizeText(headingLine2), base, s);
       if (nw1 <= 0 || nw2 <= 0) return;
-
       const targetWidth = Math.min(Math.max(nw1, nw2), avail * 0.99);
-      const line1Size = Math.min(base * 1.14, base * (targetWidth / nw1));
-      const line2Size = Math.min(base * 1.14, base * (targetWidth / nw2));
-
-      el1.style.fontSize = `${line1Size}px`;
-      el2.style.fontSize = `${line2Size}px`;
+      el1.style.fontSize = `${Math.min(base * 1.14, base * (targetWidth / nw1))}px`;
+      el2.style.fontSize = `${Math.min(base * 1.14, base * (targetWidth / nw2))}px`;
     };
 
     const onResize = () => {
@@ -183,21 +146,12 @@ export default function Hero({ initialData = null, headingTag = "h1" }) {
         <div className="w-full">
           <Heading className="font-extrabold tracking-tight text-center">
             {headingLine1 && (
-              <span
-                ref={line1Ref}
-                className="ri-hero-heading-line text-metal-display block w-full text-center text-ink"
-                style={heroHeadingStyle}
-              >
+              <span ref={line1Ref} className="ri-hero-heading-line text-metal-display block w-full text-center text-ink" style={HERO_HEADING_STYLE}>
                 {renderHeadingLine1(headingLine1)}
               </span>
             )}
-
             {headingLine2 && (
-              <span
-                ref={line2Ref}
-                className={`ri-hero-heading-line block w-full text-center ${headingLine2BaseClass}`}
-                style={heroHeadingStyle}
-              >
+              <span ref={line2Ref} className="ri-hero-heading-line block w-full text-center text-gradient-display" style={HERO_HEADING_STYLE}>
                 {renderWithGlow110(headingLine2)}
               </span>
             )}
@@ -223,36 +177,24 @@ export default function Hero({ initialData = null, headingTag = "h1" }) {
         <div className="mt-5 sm:mt-6 flex items-center justify-center gap-3 sm:gap-4 flex-wrap min-h-[56px]">
           <Link
             to="/#packages"
-            onClick={(event) =>
-              handleHeroCta(event, "#packages", "packages")
-            }
+            onClick={(event) => handleHeroCta(event, "#packages", "packages")}
             className="glow-button book-optimization-button relative inline-flex items-center justify-center gap-2 rounded-md px-4 sm:px-6 py-2.5 sm:py-3.5 text-sm sm:text-base font-semibold text-white ring-2 ring-line-accent hover:text-white active:translate-y-px transition-all duration-300"
           >
             {renderWithGlow110(primaryCtaText)}
-            <span className="glow-line glow-line-top" />
-            <span className="glow-line glow-line-right" />
-            <span className="glow-line glow-line-bottom" />
-            <span className="glow-line glow-line-left" />
+            <GlowLines />
           </Link>
 
           <Link
             to="/#how-it-works"
-            onClick={(event) =>
-              handleHeroCta(event, "#how-it-works", "how_it_works")
-            }
+            onClick={(event) => handleHeroCta(event, "#how-it-works", "how_it_works")}
             className="glow-button fps-boosts-button inline-flex items-center justify-center gap-2 rounded-md px-4 sm:px-6 py-2.5 sm:py-3.5 text-sm sm:text-base font-semibold text-ink ring-1 ring-line-accent active:translate-y-px transition-all duration-300"
           >
             {renderWithGlow110(secondaryCtaText)}
-            <span className="glow-line glow-line-top" />
-            <span className="glow-line glow-line-right" />
-            <span className="glow-line glow-line-bottom" />
-            <span className="glow-line glow-line-left" />
+            <GlowLines />
           </Link>
         </div>
 
-        {ctaNote && (
-          <CtaNote text={ctaNote} />
-        )}
+        {ctaNote && <CtaNote text={ctaNote} />}
       </section>
     </header>
   );

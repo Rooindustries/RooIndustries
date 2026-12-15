@@ -1,3 +1,5 @@
+import { readBrowserStorage, removeBrowserStorage, writeBrowserStorage } from "./browserStorage";
+
 export const SECTION_HASHES = Object.freeze({
   benefits: "#services",
   plans: "#packages",
@@ -7,12 +9,9 @@ export const SECTION_HASHES = Object.freeze({
   trust: "#trust",
 });
 
-export const SECTION_IDS = Object.freeze(
-  Object.values(SECTION_HASHES).map((hash) => hash.slice(1))
-);
-
+const SECTION_IDS = Object.freeze(Object.values(SECTION_HASHES).map((hash) => hash.slice(1)));
 const PENDING_SECTION_KEY = "roo_pending_section";
-export const ROUTE_TRANSITION_KEY = "roo_route_transition";
+const ROUTE_TRANSITION_KEY = "roo_route_transition";
 export const SECTION_TRIP_ENTRY = "__rooSectionTrip";
 
 export const isSupersededSectionTrip = (state, trip) =>
@@ -42,34 +41,30 @@ export const buildHomeSectionHref = (hash) => {
 
 export const isHomeSectionHash = (hash = "") => {
   const normalized = normalizeSectionHash(hash);
-  if (!normalized) return false;
-  return SECTION_IDS.includes(normalized.slice(1));
+  return Boolean(normalized) && SECTION_IDS.includes(normalized.slice(1));
 };
 
 export const announceSectionTarget = (hash = "") => {
   if (typeof window === "undefined") return;
   const normalized = normalizeSectionHash(hash);
-  if (!normalized) return;
-  window.dispatchEvent(
-    new CustomEvent("roo:pending-section-target", {
-      detail: { hash: normalized },
-    })
-  );
+  if (normalized) window.dispatchEvent(new CustomEvent("roo:pending-section-target", { detail: { hash: normalized } }));
+};
+
+export const clearPendingSectionTarget = () => {
+  removeBrowserStorage("sessionStorage", PENDING_SECTION_KEY);
 };
 
 export const writePendingSectionTarget = (hash = "", path, entry) => {
   const normalized = normalizeSectionHash(hash);
   if (!normalized) return;
-  try {
-    sessionStorage.setItem(PENDING_SECTION_KEY, JSON.stringify({ hash: normalized, path, entry }));
-  } catch {}
+  writeBrowserStorage("sessionStorage", PENDING_SECTION_KEY, JSON.stringify({ hash: normalized, path, entry }));
   announceSectionTarget(normalized);
 };
 
 export const readPendingSectionTarget = (path = typeof window === "undefined" ? "" : window.location.pathname) => {
+  const raw = readBrowserStorage("sessionStorage", PENDING_SECTION_KEY);
+  if (!raw) return "";
   try {
-    const raw = sessionStorage.getItem(PENDING_SECTION_KEY);
-    if (!raw) return "";
     const pending = JSON.parse(raw);
     const hash = typeof pending?.hash === "string" ? normalizeSectionHash(pending.hash) : "";
     const trip = window.history.state?.[SECTION_TRIP_ENTRY];
@@ -85,39 +80,22 @@ export const readPendingSectionTarget = (path = typeof window === "undefined" ? 
   }
 };
 
-export const consumePendingSectionTarget = (path) => {
-  const hash = readPendingSectionTarget(path);
-  clearPendingSectionTarget();
-  return hash;
-};
-
-export const clearPendingSectionTarget = () => {
-  try {
-    sessionStorage.removeItem(PENDING_SECTION_KEY);
-  } catch {}
-};
-
 export const writeRouteTransitionIntent = (hash) => {
-  try {
-    sessionStorage.setItem(ROUTE_TRANSITION_KEY, JSON.stringify({ hash, ts: Date.now() }));
-  } catch {}
+  writeBrowserStorage("sessionStorage", ROUTE_TRANSITION_KEY, JSON.stringify({ hash, ts: Date.now() }));
 };
 
 export const consumeRouteTransitionIntent = () => {
+  const raw = readBrowserStorage("sessionStorage", ROUTE_TRANSITION_KEY);
+  removeBrowserStorage("sessionStorage", ROUTE_TRANSITION_KEY);
+  if (!raw) return null;
   try {
-    const raw = sessionStorage.getItem(ROUTE_TRANSITION_KEY);
-    sessionStorage.removeItem(ROUTE_TRANSITION_KEY);
-    if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return null;
-    return parsed;
+    return parsed && typeof parsed === "object" ? parsed : null;
   } catch {
     return null;
   }
 };
 
 export const clearRouteTransitionIntent = () => {
-  try {
-    sessionStorage.removeItem(ROUTE_TRANSITION_KEY);
-  } catch {}
+  removeBrowserStorage("sessionStorage", ROUTE_TRANSITION_KEY);
 };

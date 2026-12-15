@@ -2,11 +2,7 @@ import React, { useState, useEffect, lazy, Suspense, startTransition } from "rea
 import { Link, useLocation } from "react-router-dom";
 import { getWarrantyCallout } from "../lib/packageWarranty";
 import PriceDisplay from "./PriceDisplay";
-import {
-  fetchHomeSectionData,
-  HOME_SECTION_DATA_KEYS,
-  readHomeSectionData,
-} from "../lib/homeSectionData";
+import { fetchHomeSectionData, HOME_SECTION_DATA_KEYS, readHomeSectionData } from "../lib/homeSectionData";
 import homeCopy from "../lib/homeCopy";
 import packageContent from "../lib/packageContent";
 import reviewRatings from "../lib/reviewRatings";
@@ -19,12 +15,15 @@ import { reportRequestError, requestDeadline } from "../lib/clientRequest";
 
 const loadPackageDetails = () => import("./PackageDetailsModal");
 const PackageDetailsModal = lazy(loadPackageDetails);
+const preloadPackageDetails = () => {
+  loadPackageDetails().catch(() => null);
+};
 
 const AVAILABILITY_REFRESH_INTERVAL_MS = 60_000;
+const UPGRADE_FAQ_HASH = "upgrade-path";
 const { buildPackageOffers } = packageContent;
 const { HOME_COPY } = homeCopy;
 const { formatReviewRatingSummary } = reviewRatings;
-
 const isReviewPayload = (value) => Array.isArray(value) || Array.isArray(value?.reviews);
 
 export { getWarrantyCallout };
@@ -35,39 +34,22 @@ export default function Packages({
   initialReviews = null,
 }) {
   const handleHomeSectionLink = useHomeSectionLinkHandler();
-  const [packages, setPackages] = useState(() =>
-    initialPackages !== null
-      ? buildPackageOffers(initialPackages)
-      : []
-  );
+  const [packages, setPackages] = useState(() => (initialPackages !== null ? buildPackageOffers(initialPackages) : []));
   const [sectionCopy, setSectionCopy] = useState(() => initialSectionCopy);
-  const [reviews, setReviews] = useState(() =>
-    isReviewPayload(initialReviews) ? initialReviews : null
-  );
+  const [reviews, setReviews] = useState(() => (isReviewPayload(initialReviews) ? initialReviews : null));
   const [sessionAvailability, setSessionAvailability] = useState(null);
-
-  useEffect(() => {
-    if (initialPackages !== null) {
-      setPackages(buildPackageOffers(initialPackages));
-    }
-
-    if (initialSectionCopy !== null) {
-      setSectionCopy(initialSectionCopy);
-    }
-
-    if (isReviewPayload(initialReviews)) {
-      setReviews(initialReviews);
-    }
-  }, [initialPackages, initialSectionCopy, initialReviews]);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [detailsLoaded, setDetailsLoaded] = useState(false);
   const [detailsPkg, setDetailsPkg] = useState(null);
 
+  useEffect(() => {
+    if (initialPackages !== null) setPackages(buildPackageOffers(initialPackages));
+    if (initialSectionCopy !== null) setSectionCopy(initialSectionCopy);
+    if (isReviewPayload(initialReviews)) setReviews(initialReviews);
+  }, [initialPackages, initialSectionCopy, initialReviews]);
+
   const location = useLocation();
-  const bookingState = {
-    backgroundLocation: location.state?.backgroundLocation || location,
-  };
-  const UPGRADE_FAQ_HASH = "upgrade-path";
+  const bookingState = { backgroundLocation: location.state?.backgroundLocation || location };
 
   const openDetails = (pkg) => {
     trackPackageView({ title: pkg.title, price: pkg.price, surface: "packages" });
@@ -85,97 +67,53 @@ export default function Packages({
 
   const renderFeatureText = (text) => {
     if (!text) return null;
-
     const linkRegex = /(Future Upgrade Path)/i;
     const boldRegex = /(Lifetime)/i;
-
     return text.split(boldRegex).map((part, i) => {
-      if (boldRegex.test(part)) {
-        return (
-          <span key={i} className="font-bold text-white">
-            {part}
-          </span>
-        );
-      }
-      return part.split(linkRegex).map((subPart, j) => {
-        if (linkRegex.test(subPart)) {
-          return (
-            <Link
-              key={`${i}-${j}`}
-              to={`/#${UPGRADE_FAQ_HASH}`}
-              onClick={(event) =>
-                handleHomeSectionLink(event, `#${UPGRADE_FAQ_HASH}`)
-              }
-              className="underline underline-offset-2 transition"
-              style={{ color: "var(--color-accent)" }}
-            >
-              {subPart}
-            </Link>
-          );
-        }
-        return subPart;
-      });
+      if (boldRegex.test(part)) return <span key={i} className="font-bold text-white">{part}</span>;
+      return part.split(linkRegex).map((subPart, j) =>
+        linkRegex.test(subPart) ? (
+          <Link
+            key={`${i}-${j}`}
+            to={`/#${UPGRADE_FAQ_HASH}`}
+            onClick={(event) => handleHomeSectionLink(event, `#${UPGRADE_FAQ_HASH}`)}
+            className="underline underline-offset-2 transition"
+            style={{ color: "var(--color-accent)" }}
+          >
+            {subPart}
+          </Link>
+        ) : subPart
+      );
     });
   };
 
   useEffect(() => {
     let active = true;
-
-    if (packages.length === 0) {
-      const cachedPackages = readHomeSectionData(HOME_SECTION_DATA_KEYS.packagesList);
-      if (Array.isArray(cachedPackages)) {
-        setPackages(buildPackageOffers(cachedPackages));
-      } else {
-        fetchHomeSectionData(HOME_SECTION_DATA_KEYS.packagesList)
-          .then((pkgs) => {
-            if (active) setPackages(buildPackageOffers(pkgs));
-          })
-          .catch(reportRequestError);
+    const hydrate = (missing, key, accept, apply) => {
+      if (!missing) return;
+      const cached = readHomeSectionData(key);
+      if (accept(cached)) {
+        apply(cached);
+        return;
       }
-    }
-
-    if (sectionCopy === null) {
-      const cachedSectionCopy = readHomeSectionData(
-        HOME_SECTION_DATA_KEYS.packagesSettings
-      );
-      if (cachedSectionCopy !== null) {
-        setSectionCopy(cachedSectionCopy);
-      } else {
-        fetchHomeSectionData(HOME_SECTION_DATA_KEYS.packagesSettings)
-          .then((data) => {
-            if (active) setSectionCopy(data);
-          })
-          .catch(reportRequestError);
-      }
-    }
-
-    if (reviews === null) {
-      const cachedReviews = readHomeSectionData(HOME_SECTION_DATA_KEYS.reviews);
-      if (cachedReviews !== null) {
-        setReviews(cachedReviews);
-      } else {
-        fetchHomeSectionData(HOME_SECTION_DATA_KEYS.reviews)
-          .then((data) => {
-            if (active) setReviews(data || []);
-          })
-          .catch(reportRequestError);
-      }
-    }
-
-    return () => {
-      active = false;
+      fetchHomeSectionData(key)
+        .then((data) => {
+          if (active) apply(data);
+        })
+        .catch(reportRequestError);
     };
+
+    hydrate(packages.length === 0, HOME_SECTION_DATA_KEYS.packagesList, Array.isArray, (d) => setPackages(buildPackageOffers(d)));
+    hydrate(sectionCopy === null, HOME_SECTION_DATA_KEYS.packagesSettings, (v) => v !== null, setSectionCopy);
+    hydrate(reviews === null, HOME_SECTION_DATA_KEYS.reviews, (v) => v !== null, (d) => setReviews(d || []));
+    return () => { active = false; };
   }, [packages.length, sectionCopy, reviews]);
 
   useEffect(() => {
     let active = true;
-
     const loadAvailability = async () => {
       try {
-        const response = await fetch("/api/bookingAvailability", {
-          cache: "no-store",
-          signal: requestDeadline(),
-        });
+        const response = await fetch("/api/bookingAvailability", { cache: "no-store", signal: requestDeadline() });
         const data = await response.json();
         if (!response.ok || data?.ok === false) throw new Error();
         if (active) setSessionAvailability(getSessionAvailability(data));
@@ -183,12 +121,8 @@ export default function Packages({
         if (active) setSessionAvailability(null);
       }
     };
-
     loadAvailability();
-    const intervalId = window.setInterval(
-      loadAvailability,
-      AVAILABILITY_REFRESH_INTERVAL_MS
-    );
+    const intervalId = window.setInterval(loadAvailability, AVAILABILITY_REFRESH_INTERVAL_MS);
     return () => {
       active = false;
       window.clearInterval(intervalId);
@@ -196,13 +130,11 @@ export default function Packages({
   }, []);
 
   const headingText = sectionCopy?.heading ?? HOME_COPY.packagesSettings.heading;
-  const subheadingText =
-    sectionCopy?.subheading ?? HOME_COPY.packagesSettings.subheading;
+  const subheadingText = sectionCopy?.subheading ?? HOME_COPY.packagesSettings.subheading;
   const dividerText = sectionCopy?.dividerText;
   const ratingSummary = formatReviewRatingSummary(reviews);
-  const isLoading = !sectionCopy && packages.length === 0;
 
-  if (isLoading) {
+  if (!sectionCopy && packages.length === 0) {
     return (
       <section className="ri-packages-section relative z-10 pt-16 pb-24 text-center text-ink" aria-hidden="true" data-section-placeholder="">
         <div className="mt-12 px-6">
@@ -214,18 +146,10 @@ export default function Packages({
 
   return (
     <section className="ri-packages-section relative z-10 pt-8 pb-24 text-center text-ink">
-      {headingText && (
-        <h2 className="section-title px-4">
-          {headingText}
-        </h2>
-      )}
+      {headingText && <h2 className="section-title px-4">{headingText}</h2>}
 
       {sessionAvailability && (
-        <div
-          className="mt-4 flex items-center justify-center gap-2"
-          role="status"
-          aria-live="polite"
-        >
+        <div className="mt-4 flex items-center justify-center gap-2" role="status" aria-live="polite">
           <span className="relative flex h-3 w-3" aria-hidden="true">
             <span
               className={`ri-engineer-status-pulse absolute inline-flex h-full w-full rounded-full opacity-80 ${
@@ -234,9 +158,7 @@ export default function Packages({
             />
             <span
               className={`relative inline-flex h-3 w-3 rounded-full ${
-                sessionAvailability.isOnline
-                  ? "bg-success shadow-success-soft"
-                  : "bg-danger shadow-danger-soft"
+                sessionAvailability.isOnline ? "bg-success shadow-success-soft" : "bg-danger shadow-danger-soft"
               }`}
             />
           </span>
@@ -246,11 +168,7 @@ export default function Packages({
         </div>
       )}
 
-      {subheadingText && (
-        <p className="section-lede px-6">
-          {subheadingText}
-        </p>
-      )}
+      {subheadingText && <p className="section-lede px-6">{subheadingText}</p>}
 
       <Link
         to="/reviews"
@@ -272,24 +190,18 @@ export default function Packages({
             {packages.map((p, i) => {
               const warranty = getWarrantyCallout(p);
               const WarrantyIcon = warranty.Icon;
-
               const orderedBullets = p.checklistItems.map((item) => ({
                 label: item.label,
                 checked: item.included !== false,
               }));
-              const hasBullets = orderedBullets.length > 0;
 
               return (
                 <div
                   key={p._id || i}
                   className={`ri-package-card relative w-full border rounded-2xl px-5 sm:px-7 py-7 transition-all duration-500 flex flex-col xl:row-span-7 xl:grid xl:grid-cols-[minmax(0,1fr)] xl:grid-rows-subgrid xl:gap-0 bg-panel text-base ${
-                    p.tagGoldGlow
-                      ? "ri-package-card-featured"
-                      : "ri-package-card-secondary"
+                    p.tagGoldGlow ? "ri-package-card-featured" : "ri-package-card-secondary"
                   } ${
-                    p.isHighlighted
-                      ? "ri-package-card-highlighted border-line-accent"
-                      : "ri-package-card-standard border-line-input"
+                    p.isHighlighted ? "ri-package-card-highlighted border-line-accent" : "ri-package-card-standard border-line-input"
                   }`}
                 >
                   {p.tag && (
@@ -301,36 +213,23 @@ export default function Packages({
                             : "ri-package-tag-blue bg-info text-accent-contrast shadow-info-soft"
                         }`}
                       >
-                        {p.tagGoldGlow ? (
-                          <span className="gold-flair-text">{p.tag}</span>
-                        ) : (
-                          p.tag
-                        )}
+                        {p.tagGoldGlow ? <span className="gold-flair-text">{p.tag}</span> : p.tag}
                       </span>
                     </div>
                   )}
 
-                  <h3 className="text-2xl font-bold tracking-tight sm:text-[1.75rem] xl:self-end">
-                    {p.title}
-                  </h3>
+                  <h3 className="text-2xl font-bold tracking-tight sm:text-[1.75rem] xl:self-end">{p.title}</h3>
 
                   <div>
                     <PriceDisplay pkg={p} className="mt-5" />
-
                     {warranty && (
-                      <div
-                        className="ri-package-warranty-callout"
-                      >
+                      <div className="ri-package-warranty-callout">
                         <span className="ri-package-warranty-icon" aria-hidden="true">
                           <WarrantyIcon size={18} strokeWidth={2.4} />
                         </span>
                         <span className="ri-package-warranty-copy">
-                          <span className="ri-package-warranty-title">
-                            {warranty.title}
-                          </span>
-                          <span className="ri-package-warranty-note">
-                            {warranty.note}
-                          </span>
+                          <span className="ri-package-warranty-title">{warranty.title}</span>
+                          <span className="ri-package-warranty-note">{warranty.note}</span>
                         </span>
                       </div>
                     )}
@@ -348,35 +247,28 @@ export default function Packages({
                     {p.suitableFor && (
                       <div className="ri-package-suitable mt-3 flex flex-wrap items-baseline justify-center gap-x-1.5 text-xs sm:text-sm">
                         <span className="ri-package-suitable-label text-ink-secondary">Suitable for:</span>
-                        <span className="ri-package-suitable-value font-semibold text-ink">
-                          {p.suitableFor}
-                        </span>
+                        <span className="ri-package-suitable-value font-semibold text-ink">{p.suitableFor}</span>
                       </div>
                     )}
                   </div>
 
                   <div className="max-xl:order-last">
                     <div className="ri-package-divider mt-6 border-t border-line-soft" />
-
                     <div className="mt-5">
                       <ul className="ri-package-bullets mx-auto w-fit max-w-full space-y-2.5 text-left text-base text-ink-secondary leading-relaxed">
-                        {hasBullets ? (
+                        {orderedBullets.length > 0 ? (
                           orderedBullets.map((b, index) => {
                             const on = b.checked;
                             return (
                               <li
                                 key={`${on ? "on" : "off"}-${index}`}
                                 className={`items-start gap-2 transition ${
-                                  on
-                                    ? "flex text-ink-secondary"
-                                    : "ri-package-bullet-excluded hidden text-ink-muted sm:flex"
+                                  on ? "flex text-ink-secondary" : "ri-package-bullet-excluded hidden text-ink-muted sm:flex"
                                 }`}
                               >
                                 <span
                                   className={`mt-0.5 inline-flex h-5 w-6 shrink-0 items-center justify-center ${
-                                    on
-                                      ? "ri-package-check text-accent"
-                                      : "ri-package-empty text-ink-muted"
+                                    on ? "ri-package-check text-accent" : "ri-package-empty text-ink-muted"
                                   }`}
                                 >
                                   {on ? "\u2713" : "\u25CB"}
@@ -386,9 +278,7 @@ export default function Packages({
                             );
                           })
                         ) : (
-                          <li className="ri-package-empty-note text-sm text-ink-muted">
-                            (No package bullets yet)
-                          </li>
+                          <li className="ri-package-empty-note text-sm text-ink-muted">(No package bullets yet)</li>
                         )}
                       </ul>
                     </div>
@@ -399,18 +289,11 @@ export default function Packages({
                       to={bookingPackagePath(p.title)}
                       state={{
                         ...bookingState,
-                        bookingPackage: {
-                          title: p.title,
-                          price: p.price,
-                          tag: p.tag || "",
-                        },
+                        bookingPackage: { title: p.title, price: p.price, tag: p.tag || "" },
                       }}
                       onClick={() => {
                         persistBookingPackageSelection(p);
-                        trackEvent("package_selected", {
-                          package: p.title,
-                          surface: "packages",
-                        });
+                        trackEvent("package_selected", { package: p.title, surface: "packages" });
                       }}
                       className="ri-package-book-button glow-button w-full sm:w-1/2 xl:w-full text-white text-base py-3 rounded-md font-semibold shadow-[var(--shadow-button-accent)] transition-all duration-300 text-center inline-flex items-center justify-center gap-2"
                     >
@@ -423,8 +306,8 @@ export default function Packages({
 
                     <button
                       type="button"
-                      onPointerEnter={() => { loadPackageDetails().catch(() => {}); }}
-                      onFocus={() => { loadPackageDetails().catch(() => {}); }}
+                      onPointerEnter={preloadPackageDetails}
+                      onFocus={preloadPackageDetails}
                       onClick={() => openDetails(p)}
                       className="ri-package-details-button w-full sm:w-1/2 xl:w-full rounded-md border border-info-border bg-surface-input py-3 text-base font-semibold text-info-text shadow-info-soft transition hover:bg-surface-hover-accent hover:text-[color:var(--color-link-hover)]"
                     >

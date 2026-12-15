@@ -1,48 +1,36 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { removeBrowserStorage, writeBrowserStorage } from "../lib/browserStorage";
-import { useNavigate, useLocation } from "react-router-dom";
-import {
-  persistBookingPackageSelection,
-  readStoredCheckoutBooking,
-} from "../lib/checkoutStorage";
+import { useLocation, useNavigate } from "react-router-dom";
+import { readBrowserStorage, removeBrowserStorage, writeBrowserStorage } from "../lib/browserStorage";
+import { persistBookingPackageSelection, readStoredCheckoutBooking } from "../lib/checkoutStorage";
 import packagePricing from "../lib/packagePricing";
 import { classifyHoldResponse } from "../lib/holdResponse";
-import {
-  CHECKOUT_CONFIRMATION_EVENT,
-  isHoldProtectedFromExpiry,
-} from "../lib/checkoutConfirmation";
+import { CHECKOUT_CONFIRMATION_EVENT, isHoldProtectedFromExpiry } from "../lib/checkoutConfirmation";
 import { CLIENT_REQUEST_TIMEOUT_MS } from "../lib/clientRequest";
 import { scrollWindowTo } from "../lib/scrollWindowTo";
 
 const { getPublicPackageTitle } = packagePricing;
-
 const HOLD_STORAGE_KEY = "my_slot_hold";
 const BOOKING_DRAFT_KEY = "booking_draft";
 const MOBILE_MAX_WIDTH = 780;
 
 const useIsMobileWidth = (maxWidth = MOBILE_MAX_WIDTH) => {
   const [isMobileWidth, setIsMobileWidth] = useState(false);
-
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined") return undefined;
     const mediaQuery = window.matchMedia(`(max-width: ${maxWidth}px)`);
     const handleChange = (event) => setIsMobileWidth(event.matches);
     handleChange(mediaQuery);
-
     if (typeof mediaQuery.addEventListener === "function") {
       mediaQuery.addEventListener("change", handleChange);
       return () => mediaQuery.removeEventListener("change", handleChange);
     }
-
     if (typeof mediaQuery.addListener === "function") {
       mediaQuery.addListener(handleChange);
       return () => mediaQuery.removeListener(handleChange);
     }
-
     return undefined;
   }, [maxWidth]);
-
   return isMobileWidth;
 };
 
@@ -52,12 +40,26 @@ const getUtcDateFromHold = (hold) => {
   return Number.isNaN(fromStart.getTime()) ? null : fromStart;
 };
 
+const normalizeStoredHold = (raw) => {
+  if (!raw) return null;
+  const utcDate = getUtcDateFromHold(raw);
+  if (!utcDate) return null;
+  return {
+    holdId: raw.holdId,
+    holdToken: raw.holdToken,
+    expiresAt: raw.expiresAt,
+    startTimeUTC: utcDate.toISOString(),
+    packageTitle: raw.packageTitle,
+    packagePrice: raw.packagePrice,
+    packageTag: raw.packageTag,
+    phase: raw.phase || "",
+    ...(raw.paymentStartedElsewhere ? { paymentStartedElsewhere: true } : {}),
+  };
+};
+
 const formatLocalTime = (utcDate) => {
   try {
-    return utcDate.toLocaleTimeString(undefined, {
-      hour: "numeric",
-      minute: "2-digit",
-    });
+    return utcDate.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   } catch {
     return utcDate.toISOString();
   }
@@ -96,40 +98,32 @@ export default function ReservationBanner({ hidden = false, inline = false, inli
   const isPaymentScreen = path === "/payment" || path === "/payment-success";
   const checkoutBooking = readStoredCheckoutBooking();
   const hasMatchingCheckoutBooking =
-    hold && checkoutBooking?.slotHoldId === hold.holdId &&
-    checkoutBooking?.slotHoldToken === hold.holdToken;
+    hold && checkoutBooking?.slotHoldId === hold.holdId && checkoutBooking?.slotHoldToken === hold.holdToken;
   const paymentInOtherTab = hold?.paymentStartedElsewhere && !hasMatchingCheckoutBooking;
+
+  const applyHold = (raw, { broadcast = false } = {}) => {
+    const normalized = normalizeStoredHold(raw);
+    if (!normalized) {
+      removeBrowserStorage("sessionStorage", HOLD_STORAGE_KEY);
+      currentHoldRef.current = null;
+      setHold(null);
+      return;
+    }
+    writeBrowserStorage("sessionStorage", HOLD_STORAGE_KEY, JSON.stringify(normalized));
+    currentHoldRef.current = normalized;
+    setHold(normalized);
+    if (broadcast) broadcastHold(normalized);
+  };
 
   useEffect(() => {
     try {
-      const stored = sessionStorage.getItem(HOLD_STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (new Date(parsed.expiresAt) > new Date() || isHoldProtectedFromExpiry(parsed)) {
-          const normalizedHold = {
-            holdId: parsed.holdId,
-            holdToken: parsed.holdToken,
-            expiresAt: parsed.expiresAt,
-            startTimeUTC: parsed.startTimeUTC,
-            packageTitle: parsed.packageTitle,
-            packagePrice: parsed.packagePrice,
-            packageTag: parsed.packageTag,
-            phase: parsed.phase || "",
-            ...(parsed.paymentStartedElsewhere ? { paymentStartedElsewhere: true } : {}),
-          };
-          const utcDate = getUtcDateFromHold(normalizedHold);
-          if (!utcDate) {
-            sessionStorage.removeItem(HOLD_STORAGE_KEY);
-            return;
-          }
-          normalizedHold.startTimeUTC = utcDate.toISOString();
-          sessionStorage.setItem(HOLD_STORAGE_KEY, JSON.stringify(normalizedHold));
-          currentHoldRef.current = normalizedHold;
-          setHold(normalizedHold);
-          broadcastHold(normalizedHold);
-        } else {
-          sessionStorage.removeItem(HOLD_STORAGE_KEY);
-        }
+      const stored = readBrowserStorage("sessionStorage", HOLD_STORAGE_KEY);
+      if (!stored) return;
+      const parsed = JSON.parse(stored);
+      if (new Date(parsed.expiresAt) > new Date() || isHoldProtectedFromExpiry(parsed)) {
+        applyHold(parsed, { broadcast: true });
+      } else {
+        removeBrowserStorage("sessionStorage", HOLD_STORAGE_KEY);
       }
     } catch {
       console.error("Failed to restore reservation banner");
@@ -137,43 +131,13 @@ export default function ReservationBanner({ hidden = false, inline = false, inli
   }, []);
 
   useEffect(() => {
-    const handler = (evt) => {
-      const detail = evt.detail || null;
-      if (detail) {
-        const normalizedHold = {
-          holdId: detail.holdId,
-          holdToken: detail.holdToken,
-          expiresAt: detail.expiresAt,
-          startTimeUTC: detail.startTimeUTC,
-          packageTitle: detail.packageTitle,
-          packagePrice: detail.packagePrice,
-          packageTag: detail.packageTag,
-          phase: detail.phase || "",
-          ...(detail.paymentStartedElsewhere ? { paymentStartedElsewhere: true } : {}),
-        };
-        const utcDate = getUtcDateFromHold(normalizedHold);
-        if (!utcDate) {
-          removeBrowserStorage("sessionStorage", HOLD_STORAGE_KEY);
-          currentHoldRef.current = null;
-          setHold(null);
-          return;
-        }
-        normalizedHold.startTimeUTC = utcDate.toISOString();
-        writeBrowserStorage("sessionStorage", HOLD_STORAGE_KEY, JSON.stringify(normalizedHold));
-        currentHoldRef.current = normalizedHold;
-        setHold(normalizedHold);
-        return;
-      }
-      removeBrowserStorage("sessionStorage", HOLD_STORAGE_KEY);
-      currentHoldRef.current = null;
-      setHold(null);
-    };
+    const handler = (evt) => applyHold(evt.detail || null);
     window.addEventListener("hold-state", handler);
     return () => window.removeEventListener("hold-state", handler);
   }, []);
 
   useEffect(() => {
-    const handler = () => setConfirmationVersion(version => version + 1);
+    const handler = () => setConfirmationVersion((version) => version + 1);
     window.addEventListener(CHECKOUT_CONFIRMATION_EVENT, handler);
     return () => window.removeEventListener(CHECKOUT_CONFIRMATION_EVENT, handler);
   }, []);
@@ -182,12 +146,12 @@ export default function ReservationBanner({ hidden = false, inline = false, inli
     setReleaseError("");
     if (!hold?.expiresAt) {
       setCountdown(null);
-      return;
+      return undefined;
     }
     const expiresAtMs = new Date(hold.expiresAt).getTime();
     if (!Number.isFinite(expiresAtMs)) {
       setCountdown(null);
-      return;
+      return undefined;
     }
     const tick = () => {
       const diff = expiresAtMs - Date.now();
@@ -196,8 +160,7 @@ export default function ReservationBanner({ hidden = false, inline = false, inli
           setCountdown(0);
           return true;
         }
-        const shouldRedirectHome =
-          path === "/payment" || path === "/payment-success" || path === "/booking";
+        const shouldRedirectHome = path === "/payment" || path === "/payment-success" || path === "/booking";
         releaseHold(true, shouldRedirectHome);
         return false;
       }
@@ -206,26 +169,15 @@ export default function ReservationBanner({ hidden = false, inline = false, inli
     };
     tick();
     const id = setInterval(() => {
-      const ok = tick();
-      if (!ok) clearInterval(id);
+      if (!tick()) clearInterval(id);
     }, 1000);
     return () => clearInterval(id);
   }, [hold, path, paymentInOtherTab, confirmationVersion]);
 
   const holdLocalTimeLabel = useMemo(() => {
-    if (!hold) return "";
     const utcDate = getUtcDateFromHold(hold);
-    if (!utcDate) return "";
-    return formatLocalTime(utcDate);
+    return utcDate ? formatLocalTime(utcDate) : "";
   }, [hold]);
-
-  const readDraft = () => {
-    try {
-      return sessionStorage.getItem(BOOKING_DRAFT_KEY);
-    } catch {
-      return null;
-    }
-  };
 
   const clearReservation = (redirect, { keepDraft = false } = {}) => {
     currentHoldRef.current = null;
@@ -233,9 +185,7 @@ export default function ReservationBanner({ hidden = false, inline = false, inli
     removeBrowserStorage("sessionStorage", HOLD_STORAGE_KEY);
     if (!keepDraft) removeBrowserStorage("sessionStorage", BOOKING_DRAFT_KEY);
     broadcastHold(null);
-    if (redirect) {
-      nav("/", { replace: false });
-    }
+    if (redirect) nav("/", { replace: false });
   };
 
   const releaseHold = async (clearOnly = false, redirect = false) => {
@@ -247,7 +197,7 @@ export default function ReservationBanner({ hidden = false, inline = false, inli
     if (releasing) return;
     const target = hold;
     const startPath = pathRef.current;
-    const startDraft = readDraft();
+    const startDraft = readBrowserStorage("sessionStorage", BOOKING_DRAFT_KEY);
     setReleaseError("");
     setReleasing(true);
     const hasExpired = () => Date.parse(target.expiresAt) <= Date.now();
@@ -259,10 +209,7 @@ export default function ReservationBanner({ hidden = false, inline = false, inli
       const response = await fetch("/api/releaseHold", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          holdId: target.holdId,
-          holdToken: target.holdToken,
-        }),
+        body: JSON.stringify({ holdId: target.holdId, holdToken: target.holdToken }),
         signal: controller.signal,
       });
       const data = await response.json().catch(() => null);
@@ -286,14 +233,15 @@ export default function ReservationBanner({ hidden = false, inline = false, inli
       currentHoldRef.current?.holdToken !== target.holdToken
     ) return;
     if (outcome === "clear") {
-      clearReservation(redirect && pathRef.current === startPath, { keepDraft: readDraft() !== startDraft });
+      clearReservation(redirect && pathRef.current === startPath, {
+        keepDraft: readBrowserStorage("sessionStorage", BOOKING_DRAFT_KEY) !== startDraft,
+      });
     } else {
       setReleaseError(serverMessage || "We couldn't release this slot. Your reservation and details are still saved. Please try again.");
     }
   };
 
   const shouldRender = !hidden && hold && countdown !== null && countdown > 0 && path !== "/booking";
-
   const bannerRef = useRef(null);
 
   // Publish the banner's real footprint so screens underneath can reserve
@@ -309,18 +257,13 @@ export default function ReservationBanner({ hidden = false, inline = false, inli
     const node = bannerRef.current;
     if (!node) return undefined;
     const update = () => {
-      const rect = node.getBoundingClientRect();
-      const clearance = Math.max(0, Math.ceil(window.innerHeight - rect.top));
-      root.style.setProperty(
-        "--reservation-banner-clearance",
-        `${clearance}px`
-      );
+      const clearance = Math.max(0, Math.ceil(window.innerHeight - node.getBoundingClientRect().top));
+      root.style.setProperty("--reservation-banner-clearance", `${clearance}px`);
       // Extend the page’s scroll range so overlaid content can clear the banner.
       document.body.style.paddingBottom = `${clearance}px`;
     };
     update();
-    const observer =
-      typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
     observer?.observe(node);
     window.addEventListener("resize", update);
     return () => {
@@ -333,45 +276,26 @@ export default function ReservationBanner({ hidden = false, inline = false, inli
 
   const continueBooking = () => {
     if (releasing) return;
+    const backgroundLocation = location.state?.backgroundLocation || location;
     if (String(hold?.phase || "").trim().toLowerCase() === "payment_pending" && !paymentInOtherTab) {
       const bookingData = readStoredCheckoutBooking();
-      nav("/payment", {
-        state: {
-          ...(bookingData ? { bookingData } : {}),
-          backgroundLocation: location.state?.backgroundLocation || location,
-        },
-      });
+      nav("/payment", { state: { ...(bookingData ? { bookingData } : {}), backgroundLocation } });
       return;
     }
-    const bookingState = {
-      backgroundLocation: location.state?.backgroundLocation || location,
-    };
+    const bookingState = { backgroundLocation };
     try {
-      const draftRaw = sessionStorage.getItem(BOOKING_DRAFT_KEY);
-      let draftPkg = null;
-      if (draftRaw) {
-        const draft = JSON.parse(draftRaw);
-        draftPkg = draft?.selectedPackage || null;
-      }
-
-      const holdPkgTitle =
-        typeof hold?.packageTitle === "string" ? hold.packageTitle : null;
-      const holdPkgPrice =
-        typeof hold?.packagePrice === "string" ? hold.packagePrice : "";
-      const holdPkgTag =
-        typeof hold?.packageTag === "string" ? hold.packageTag : "";
-
-      let pkg = null;
-      if (holdPkgTitle) {
-        if (draftPkg && draftPkg.title === holdPkgTitle) {
-          pkg = draftPkg;
-        } else {
-          pkg = { title: holdPkgTitle, price: holdPkgPrice, tag: holdPkgTag };
-        }
-      } else {
-        pkg = draftPkg;
-      }
-
+      const draftRaw = readBrowserStorage("sessionStorage", BOOKING_DRAFT_KEY);
+      const draftPkg = draftRaw ? JSON.parse(draftRaw)?.selectedPackage || null : null;
+      const holdPkgTitle = typeof hold?.packageTitle === "string" ? hold.packageTitle : null;
+      const pkg = holdPkgTitle
+        ? draftPkg?.title === holdPkgTitle
+          ? draftPkg
+          : {
+              title: holdPkgTitle,
+              price: typeof hold?.packagePrice === "string" ? hold.packagePrice : "",
+              tag: typeof hold?.packageTag === "string" ? hold.packageTag : "",
+            }
+        : draftPkg;
       if (pkg?.title) {
         const selectedPackage = persistBookingPackageSelection(pkg);
         if (selectedPackage) bookingState.bookingPackage = selectedPackage;
@@ -383,129 +307,83 @@ export default function ReservationBanner({ hidden = false, inline = false, inli
     scrollWindowTo(0);
   };
 
-  const alignmentClass = isPaymentScreen
-    ? "justify-center"
-    : isMobileWidth
-    ? "justify-start"
-    : "justify-center";
+  if (typeof document === "undefined" || !shouldRender || (inline && !inlineContainer)) return null;
 
-  const containerSpacingClass = (() => {
-    if (isPaymentScreen) {
-      return isMobileWidth
-        ? "bottom-1.5 sm:bottom-5 px-2.5 sm:px-4"
-        : "bottom-4 lg:bottom-6 px-6";
-    }
-    return isMobileWidth
-      ? "bottom-3 sm:bottom-11 px-2.5 sm:px-5"
-      : "bottom-12 lg:bottom-[57px] px-6";
-  })();
-
-  const bannerWidthClass = (() => {
-    if (isPaymentScreen) {
-      return isMobileWidth ? "w-auto max-w-[95vw]" : "w-auto max-w-[46rem]";
-    }
-    return isMobileWidth
-      ? "w-auto max-w-[90vw] sm:max-w-[30rem]"
-      : "w-auto max-w-[47rem]";
-  })();
-
-  const paddingClass = isPaymentScreen
-    ? isMobileWidth
-      ? "py-1.5 px-3 sm:px-4"
-      : "py-2 px-5"
-    : isMobileWidth
-    ? "py-2 px-3 sm:px-4"
+  const alignmentClass = !isPaymentScreen && isMobileWidth ? "justify-start" : "justify-center";
+  const containerSpacingClass = isPaymentScreen
+    ? (isMobileWidth ? "bottom-1.5 sm:bottom-5 px-2.5 sm:px-4" : "bottom-4 lg:bottom-6 px-6")
+    : (isMobileWidth ? "bottom-3 sm:bottom-11 px-2.5 sm:px-5" : "bottom-12 lg:bottom-[57px] px-6");
+  const bannerWidthClass = isPaymentScreen
+    ? (isMobileWidth ? "w-auto max-w-[95vw]" : "w-auto max-w-[46rem]")
+    : (isMobileWidth ? "w-auto max-w-[90vw] sm:max-w-[30rem]" : "w-auto max-w-[47rem]");
+  const paddingClass = isMobileWidth
+    ? (isPaymentScreen ? "py-1.5 px-3 sm:px-4" : "py-2 px-3 sm:px-4")
     : "py-2 px-5";
-
   const innerFlexDirectionClass = isPaymentScreen
-    ? isMobileWidth
-      ? "flex-row justify-center"
-      : "flex-row items-center justify-center"
-    : isMobileWidth
-    ? "flex-col justify-center"
-    : "flex-row justify-center lg:justify-between";
-
-  const textAlignmentClass = isPaymentScreen
-    ? isMobileWidth
-      ? "text-center flex-none"
-      : "text-center flex-none"
-    : "text-left flex-1";
-
+    ? (isMobileWidth ? "flex-row justify-center" : "flex-row items-center justify-center")
+    : (isMobileWidth ? "flex-col justify-center" : "flex-row justify-center lg:justify-between");
+  const textAlignmentClass = isPaymentScreen ? "text-center flex-none" : "text-left flex-1";
   const titleSizeClass = inline ? "text-sm" : isMobileWidth ? "text-xs sm:text-sm" : "text-base";
   const subtitleSizeClass = inline ? "text-sm" : isMobileWidth ? "text-[11px] sm:text-[12px]" : "text-sm";
   const buttonTextSizeClass = isMobileWidth ? "text-[11px] sm:text-xs" : "text-sm";
   const gapClass = isDesktopWidth ? "gap-3" : "gap-2 sm:gap-2.5";
   const buttonGapClass = isDesktopWidth ? "gap-2.5" : "gap-1.5 sm:gap-2";
-  const buttonJustifyClass =
-    isPaymentScreen && isDesktopWidth ? "justify-center" : isDesktopWidth ? "justify-end" : "justify-center";
+  const buttonJustifyClass = isPaymentScreen && isDesktopWidth
+    ? "justify-center"
+    : isDesktopWidth
+      ? "justify-end"
+      : "justify-center";
   const buttonWrapClass = isPaymentScreen && isDesktopWidth ? "flex-nowrap" : "flex-wrap";
 
-  if (typeof document === "undefined") {
-    return null;
-  }
-
-  if (!shouldRender || (inline && !inlineContainer)) {
-    return null;
-  }
-
   const banner = (
-      <div
-            ref={bannerRef}
-            className={inline ? "reservation-banner-surface mb-6 flex w-full flex-wrap items-center gap-4 rounded-xl border border-line-input bg-surface-input p-4" : `
-              pointer-events-auto relative overflow-hidden
-              ${bannerWidthClass}
-              rounded-2xl 
-              glass-premium glass-scroll-lite
-              ${paddingClass} 
-              inline-flex ${innerFlexDirectionClass} lg:items-center ${gapClass}
-              reservation-banner-surface
-            `}
-      >
-        <div
-          className={`min-w-0 z-10 ${inline ? "flex-1" : textAlignmentClass}`}
-        >
-          <div className="lg:flex lg:items-baseline lg:gap-2.5">
-            <p className={`font-semibold text-ink ${inline ? "" : "truncate"} drop-shadow-md ${titleSizeClass}`}>
-              Slot {holdLocalTimeLabel || "-"}
-              {hold?.packageTitle
-                ? ` · ${getPublicPackageTitle(hold.packageTitle)}`
-                : ""}
-            </p>
-            <p className={`text-info-text tabular-nums ${inline ? "" : "truncate"} drop-shadow-sm ${subtitleSizeClass}`}>
-              Expires in {formatCountdown(countdown)}
-            </p>
-          </div>
-          {releaseError && <p role="alert" className="text-danger-text text-xs">{releaseError}</p>}
+    <div
+      ref={bannerRef}
+      className={
+        inline
+          ? "reservation-banner-surface mb-6 flex w-full flex-wrap items-center gap-4 rounded-xl border border-line-input bg-surface-input p-4"
+          : `pointer-events-auto relative overflow-hidden ${bannerWidthClass} rounded-2xl glass-premium glass-scroll-lite ${paddingClass} inline-flex ${innerFlexDirectionClass} lg:items-center ${gapClass} reservation-banner-surface`
+      }
+    >
+      <div className={`min-w-0 z-10 ${inline ? "flex-1" : textAlignmentClass}`}>
+        <div className="lg:flex lg:items-baseline lg:gap-2.5">
+          <p className={`font-semibold text-ink ${inline ? "" : "truncate"} drop-shadow-md ${titleSizeClass}`}>
+            Slot {holdLocalTimeLabel || "-"}
+            {hold?.packageTitle ? ` · ${getPublicPackageTitle(hold.packageTitle)}` : ""}
+          </p>
+          <p className={`text-info-text tabular-nums ${inline ? "" : "truncate"} drop-shadow-sm ${subtitleSizeClass}`}>
+            Expires in {formatCountdown(countdown)}
+          </p>
         </div>
-
-        <div className={`flex items-center ${buttonWrapClass} z-10 lg:flex-none ${buttonGapClass} ${buttonJustifyClass}`}>
-
-          {hold?.phase !== "payment_pending" && (
-            <button
-              type="button"
-              onClick={() => releaseHold(false, true)}
-              disabled={releasing}
-              className={`rounded-lg border border-danger-border bg-danger-soft px-2.5 py-1.5 sm:px-3 sm:py-2 ${buttonTextSizeClass} font-semibold text-danger-text hover:bg-danger-soft transition shadow-sm`}
-            >
-              {releasing ? "Releasing..." : "Release"}
-            </button>
-          )}
-
-          {!isPaymentScreen && (
-              <button
-                type="button"
-                data-reservation-continue="true"
-                onClick={continueBooking}
-                disabled={releasing}
-                className={`rounded-lg border border-info-border bg-info-soft px-2.5 py-1.5 sm:px-3 sm:py-2 ${buttonTextSizeClass} font-semibold text-info-text hover:bg-info-soft transition whitespace-nowrap shadow-sm`}
-              >
-                {String(hold?.phase || "").trim().toLowerCase() === "payment_pending"
-                  ? paymentInOtherTab ? "View reservation" : "Return to payment"
-                  : "Continue booking"}
-              </button>
-          )}
-        </div>
+        {releaseError && <p role="alert" className="text-danger-text text-xs">{releaseError}</p>}
       </div>
+
+      <div className={`flex items-center ${buttonWrapClass} z-10 lg:flex-none ${buttonGapClass} ${buttonJustifyClass}`}>
+        {hold?.phase !== "payment_pending" && (
+          <button
+            type="button"
+            onClick={() => releaseHold(false, true)}
+            disabled={releasing}
+            className={`rounded-lg border border-danger-border bg-danger-soft px-2.5 py-1.5 sm:px-3 sm:py-2 ${buttonTextSizeClass} font-semibold text-danger-text hover:bg-danger-soft transition shadow-sm`}
+          >
+            {releasing ? "Releasing..." : "Release"}
+          </button>
+        )}
+
+        {!isPaymentScreen && (
+          <button
+            type="button"
+            data-reservation-continue="true"
+            onClick={continueBooking}
+            disabled={releasing}
+            className={`rounded-lg border border-info-border bg-info-soft px-2.5 py-1.5 sm:px-3 sm:py-2 ${buttonTextSizeClass} font-semibold text-info-text hover:bg-info-soft transition whitespace-nowrap shadow-sm`}
+          >
+            {String(hold?.phase || "").trim().toLowerCase() === "payment_pending"
+              ? paymentInOtherTab ? "View reservation" : "Return to payment"
+              : "Continue booking"}
+          </button>
+        )}
+      </div>
+    </div>
   );
 
   return createPortal(

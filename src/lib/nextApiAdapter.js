@@ -15,43 +15,29 @@ class RequestInputError extends Error {
   }
 }
 
+const isJsonPayload = (value) =>
+  typeof value === "object" && !(value instanceof Uint8Array) && !(value instanceof ArrayBuffer);
+
 const setHeaderValue = (store, name, value) => {
   const key = String(name || "").toLowerCase();
   if (!key) return;
-
-  if (Array.isArray(value)) {
-    store.set(key, value.map((entry) => String(entry)));
-    return;
-  }
-
-  store.set(key, [String(value)]);
+  store.set(key, Array.isArray(value) ? value.map(String) : [String(value)]);
 };
 
 const getHeaderValue = (store, name) => {
   const key = String(name || "").toLowerCase();
   const values = store.get(key);
   if (!values) return undefined;
-  if (key === "set-cookie") return [...values];
-  return values.length === 1 ? values[0] : [...values];
+  return key === "set-cookie" || values.length !== 1 ? [...values] : values[0];
 };
 
 const buildQueryObject = (searchParams) => {
   const query = Object.create(null);
-
   for (const [key, value] of searchParams.entries()) {
-    if (!(key in query)) {
-      query[key] = value;
-      continue;
-    }
-
-    if (Array.isArray(query[key])) {
-      query[key].push(value);
-      continue;
-    }
-
-    query[key] = [query[key], value];
+    if (!(key in query)) query[key] = value;
+    else if (Array.isArray(query[key])) query[key].push(value);
+    else query[key] = [query[key], value];
   }
-
   return query;
 };
 
@@ -115,36 +101,18 @@ const validateJsonShape = (root) => {
       if (["__proto__", "prototype", "constructor"].includes(key)) {
         throw new RequestInputError("JSON body contains an unsafe property.", 400, "invalid_request", "json_unsafe_property");
       }
-      if (child && typeof child === "object") {
-        pending.push({ value: child, depth: depth + 1 });
-      }
+      if (child && typeof child === "object") pending.push({ value: child, depth: depth + 1 });
     }
   }
 };
 
-const buildHeadersObject = (headers) => {
-  const output = {};
-  headers.forEach((value, key) => {
-    output[key.toLowerCase()] = value;
-  });
-  return output;
-};
-
 const readRequestBody = async (request) => {
   const method = String(request.method || "GET").toUpperCase();
-  if (method === "GET" || method === "HEAD") {
-    return {
-      body: {},
-      rawBody: "",
-    };
-  }
+  if (method === "GET" || method === "HEAD") return { body: {}, rawBody: "" };
 
-  const contentType = String(request.headers.get("content-type") || "").toLowerCase();
-  const mediaType = contentType.split(";", 1)[0].trim();
+  const mediaType = String(request.headers.get("content-type") || "").toLowerCase().split(";", 1)[0].trim();
   if (mediaType && mediaType !== "application/json") {
-    throw new RequestInputError(
-      "Content-Type must be application/json.", 415, "unsupported_media_type"
-    );
+    throw new RequestInputError("Content-Type must be application/json.", 415, "unsupported_media_type");
   }
   let rawBody;
   try {
@@ -161,9 +129,7 @@ const readRequestBody = async (request) => {
   }
   if (!rawBody) return { body: {}, rawBody: "" };
   if (mediaType !== "application/json") {
-    throw new RequestInputError(
-      "Content-Type must be application/json.", 415, "unsupported_media_type"
-    );
+    throw new RequestInputError("Content-Type must be application/json.", 415, "unsupported_media_type");
   }
   let body;
   try {
@@ -178,38 +144,20 @@ const readRequestBody = async (request) => {
   return { body, rawBody };
 };
 
-const buildResponseHeaders = (headerStore) => {
-  const headers = new Headers();
-
-  for (const [key, values] of headerStore.entries()) {
-    if (key === "set-cookie") {
-      values.forEach((value) => headers.append(key, value));
-      continue;
-    }
-
-    headers.set(key, values.join(", "));
-  }
-
-  return headers;
-};
-
 const createMutableResponse = (method) => {
   const headerStore = new Map();
   let statusCode = 200;
   let response = null;
 
   const finalize = (body, { status = statusCode, contentType = null } = {}) => {
-    const headers = buildResponseHeaders(headerStore);
-    if (!headers.has("cache-control")) {
-      headers.set("cache-control", "no-store, max-age=0");
+    const headers = new Headers();
+    for (const [key, values] of headerStore.entries()) {
+      if (key === "set-cookie") values.forEach((value) => headers.append(key, value));
+      else headers.set(key, values.join(", "));
     }
-    if (!headers.has("x-content-type-options")) {
-      headers.set("x-content-type-options", "nosniff");
-    }
-    if (contentType && !headers.has("content-type")) {
-      headers.set("content-type", contentType);
-    }
-
+    if (!headers.has("cache-control")) headers.set("cache-control", "no-store, max-age=0");
+    if (!headers.has("x-content-type-options")) headers.set("x-content-type-options", "nosniff");
+    if (contentType && !headers.has("content-type")) headers.set("content-type", contentType);
     response = new Response(method === "HEAD" || [204, 205, 304].includes(status) ? null : body, { status, headers });
     return response;
   };
@@ -227,27 +175,11 @@ const createMutableResponse = (method) => {
       return getHeaderValue(headerStore, name);
     },
     json(payload) {
-      return finalize(JSON.stringify(payload), {
-        status: statusCode,
-        contentType: JSON_CONTENT_TYPE,
-      });
+      return finalize(JSON.stringify(payload), { status: statusCode, contentType: JSON_CONTENT_TYPE });
     },
     send(payload) {
-      if (payload === undefined || payload === null) {
-        return finalize(null, { status: statusCode });
-      }
-
-      if (
-        typeof payload === "object" &&
-        !(payload instanceof Uint8Array) &&
-        !(payload instanceof ArrayBuffer)
-      ) {
-        return finalize(JSON.stringify(payload), {
-          status: statusCode,
-          contentType: JSON_CONTENT_TYPE,
-        });
-      }
-
+      if (payload === undefined || payload === null) return finalize(null, { status: statusCode });
+      if (isJsonPayload(payload)) return finalize(JSON.stringify(payload), { status: statusCode, contentType: JSON_CONTENT_TYPE });
       return finalize(payload, { status: statusCode });
     },
     end(payload) {
@@ -261,12 +193,8 @@ const createMutableResponse = (method) => {
   };
 
   Object.defineProperty(apiRes, "statusCode", {
-    get() {
-      return statusCode;
-    },
-    set(value) {
-      statusCode = Number(value) || statusCode;
-    },
+    get: () => statusCode,
+    set: (value) => { statusCode = Number(value) || statusCode; },
   });
 
   return {
@@ -275,6 +203,11 @@ const createMutableResponse = (method) => {
     getResponse: () => response,
     finalizeDefault: () => finalize(null, { status: statusCode }),
   };
+};
+
+const rejectJson = (onRejected, status, error, code, reason = code) => {
+  onRejected({ httpStatus: status, reason });
+  return Response.json({ ok: false, error, code }, { status, headers: { "Cache-Control": "no-store" } });
 };
 
 export const runLegacyApiHandler = async ({
@@ -287,18 +220,10 @@ export const runLegacyApiHandler = async ({
   const url = new URL(request.url);
   const method = String(methodOverride || request.method || "GET").toUpperCase();
   if (!isSameOriginMutation(request)) {
-    onRejected({ httpStatus: 403, reason: "cross_origin_rejected" });
-    return Response.json(
-      { ok: false, error: "Cross-origin request rejected.", code: "cross_origin_rejected" },
-      { status: 403, headers: { "Cache-Control": "no-store" } }
-    );
+    return rejectJson(onRejected, 403, "Cross-origin request rejected.", "cross_origin_rejected");
   }
   if (hasDuplicateQueryKeys(url.searchParams)) {
-    onRejected({ httpStatus: 400, reason: "duplicate_query" });
-    return Response.json(
-      { ok: false, error: "Duplicate query parameters are not allowed.", code: "duplicate_query" },
-      { status: 400, headers: { "Cache-Control": "no-store" } }
-    );
+    return rejectJson(onRejected, 400, "Duplicate query parameters are not allowed.", "duplicate_query");
   }
   let body;
   let rawBody;
@@ -306,47 +231,25 @@ export const runLegacyApiHandler = async ({
     ({ body, rawBody } = await readRequestBody(request));
   } catch (error) {
     if (!(error instanceof RequestInputError)) throw error;
-    onRejected({ httpStatus: error.status, reason: error.reason });
-    return Response.json(
-      { ok: false, error: error.message, code: error.code },
-      { status: error.status, headers: { "Cache-Control": "no-store" } }
-    );
+    return rejectJson(onRejected, error.status, error.message, error.code, error.reason);
   }
+  const headers = {};
+  request.headers.forEach((value, key) => { headers[key.toLowerCase()] = value; });
   const req = {
     method,
     url: request.url,
-    query: {
-      ...buildQueryObject(url.searchParams),
-      ...query,
-    },
+    query: { ...buildQueryObject(url.searchParams), ...query },
     body,
-    headers: buildHeadersObject(request.headers),
+    headers,
     rawBody,
   };
 
-  const { apiRes, hasResponse, getResponse, finalizeDefault } =
-    createMutableResponse(method);
-
+  const { apiRes, hasResponse, getResponse, finalizeDefault } = createMutableResponse(method);
   const result = await handler(req, apiRes);
-  if (result instanceof Response) {
-    return result;
-  }
-
-  if (hasResponse()) {
-    return getResponse();
-  }
-
+  if (result instanceof Response) return result;
+  if (hasResponse()) return getResponse();
   if (result !== undefined && result !== null) {
-    if (
-      typeof result === "object" &&
-      !(result instanceof Uint8Array) &&
-      !(result instanceof ArrayBuffer)
-    ) {
-      return Response.json(result);
-    }
-
-    return new Response(result);
+    return isJsonPayload(result) ? Response.json(result) : new Response(result);
   }
-
   return finalizeDefault();
 };

@@ -4,9 +4,9 @@ let memoryToggles = null;
 let memoryEnabled = null;
 let queryApplied = false;
 
-export const PERF_DEBUG_STORAGE_KEY = "roo_perf_debug";
-export const PERF_DEBUG_TOGGLES_KEY = "roo_perf_debug_toggles";
-export const PERF_DEBUG_EVENT = "roo-perf-debug-change";
+const PERF_DEBUG_STORAGE_KEY = "roo_perf_debug";
+const PERF_DEBUG_TOGGLES_KEY = "roo_perf_debug_toggles";
+const PERF_DEBUG_EVENT = "roo-perf-debug-change";
 
 export const PERF_TOGGLE_KEYS = {
   NO_NAVBAR_BLUR: "noNavbarBlur",
@@ -24,29 +24,17 @@ const TOGGLE_CLASS_MAP = {
   [PERF_TOGGLE_KEYS.PAUSE_HOWITWORKS_VIDEOS]: "perf-pause-howitworks",
 };
 
-const DEFAULT_TOGGLES = Object.freeze({
-  [PERF_TOGGLE_KEYS.NO_NAVBAR_BLUR]: false,
-  [PERF_TOGGLE_KEYS.NO_BANNER_BLUR]: false,
-  [PERF_TOGGLE_KEYS.PAUSE_REVIEWS_AUTOPLAY]: false,
-  [PERF_TOGGLE_KEYS.PAUSE_HOWITWORKS_VIDEOS]: false,
-  [PERF_TOGGLE_KEYS.NO_GLOW_ANIMATIONS]: false,
-});
+const DEFAULT_TOGGLES = Object.freeze(
+  Object.fromEntries(Object.values(PERF_TOGGLE_KEYS).map((key) => [key, false]))
+);
 
-const isBrowser = () =>
-  typeof window !== "undefined" && typeof document !== "undefined";
-
+const isBrowser = () => typeof window !== "undefined" && typeof document !== "undefined";
 const parseJson = (raw) => {
   try {
     return JSON.parse(raw);
   } catch {
     return null;
   }
-};
-
-const getQueryPerfDebug = () => {
-  if (!isBrowser()) return false;
-  const value = new URLSearchParams(window.location.search).get("perfdebug");
-  return value === "1";
 };
 
 const storeEnabled = (enabled) => {
@@ -60,7 +48,7 @@ export const isPerfDebugEnabled = () => {
   if (!isBrowser()) return false;
   if (!queryApplied) {
     queryApplied = true;
-    if (getQueryPerfDebug()) storeEnabled(true);
+    if (new URLSearchParams(window.location.search).get("perfdebug") === "1") storeEnabled(true);
   }
   if (memoryEnabled !== null) return memoryEnabled;
   return readBrowserStorage("localStorage", PERF_DEBUG_STORAGE_KEY) === "1";
@@ -70,39 +58,20 @@ export const readPerfDebugToggles = () => {
   if (!isBrowser()) return { ...DEFAULT_TOGGLES };
   if (memoryToggles) return { ...memoryToggles };
   const parsed = parseJson(readBrowserStorage("localStorage", PERF_DEBUG_TOGGLES_KEY) || "");
-  return {
-    ...DEFAULT_TOGGLES,
-    ...(parsed && typeof parsed === "object" ? parsed : {}),
-  };
+  return { ...DEFAULT_TOGGLES, ...(parsed && typeof parsed === "object" ? parsed : {}) };
 };
 
-const writePerfDebugToggles = (toggles) => {
-  if (!isBrowser()) return;
-  const stored = writeBrowserStorage("localStorage", PERF_DEBUG_TOGGLES_KEY, JSON.stringify(toggles));
-  memoryToggles = stored ? null : { ...toggles };
-};
-
-export const dispatchPerfDebugChange = (detail = {}) => {
-  if (!isBrowser()) return;
-  window.dispatchEvent(new CustomEvent(PERF_DEBUG_EVENT, { detail }));
-};
-
-export const applyPerfDebugClasses = (toggles = readPerfDebugToggles()) => {
+const applyPerfDebugClasses = (toggles = readPerfDebugToggles()) => {
   if (!isBrowser()) return;
   const enabled = isPerfDebugEnabled();
   const root = document.documentElement;
+  for (const [key, className] of Object.entries(TOGGLE_CLASS_MAP)) {
+    root.classList.toggle(className, Boolean(enabled && toggles[key]));
+  }
+};
 
-  Object.values(TOGGLE_CLASS_MAP).forEach((className) => {
-    root.classList.remove(className);
-  });
-
-  if (!enabled) return;
-
-  Object.entries(TOGGLE_CLASS_MAP).forEach(([key, className]) => {
-    if (toggles[key]) {
-      root.classList.add(className);
-    }
-  });
+const dispatchChange = (detail = {}) => {
+  if (isBrowser()) window.dispatchEvent(new CustomEvent(PERF_DEBUG_EVENT, { detail }));
 };
 
 export const syncPerfDebugFromEnvironment = () => {
@@ -117,23 +86,18 @@ export const setPerfDebugEnabled = (enabled) => {
   storeEnabled(Boolean(enabled));
   const toggles = readPerfDebugToggles();
   applyPerfDebugClasses(toggles);
-  dispatchPerfDebugChange({ enabled, toggles });
+  dispatchChange({ enabled, toggles });
 };
 
-export const getPerfToggleEnabled = (key) => {
-  const toggles = readPerfDebugToggles();
-  return Boolean(toggles[key]);
-};
+export const getPerfToggleEnabled = (key) => Boolean(readPerfDebugToggles()[key]);
 
 export const setPerfDebugToggle = (key, enabled) => {
   if (!isBrowser()) return;
-  const toggles = {
-    ...readPerfDebugToggles(),
-    [key]: Boolean(enabled),
-  };
-  writePerfDebugToggles(toggles);
+  const toggles = { ...readPerfDebugToggles(), [key]: Boolean(enabled) };
+  const stored = writeBrowserStorage("localStorage", PERF_DEBUG_TOGGLES_KEY, JSON.stringify(toggles));
+  memoryToggles = stored ? null : { ...toggles };
   applyPerfDebugClasses(toggles);
-  dispatchPerfDebugChange({ enabled: isPerfDebugEnabled(), toggles });
+  dispatchChange({ enabled: isPerfDebugEnabled(), toggles });
 };
 
 export const subscribePerfDebugChanges = (callback) => {
@@ -151,4 +115,3 @@ export const subscribePerfDebugChanges = (callback) => {
     window.removeEventListener("storage", storageHandler);
   };
 };
-

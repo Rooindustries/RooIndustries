@@ -32,9 +32,7 @@ function FieldErrors({ path }) {
   if (messages.length === 0) return null;
   return (
     <ul id={errorId(path)} className={styles.fieldErrors} role="alert">
-      {messages.map((message, index) => (
-        <li key={index}>{message}</li>
-      ))}
+      {messages.map((message, index) => <li key={index}>{message}</li>)}
     </ul>
   );
 }
@@ -70,8 +68,8 @@ const itemSummary = (item, itemType) => {
 };
 
 const itemTypeFor = (field, item) =>
-  (field.of || []).find((candidate) => candidate.name && candidate.name === item?._type) ||
-  (field.of || []).find((candidate) => candidate.type === item?._type) ||
+  (field.of || []).find((c) => c.name && c.name === item?._type) ||
+  (field.of || []).find((c) => c.type === item?._type) ||
   field.of?.[0];
 
 function ArrayInput({ field, path, value, onChange, readOnly, inputId, inputAria, context }) {
@@ -84,6 +82,11 @@ function ArrayInput({ field, path, value, onChange, readOnly, inputId, inputAria
   const listOptions = field.options?.list;
 
   const replace = (next) => onChange(next.length ? next : []);
+  const setAt = (index, next) => {
+    const copy = items.slice();
+    copy[index] = next;
+    replace(copy);
+  };
   const move = (index, delta) => {
     const target = index + delta;
     if (target < 0 || target >= items.length) return;
@@ -98,23 +101,17 @@ function ArrayInput({ field, path, value, onChange, readOnly, inputId, inputAria
     replace(copy);
   };
   const add = (itemType) => {
-    let item;
-    if (itemType.type === "object") {
-      item = { _key: newKey(), _type: itemType.name || "object", ...defaultsFor(itemType.fields) };
-    } else if (itemType.type === "reference") {
-      item = { _key: newKey(), _type: "reference", _ref: "" };
-    } else if (itemType.type === "image" || itemType.type === "file") {
-      item = { _key: newKey(), _type: itemType.type };
-    } else if (itemType.type === "number") {
-      item = 0;
-    } else {
-      item = "";
-    }
-    const next = [...items, item];
-    if (item && typeof item === "object") {
-      setOpenKeys((keys) => new Set([...keys, item._key]));
-    }
-    replace(next);
+    const item = itemType.type === "object"
+      ? { _key: newKey(), _type: itemType.name || "object", ...defaultsFor(itemType.fields) }
+      : itemType.type === "reference"
+        ? { _key: newKey(), _type: "reference", _ref: "" }
+        : itemType.type === "image" || itemType.type === "file"
+          ? { _key: newKey(), _type: itemType.type }
+          : itemType.type === "number"
+            ? 0
+            : "";
+    if (item && typeof item === "object") setOpenKeys((keys) => new Set([...keys, item._key]));
+    replace([...items, item]);
   };
 
   if (listOptions && primitive) {
@@ -122,20 +119,15 @@ function ArrayInput({ field, path, value, onChange, readOnly, inputId, inputAria
       <div id={inputId} className={styles.checkGroup} role="group" aria-label={field.title || field.name} aria-disabled={readOnly || undefined} {...inputAria}>
         {listOptions.map((option) => {
           const optionVal = optionValue(option);
-          const checked = items.includes(optionVal);
           return (
             <label key={String(optionVal)} className={styles.checkOption}>
               <input
                 {...inputAria}
                 type="checkbox"
-                checked={checked}
+                checked={items.includes(optionVal)}
                 disabled={readOnly}
                 onChange={(event) =>
-                  replace(
-                    event.target.checked
-                      ? [...items, optionVal]
-                      : items.filter((entry) => entry !== optionVal)
-                  )
+                  replace(event.target.checked ? [...items, optionVal] : items.filter((entry) => entry !== optionVal))
                 }
               />
               {optionTitle(option)}
@@ -156,8 +148,10 @@ function ArrayInput({ field, path, value, onChange, readOnly, inputId, inputAria
         const isObject = itemType?.type === "object";
         const open = readOnly || !isObject || openKeys.has(key);
         const prior = findStoredRow(stored.value, item, itemType?.fields);
-        const protectedRow = isObject && (rowRemovalProtected(prior, itemType.fields, stored.context) ||
-          !item?._key && !prior && stored.value?.some(row => !row?._key && rowRemovalProtected(row, itemType.fields, stored.context)));
+        const protectedRow =
+          isObject &&
+          (rowRemovalProtected(prior, itemType.fields, stored.context) ||
+            (!item?._key && !prior && stored.value?.some((row) => !row?._key && rowRemovalProtected(row, itemType.fields, stored.context))));
         const removalHelp = helpId([...itemPath, "_remove"]);
         const bodyId = helpId([...itemPath, "_body"]);
         return (
@@ -191,11 +185,7 @@ function ArrayInput({ field, path, value, onChange, readOnly, inputId, inputAria
                     path={itemPath}
                     value={item}
                     parent={items}
-                    onChange={(next) => {
-                      const copy = items.slice();
-                      copy[index] = next;
-                      replace(copy);
-                    }}
+                    onChange={(next) => setAt(index, next)}
                     readOnly={readOnly}
                     bare
                   />
@@ -209,7 +199,15 @@ function ArrayInput({ field, path, value, onChange, readOnly, inputId, inputAria
                   <button type="button" className={styles.iconButton} aria-label="Move down" title="Move down" onClick={() => move(index, 1)} disabled={index === items.length - 1}>
                     <ArrowDown size={16} aria-hidden="true" />
                   </button>
-                  <button type="button" className={styles.iconButtonDanger} aria-label="Remove item" title="Remove item" disabled={protectedRow} aria-describedby={protectedRow ? removalHelp : undefined} onClick={() => remove(index)}>
+                  <button
+                    type="button"
+                    className={styles.iconButtonDanger}
+                    aria-label="Remove item"
+                    title="Remove item"
+                    disabled={protectedRow}
+                    aria-describedby={protectedRow ? removalHelp : undefined}
+                    onClick={() => remove(index)}
+                  >
                     <Trash2 size={16} aria-hidden="true" />
                   </button>
                 </span>
@@ -224,11 +222,7 @@ function ArrayInput({ field, path, value, onChange, readOnly, inputId, inputAria
                   value={item}
                   readOnly={readOnly}
                   context={context}
-                  onChange={(next) => {
-                    const copy = items.slice();
-                    copy[index] = next;
-                    replace(copy);
-                  }}
+                  onChange={(next) => setAt(index, next)}
                 />
               </div>
             ) : null}
@@ -290,31 +284,20 @@ export function ValueInput({ field, path, value, parent, onChange, readOnly = fa
   };
   const type = field.type;
   const ariaLabel = bare || readOnly ? field.title || field.name : undefined;
+  const sharedInput = { ...inputAria, id, "aria-label": ariaLabel, className: styles.input, readOnly };
   const wrap = (control, inline = false) =>
-    bare ? control : (
-      <FieldShell field={field} path={path} htmlFor={id} inline={inline}>
-        {control}
-      </FieldShell>
-    );
+    bare ? control : <FieldShell field={field} path={path} htmlFor={id} inline={inline}>{control}</FieldShell>;
 
   if (isPortableTextField(field)) {
     return wrap(
       <div id={id} role="group" aria-label={field.title || field.name} aria-disabled={readOnly || undefined} {...inputAria}>
-        <PortableTextInput
-          inputAria={inputAria}
-          value={value}
-          label={field.title || field.name}
-          readOnly={readOnly}
-          onChange={onChange}
-        />
+        <PortableTextInput inputAria={inputAria} value={value} label={field.title || field.name} readOnly={readOnly} onChange={onChange} />
       </div>
     );
   }
-
   if (type === "array") {
     return wrap(<ArrayInput field={field} path={path} value={value} onChange={onChange} readOnly={readOnly} inputId={id} inputAria={inputAria} context={context} />);
   }
-
   if (type === "object") {
     return wrap(
       <div id={id} className={styles.nestedObject} role="group" aria-label={field.title || field.name} aria-disabled={readOnly || undefined} {...inputAria}>
@@ -322,7 +305,6 @@ export function ValueInput({ field, path, value, parent, onChange, readOnly = fa
       </div>
     );
   }
-
   if (type === "image" || type === "file") {
     return wrap(
       <div id={readOnly ? id : undefined} role={readOnly ? "group" : undefined} aria-label={readOnly ? ariaLabel : undefined} aria-disabled={readOnly || undefined} {...(readOnly ? inputAria : {})}>
@@ -330,23 +312,13 @@ export function ValueInput({ field, path, value, parent, onChange, readOnly = fa
       </div>
     );
   }
-
   if (type === "reference") {
     return wrap(<ReferenceInput field={field} value={value} onChange={onChange} readOnly={readOnly} inputId={id} ariaLabel={ariaLabel} inputAria={inputAria} />);
   }
-
   if (type === "boolean") {
     return wrap(
       <label className={styles.toggle}>
-        <input
-          {...inputAria}
-          id={id}
-          aria-label={ariaLabel}
-          type="checkbox"
-          checked={value === true}
-          disabled={readOnly}
-          onChange={(event) => onChange(event.target.checked)}
-        />
+        <input {...inputAria} id={id} aria-label={ariaLabel} type="checkbox" checked={value === true} disabled={readOnly} onChange={(e) => onChange(e.target.checked)} />
         <span>{value === true ? "On" : "Off"}</span>
       </label>,
       true
@@ -362,14 +334,7 @@ export function ValueInput({ field, path, value, parent, onChange, readOnly = fa
             const optionVal = optionValue(option);
             return (
               <label key={String(optionVal)} className={styles.radioOption}>
-                <input
-                  {...inputAria}
-                  type="radio"
-                  name={id}
-                  checked={value === optionVal}
-                  disabled={readOnly}
-                  onChange={() => onChange(optionVal)}
-                />
+                <input {...inputAria} type="radio" name={id} checked={value === optionVal} disabled={readOnly} onChange={() => onChange(optionVal)} />
                 {optionTitle(option)}
               </label>
             );
@@ -408,34 +373,25 @@ export function ValueInput({ field, path, value, parent, onChange, readOnly = fa
   if (type === "text") {
     return wrap(
       <textarea
-        {...inputAria}
-        id={id}
-        aria-label={ariaLabel}
-        className={styles.input}
+        {...sharedInput}
         rows={field.rows || 4}
         value={typeof value === "string" ? value : ""}
-        readOnly={readOnly}
-        onChange={(event) => onChange(event.target.value === "" ? undefined : event.target.value)}
+        onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)}
       />
     );
   }
-
   if (type === "number") {
     return wrap(
       <input
-        {...inputAria}
-        id={id}
-        aria-label={ariaLabel}
-        className={styles.input}
+        {...sharedInput}
         type="number"
         inputMode="decimal"
         step={field.integer ? 1 : "any"}
         min={field.min}
         max={field.max}
         value={typeof value === "number" && Number.isFinite(value) ? value : ""}
-        readOnly={readOnly}
-        onChange={(event) => {
-          const raw = event.target.value;
+        onChange={(e) => {
+          const raw = e.target.value;
           if (raw === "") return onChange(undefined);
           const number = Number(raw);
           return onChange(Number.isFinite(number) ? number : undefined);
@@ -443,52 +399,35 @@ export function ValueInput({ field, path, value, parent, onChange, readOnly = fa
       />
     );
   }
-
   if (type === "date") {
     return wrap(
       <input
-        {...inputAria}
-        id={id}
-        aria-label={ariaLabel}
-        className={styles.input}
+        {...sharedInput}
         type="date"
         value={typeof value === "string" ? value.slice(0, 10) : ""}
-        readOnly={readOnly}
-        onChange={(event) => onChange(event.target.value || undefined)}
+        onChange={(e) => onChange(e.target.value || undefined)}
       />
     );
   }
-
   if (type === "datetime") {
     return wrap(
       <input
-        {...inputAria}
-        id={id}
-        aria-label={ariaLabel}
-        className={styles.input}
+        {...sharedInput}
         type="datetime-local"
         value={toLocalDateTimeInput(value)}
-        readOnly={readOnly}
-        onChange={(event) => onChange(fromLocalDateTimeInput(event.target.value))}
+        onChange={(e) => onChange(fromLocalDateTimeInput(e.target.value))}
       />
     );
   }
-
   if (type === "slug") {
     const current = value && typeof value === "object" ? value.current || "" : "";
     const source = field.options?.source;
     return wrap(
       <div className={styles.inlineGroup}>
         <input
-          {...inputAria}
-          id={id}
-          aria-label={ariaLabel}
-          className={styles.input}
+          {...sharedInput}
           value={current}
-          readOnly={readOnly}
-          onChange={(event) =>
-            onChange(event.target.value ? { ...(value || {}), _type: "slug", current: event.target.value } : undefined)
-          }
+          onChange={(e) => onChange(e.target.value ? { ...(value || {}), _type: "slug", current: e.target.value } : undefined)}
         />
         {source && !readOnly ? (
           <button
@@ -508,19 +447,15 @@ export function ValueInput({ field, path, value, parent, onChange, readOnly = fa
 
   return wrap(
     <input
-      {...inputAria}
-      id={id}
-      aria-label={ariaLabel}
-      className={styles.input}
+      {...sharedInput}
       type={type === "url" && !field.allowRelative ? "url" : type === "email" ? "email" : "text"}
       value={typeof value === "string" ? value : value == null ? "" : String(value)}
-      readOnly={readOnly}
       maxLength={typeof field.max === "number" && type !== "number" ? field.max : undefined}
-      onChange={(event) => onChange(event.target.value === "" ? undefined : event.target.value)}
-      onBlur={(event) => {
+      onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)}
+      onBlur={(e) => {
         if (readOnly || (type !== "url" && type !== "email")) return;
-        const trimmed = event.target.value.trim();
-        if (trimmed !== event.target.value) onChange(trimmed === "" ? undefined : trimmed);
+        const trimmed = e.target.value.trim();
+        if (trimmed !== e.target.value) onChange(trimmed === "" ? undefined : trimmed);
       }}
     />
   );

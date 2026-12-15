@@ -108,3 +108,30 @@ test("remote blob metadata check rejects mismatched pathname, size, etag, and co
     { code: "DOWNLOAD_BLOB_CONTENT_TYPE_MISMATCH" },
   );
 });
+
+test("serializeJsonLd escapes hostile script-closing and line-separator payloads", async () => {
+  const { transformSync } = require("next/dist/build/swc");
+  const source = await fs.readFile(path.resolve("src/next/JsonLd.jsx"), "utf8");
+  const { code } = transformSync(source, {
+    filename: "JsonLd.jsx",
+    jsc: {
+      parser: { syntax: "ecmascript", jsx: true },
+      transform: { react: { runtime: "automatic" } },
+      target: "es2022",
+    },
+    module: { type: "commonjs" },
+  });
+  const mod = { exports: {} };
+  new Function("exports", "require", "module", code)(mod.exports, require, mod);
+  const payload = {
+    name: "</script><script>alert(1)</script>&\u2028\u2029",
+    nested: { html: "<!-- <img src=x onerror=alert(1)> -->" },
+  };
+  const serialized = mod.exports.serializeJsonLd(payload);
+  assert.doesNotMatch(serialized, /<\/script/i);
+  assert.doesNotMatch(serialized, /[<>]/);
+  assert.doesNotMatch(serialized, /[\u2028\u2029]/);
+  assert.equal(serialized.includes("\\u003c/script\\u003e"), true);
+  assert.equal(serialized.includes("\\u0026"), true);
+  assert.deepEqual(JSON.parse(serialized), payload);
+});

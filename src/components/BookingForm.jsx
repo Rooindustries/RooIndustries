@@ -1,20 +1,14 @@
-import { clearBookingConfirmation, createBookingConfirmation } from "../lib/confirmationReceipt";
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useLocation, useNavigate, useNavigationType, Link } from "react-router-dom";
+import { motion, AnimatePresence } from "framer-motion";
+import { clearBookingConfirmation, createBookingConfirmation } from "../lib/confirmationReceipt";
 import { useDialogFocus } from "../lib/useDialogFocus";
 import { useBookingDialogPending } from "../lib/bookingDialogHold";
 import { useHydrating } from "../lib/useHydrating";
-import { removeBrowserStorage, writeBrowserStorage } from "../lib/browserStorage";
+import { readBrowserStorage, removeBrowserStorage, writeBrowserStorage } from "../lib/browserStorage";
 import { CLIENT_REQUEST_TIMEOUT_MS, reportRequestError, requestTimeoutError, watchPageLeave } from "../lib/clientRequest";
 import { getPublicContent } from "../lib/publicContentClient";
-import { useLocation, useNavigate, useNavigationType, Link } from "react-router-dom";
-import { motion, AnimatePresence } from "framer-motion";
 import useHomeSectionLinkHandler from "../lib/useHomeSectionLinkHandler";
 import packageContent from "../lib/packageContent";
 import packagePricing from "../lib/packagePricing";
@@ -32,10 +26,7 @@ import {
   writeStoredCheckoutBooking,
 } from "../lib/checkoutStorage";
 import { readExistingCheckoutReferral, stripRefFromSearch, writeLinkReferralToSession } from "../lib/arrivalSnapshot";
-import {
-  CHECKOUT_CONFIRMATION_EVENT,
-  isHoldProtectedFromExpiry,
-} from "../lib/checkoutConfirmation";
+import { CHECKOUT_CONFIRMATION_EVENT, isHoldProtectedFromExpiry } from "../lib/checkoutConfirmation";
 import { normalizeLinkReferral } from "../lib/refShape.js";
 import {
   calculateCheckoutDiscounts,
@@ -55,14 +46,8 @@ import { isValidEmail } from "../lib/emailValidation";
 import { classifyHoldResponse } from "../lib/holdResponse";
 
 const { applyPackageContentOverrides, getPackageFeatureItems } = packageContent;
-const {
-  applyPackagePricing,
-  getPackageTitleAliases,
-  isTopPackageTitle,
-  resolveKnownPackageTitle,
-} = packagePricing;
-const preparePackage = (pkg) =>
-  applyPackageContentOverrides(applyPackagePricing(pkg));
+const { applyPackagePricing, getPackageTitleAliases, isTopPackageTitle, resolveKnownPackageTitle } = packagePricing;
+const preparePackage = (pkg) => applyPackageContentOverrides(applyPackagePricing(pkg));
 const loadPackage = (title, apply) =>
   getPublicContent("package", { title })
     .then((data) => apply(preparePackage(data)))
@@ -73,17 +58,22 @@ const FORM_PREFILL_KEY = "booking_form_prefill";
 const HOLD_STORAGE_KEY = "my_slot_hold";
 const BOOKING_DRAFT_KEY = BOOKING_DRAFT_STORAGE_KEY;
 let bookingPopHref = "";
-if (typeof window !== "undefined") window.addEventListener("popstate", () => { bookingPopHref = window.location.href; });
+if (typeof window !== "undefined") {
+  window.addEventListener("popstate", () => {
+    bookingPopHref = window.location.href;
+  });
+}
 const PAYMENT_SESSION_STORAGE_KEY = "payment_session_state";
 const SESSION_STATE_KEY = "booking_modal_state";
 const INVALID_CHECKOUT_CODE_MESSAGE = "Invalid referral or coupon code.";
 const BOOKING_FETCH_TIMEOUT_MS = CLIENT_REQUEST_TIMEOUT_MS;
 const AVAILABILITY_REFRESH_INTERVAL_MS = 60_000;
 const AVAILABILITY_REFRESH_DEBOUNCE_MS = 5_000;
-const REASSURANCE_COPY =
-  "You won't be charged until you confirm on the payment page.";
+const REASSURANCE_COPY = "You won't be charged until you confirm on the payment page.";
 const PAYMENT_PENDING_EXPIRY_ERROR =
   "This reservation expired while payment is still pending. Return to payment to check its status or release payment to try again.";
+const PAYMENT_IN_PROGRESS_ERROR =
+  "Your payment session is already in progress. Return to payment to finish it.";
 const REQUIRED_DETAIL_FIELDS = ["discord", "email", "specs", "mainGame"];
 const REQUIRED_DETAILS_ERROR = "Please fill out all required fields.";
 const CALENDAR_AVAILABILITY_LABELS = Object.freeze({
@@ -91,15 +81,52 @@ const CALENDAR_AVAILABILITY_LABELS = Object.freeze({
   yellow: "limited slots",
   red: "fully booked",
 });
+const DOT_CLASSES = Object.freeze({
+  red: "rounded-sm bg-danger shadow-danger-soft",
+  yellow: "rotate-45 rounded-[1px] bg-warning shadow-[0_0_6px_rgba(251,191,36,0.55)]",
+  green: "rounded-full bg-success shadow-success-soft",
+});
+const CALENDAR_LEGEND = [
+  ["rounded-full bg-success shadow-success-soft", "Fully Available"],
+  ["rotate-45 rounded-[1px] bg-warning shadow-[0_0_6px_rgba(251,191,36,0.55)]", "Limited Slots"],
+  ["rounded-sm bg-danger shadow-danger-soft", "Fully Booked"],
+  ["rounded-full bg-purple-400 shadow-[0_0_6px_rgba(192,132,252,0.9)]", "Temporarily Reserved"],
+];
 const BOOKING_STEPS = ["Pick a slot", "PC details", "Review & pay"];
 const STEP_PROGRESS_PERCENTS = { 1: 33, 2: 67, 3: 100 };
-const createFreshForm = () => ({
-  discord: "",
-  email: "",
-  specs: "",
-  mainGame: "",
-  notes: "",
-});
+const UPGRADE_FAQ_HASH = "upgrade-path";
+const STEP_MOTION = {
+  initial: { opacity: 0, y: 10 },
+  animate: { opacity: 1, y: 0 },
+  exit: { opacity: 0, y: -10 },
+  transition: { duration: 0.3, ease: "easeInOut" },
+};
+const OVERLAY_VARIANTS = {
+  hidden: { opacity: 0 },
+  visible: { opacity: 1, transition: { duration: 0.3, ease: "easeOut" } },
+  exit: { opacity: 0, transition: { duration: 0.2, ease: "easeIn" } },
+};
+const MODAL_CONTAINER_VARIANTS = {
+  hidden: { opacity: 0, y: 15 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    transition: { type: "spring", damping: 25, stiffness: 300, mass: 0.8, staggerChildren: 0.08, delayChildren: 0.1 },
+  },
+  exit: { opacity: 0, y: 15, transition: { duration: 0.2 } },
+};
+const ITEM_VARIANTS = {
+  hidden: { opacity: 0, y: 15 },
+  visible: { opacity: 1, y: 0, transition: { type: "spring", stiffness: 200, damping: 20 } },
+};
+const DETAIL_FIELDS = [
+  { name: "discord", label: "Discord username", placeholder: "Discord (e.g. Servi#1234 or @Servi)" },
+  { name: "email", label: "Booking email", placeholder: "Email", type: "email" },
+  { name: "specs", label: "PC specifications", placeholder: "PC Specs" },
+  { name: "mainGame", label: "Main game or application", placeholder: "Main use case (Game/Apps)" },
+];
+
+const createFreshForm = () => ({ discord: "", email: "", specs: "", mainGame: "", notes: "" });
 const normalizeForm = (value = {}) => ({
   discord: typeof value.discord === "string" ? value.discord : "",
   email: typeof value.email === "string" ? value.email : "",
@@ -107,51 +134,22 @@ const normalizeForm = (value = {}) => ({
   mainGame: typeof value.mainGame === "string" ? value.mainGame : "",
   notes: typeof value.notes === "string" ? value.notes : "",
 });
-const readReferralFromSession = readLinkReferralFromSession;
 const getDraftKey = (pkg) => (pkg?.title ? pkg.title : "_default");
 const isDraftEmpty = (formObj) =>
-  !String(formObj?.discord || "").trim() &&
-  !String(formObj?.email || "").trim() &&
-  !String(formObj?.specs || "").trim() &&
-  !String(formObj?.mainGame || "").trim() &&
-  !String(formObj?.notes || "").trim();
-
+  ["discord", "email", "specs", "mainGame", "notes"].every((key) => !String(formObj?.[key] || "").trim());
 const isSameDay = (a, b) =>
-  a.getFullYear() === b.getFullYear() &&
-  a.getMonth() === b.getMonth() &&
-  a.getDate() === b.getDate();
-
-const UPGRADE_FAQ_HASH = "upgrade-path";
-
-const getUtcFromHostLocal = (year, monthIndex, day, hostMinutes) => {
-  const utcMs =
-    Date.UTC(year, monthIndex, day, 0, hostMinutes) -
-    IST_OFFSET_MINUTES * 60 * 1000;
-  return new Date(utcMs);
-};
+  a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+const getUtcFromHostLocal = (year, monthIndex, day, hostMinutes) =>
+  new Date(Date.UTC(year, monthIndex, day, 0, hostMinutes) - IST_OFFSET_MINUTES * 60 * 1000);
 
 // Reuse the calendar formatters until the user's time zone changes.
 const createLocalSlotFormatters = (timeZone) => {
   try {
     const options = timeZone ? { timeZone } : {};
     return {
-      time: new Intl.DateTimeFormat(undefined, {
-        ...options,
-        hour: "numeric",
-        minute: "2-digit",
-      }),
-      timeWithZone: new Intl.DateTimeFormat(undefined, {
-        ...options,
-        hour: "numeric",
-        minute: "2-digit",
-        timeZoneName: "short",
-      }),
-      date: new Intl.DateTimeFormat("en-US", {
-        ...options,
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      }),
+      time: new Intl.DateTimeFormat(undefined, { ...options, hour: "numeric", minute: "2-digit" }),
+      timeWithZone: new Intl.DateTimeFormat(undefined, { ...options, hour: "numeric", minute: "2-digit", timeZoneName: "short" }),
+      date: new Intl.DateTimeFormat("en-US", { ...options, year: "numeric", month: "2-digit", day: "2-digit" }),
     };
   } catch {
     return {};
@@ -172,10 +170,27 @@ const disambiguateSlotLabels = (slots, formatters) => {
   labels.forEach((label) => counts.set(label, (counts.get(label) || 0) + 1));
   return slots.map((slot, index) => ({
     ...slot,
-    localLabel: counts.get(labels[index]) > 1
-      ? formatLocalTime(slot.utcStart, formatters.timeWithZone)
-      : labels[index],
+    localLabel: counts.get(labels[index]) > 1 ? formatLocalTime(slot.utcStart, formatters.timeWithZone) : labels[index],
   }));
+};
+
+const getLocalDateKey = (utcDate, formatter) => {
+  try {
+    const parts = formatter.formatToParts(utcDate).reduce((acc, cur) => {
+      acc[cur.type] = cur.value;
+      return acc;
+    }, {});
+    const year = Number(parts.year);
+    const month = Number(parts.month);
+    const day = Number(parts.day);
+    if (!year || !month || !day) return "";
+    return new Date(year, month - 1, day).toDateString();
+  } catch {
+    const fallback = new Date(utcDate);
+    if (Number.isNaN(fallback.getTime())) return "";
+    fallback.setHours(0, 0, 0, 0);
+    return fallback.toDateString();
+  }
 };
 
 const getSlotLocalLabel = (utcDate, slotMap, formatters) => {
@@ -198,36 +213,6 @@ const formatLocalDate = (utcDate, timeZone) => {
   }
 };
 
-const getLocalDateKey = (utcDate, formatter) => {
-  try {
-    const parts = formatter
-      .formatToParts(utcDate)
-      .reduce((acc, cur) => {
-        acc[cur.type] = cur.value;
-        return acc;
-      }, {});
-
-    const year = Number(parts.year);
-    const month = Number(parts.month);
-    const day = Number(parts.day);
-    if (!year || !month || !day) return "";
-    return new Date(year, month - 1, day).toDateString();
-  } catch {
-    const fallback = new Date(utcDate);
-    if (Number.isNaN(fallback.getTime())) return "";
-    fallback.setHours(0, 0, 0, 0);
-    return fallback.toDateString();
-  }
-};
-
-const formatCountdown = (ms) => {
-  if (!ms || ms <= 0) return "00:00";
-  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-};
-
 const formatShortLocalDate = (utcDate, timeZone) => {
   try {
     return new Intl.DateTimeFormat(undefined, {
@@ -243,14 +228,31 @@ const formatShortLocalDate = (utcDate, timeZone) => {
 
 const formatCalendarDateLabel = (date) => {
   try {
-    return new Intl.DateTimeFormat(undefined, {
-      month: "long",
-      day: "numeric",
-      year: "numeric",
-    }).format(date);
+    return new Intl.DateTimeFormat(undefined, { month: "long", day: "numeric", year: "numeric" }).format(date);
   } catch {
     return date.toDateString();
   }
+};
+
+const formatCountdown = (ms) => {
+  if (!ms || ms <= 0) return "00:00";
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  return `${String(Math.floor(totalSeconds / 60)).padStart(2, "0")}:${String(totalSeconds % 60).padStart(2, "0")}`;
+};
+
+const indexBookedAndHeldSlots = (bookedSlots, { includeExpiredHolds = false } = {}) => {
+  const bookedSet = new Set();
+  const heldMap = new Map();
+  (bookedSlots || []).forEach((slot) => {
+    if (!slot.startTimeUTC) return;
+    if (slot.isHold) {
+      if (!includeExpiredHolds && slot.isExpiredHold) return;
+      heldMap.set(slot.startTimeUTC, slot.holdId || "");
+    } else {
+      bookedSet.add(slot.startTimeUTC);
+    }
+  });
+  return { bookedSet, heldMap };
 };
 
 const GlowLines = () => (
@@ -265,10 +267,7 @@ const GlowLines = () => (
 function BookingStepTracker({ step }) {
   return (
     <div className="ri-booking-progress mb-6" data-testid="booking-step-tracker">
-      <ol
-        aria-label="Booking progress"
-        className="grid grid-cols-3 gap-2 text-center"
-      >
+      <ol aria-label="Booking progress" className="grid grid-cols-3 gap-2 text-center">
         {BOOKING_STEPS.map((label, index) => {
           const stepNumber = index + 1;
           const isActive = step === stepNumber;
@@ -281,13 +280,11 @@ function BookingStepTracker({ step }) {
                 isActive
                   ? "border-info-border bg-info-soft text-info-text"
                   : isComplete
-                  ? "border-line-input text-accent"
-                  : "border-line-input text-ink-muted"
+                    ? "border-line-input text-accent"
+                    : "border-line-input text-ink-muted"
               }`}
             >
-              <span aria-hidden="true" className="mr-1">
-                {isComplete ? "✓" : `${stepNumber})`}
-              </span>
+              <span aria-hidden="true" className="mr-1">{isComplete ? "✓" : `${stepNumber})`}</span>
               {label}
             </li>
           );
@@ -323,26 +320,14 @@ function BookingStepTracker({ step }) {
   );
 }
 
-function HoldBanner({
-  active,
-  countdownMs,
-  isPaymentPending,
-  localTimeLabel,
-  onRelease,
-  className = "",
-}) {
+function HoldBanner({ active, countdownMs, isPaymentPending, localTimeLabel, onRelease, className = "" }) {
   if (!active) return null;
-
   return (
-    <div
-      className={`rounded-xl border border-purple-500/40 bg-purple-500/10 px-4 py-3 ${className}`}
-    >
+    <div className={`rounded-xl border border-purple-500/40 bg-purple-500/10 px-4 py-3 ${className}`}>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-xs font-medium text-ink sm:text-sm">
           Slot <strong>{localTimeLabel || "-"}</strong> is reserved.{" "}
-          <span className="text-info-text tabular-nums">
-            Expires in {formatCountdown(countdownMs)}.
-          </span>
+          <span className="text-info-text tabular-nums">Expires in {formatCountdown(countdownMs)}.</span>
         </p>
         {!isPaymentPending && (
           <button
@@ -364,7 +349,6 @@ const fetchJsonWithRetry = async (url) => {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(requestTimeoutError()), BOOKING_FETCH_TIMEOUT_MS);
     let response;
-
     try {
       response = await fetch(url, { cache: "no-store", signal: controller.signal });
       const data = await response.json().catch((error) => {
@@ -372,9 +356,7 @@ const fetchJsonWithRetry = async (url) => {
         return null;
       });
       if (!response.ok || data?.ok === false) {
-        throw new Error(
-          data?.error || data?.message || "Request failed."
-        );
+        throw new Error(data?.error || data?.message || "Request failed.");
       }
       return data;
     } catch (err) {
@@ -396,28 +378,21 @@ const broadcastHold = (payload) => {
 
 const parseDateKey = (value) => {
   if (!value) return null;
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return value.toDateString();
-  }
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toDateString();
   if (typeof value !== "string") return null;
-  const datePart = value.split("T")[0];
-  const [year, month, day] = datePart.split("-").map((num) => Number(num));
+  const [year, month, day] = value.split("T")[0].split("-").map(Number);
   if (!year || !month || !day) return null;
   const date = new Date(year, month - 1, day);
-  if (Number.isNaN(date.getTime())) return null;
-  return date.toDateString();
+  return Number.isNaN(date.getTime()) ? null : date.toDateString();
 };
 
 const parseMinuteValue = (value) => {
   if (value === null || value === undefined) return null;
-  const raw = String(value).trim();
-  if (!raw) return null;
-  const match = raw.match(/^(\d{1,2})(?::(\d{2}))?$/);
+  const match = String(value).trim().match(/^(\d{1,2})(?::(\d{2}))?$/);
   if (!match) return null;
   const hour = Number(match[1]);
   const minute = Number(match[2] || 0);
-  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
-  return hour * 60 + minute;
+  return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59 ? hour * 60 + minute : null;
 };
 
 const normalizeDateSlots = (slots) => {
@@ -425,35 +400,22 @@ const normalizeDateSlots = (slots) => {
   (slots || []).forEach((slot) => {
     const dateKey = parseDateKey(slot?.date);
     if (!dateKey) return;
-    const timesRaw = Array.isArray(slot?.times) ? slot.times : [];
-    const minutes = timesRaw
-      .map((time) => parseMinuteValue(time))
-      .filter((time) => Number.isFinite(time));
+    const minutes = (Array.isArray(slot?.times) ? slot.times : []).map(parseMinuteValue).filter(Number.isFinite);
     const unique = Array.from(new Set(minutes)).sort((a, b) => a - b);
-    if (!unique.length) return;
-    map[dateKey] = unique;
+    if (unique.length) map[dateKey] = unique;
   });
   return map;
 };
 
-const normalizePackageKey = (value) =>
-  String(value || "")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim();
+const normalizePackageKey = (value) => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
 
 const normalizePackageDateSlots = (entries) => {
   const map = {};
   (entries || []).forEach((entry) => {
-    const titleKeys = getPackageTitleAliases(entry?.package?.title).map(
-      normalizePackageKey
-    );
-    if (!titleKeys.length) return;
+    const titleKeys = getPackageTitleAliases(entry?.package?.title).map(normalizePackageKey);
     const slots = normalizeDateSlots(entry?.dateSlots);
-    if (!Object.keys(slots).length) return;
-    titleKeys.forEach((titleKey) => {
-      map[titleKey] = slots;
-    });
+    if (!titleKeys.length || !Object.keys(slots).length) return;
+    titleKeys.forEach((titleKey) => { map[titleKey] = slots; });
   });
   return map;
 };
@@ -470,9 +432,7 @@ export default function BookingForm() {
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
+    return () => { mountedRef.current = false; };
   }, []);
   const handleHomeSectionLink = useHomeSectionLinkHandler();
   const location = useLocation();
@@ -503,7 +463,6 @@ export default function BookingForm() {
   const [selectedDate, setSelectedDate] = useState(null);
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [slotAvailabilityNotice, setSlotAvailabilityNotice] = useState("");
-
   const [month, setMonth] = useState(new Date());
   const [loading, setLoading] = useState(false);
   const [errorStep1, setErrorStep1] = useState("");
@@ -516,16 +475,10 @@ export default function BookingForm() {
   }, [emailError, step]);
 
   const [userTimeZone, setUserTimeZone] = useState("UTC");
-  const localSlotFormatters = useMemo(
-    () => createLocalSlotFormatters(userTimeZone),
-    [userTimeZone]
-  );
-
+  const localSlotFormatters = useMemo(() => createLocalSlotFormatters(userTimeZone), [userTimeZone]);
   useEffect(() => {
     try {
-      setUserTimeZone(
-        Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
-      );
+      setUserTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
     } catch {
       setUserTimeZone("UTC");
     }
@@ -563,7 +516,6 @@ export default function BookingForm() {
   const [persistedPackage, setPersistedPackage] = useState(null);
   const [preventHoldAutoload, setPreventHoldAutoload] = useState(false);
   const resumedHoldStepRef = useRef("");
-  const [drafts, setDrafts] = useState({});
 
   const { navigationPackage, bookingPackage, pricesReady, pricesError, retryPrices } =
     useBookingPackage(location, persistedPackage);
@@ -578,12 +530,10 @@ export default function BookingForm() {
   const currentHoldRef = useRef(myHold);
   currentHoldRef.current = myHold;
   const releaseInFlightRef = useRef(false);
-  const isPaymentPendingHold =
-    String(myHold?.phase || "").trim().toLowerCase() === "payment_pending";
+  const isPaymentPendingHold = String(myHold?.phase || "").trim().toLowerCase() === "payment_pending";
   const checkoutBooking = readStoredCheckoutBooking();
   const hasMatchingCheckoutBooking =
-    myHold && checkoutBooking?.slotHoldId === myHold.holdId &&
-    checkoutBooking?.slotHoldToken === myHold.holdToken;
+    myHold && checkoutBooking?.slotHoldId === myHold.holdId && checkoutBooking?.slotHoldToken === myHold.holdToken;
   const paymentInOtherTab = myHold?.paymentStartedElsewhere && !hasMatchingCheckoutBooking;
   const [confirmationVersion, setConfirmationVersion] = useState(0);
   useEffect(() => {
@@ -596,37 +546,27 @@ export default function BookingForm() {
   const [releasingPayment, setReleasingPayment] = useState(false);
   const [paymentReleaseStatus, setPaymentReleaseStatus] = useState("");
   const clearedNoHoldRef = useRef(false);
-  const [restoredSessionPackageTitle, setRestoredSessionPackageTitle] =
-    useState("");
-
-  const closeVertexModal = () => {
-    document.body.classList.remove("is-modal-blur");
-    setShowVertexModal(false);
-  };
+  const [restoredSessionPackageTitle, setRestoredSessionPackageTitle] = useState("");
 
   const renderFeatureWithUpgradeLink = (text = "") => {
     if (!/future upgrade path/i.test(text)) return text;
-
-    return text.split(/(Future Upgrade Path)/i).map((part, idx) => {
-      const isMatch = /future upgrade path/i.test(part);
-      if (isMatch) {
-        return (
-          <Link
-            key={`upgrade-link-${idx}`}
-            to={`/#${UPGRADE_FAQ_HASH}`}
-            className="underline underline-offset-2 transition"
-            style={{ color: "var(--color-accent)" }}
-            onClick={(event) => {
-              if (handleHomeSectionLink(event, `#${UPGRADE_FAQ_HASH}`)) closeVertexModal();
-            }}
-          >
-            {part}
-          </Link>
-        );
-      }
-
-      return <React.Fragment key={`upgrade-text-${idx}`}>{part}</React.Fragment>;
-    });
+    return text.split(/(Future Upgrade Path)/i).map((part, idx) =>
+      /future upgrade path/i.test(part) ? (
+        <Link
+          key={`upgrade-link-${idx}`}
+          to={`/#${UPGRADE_FAQ_HASH}`}
+          className="underline underline-offset-2 transition"
+          style={{ color: "var(--color-accent)" }}
+          onClick={(event) => {
+            if (handleHomeSectionLink(event, `#${UPGRADE_FAQ_HASH}`)) closePlan();
+          }}
+        >
+          {part}
+        </Link>
+      ) : (
+        <React.Fragment key={`upgrade-text-${idx}`}>{part}</React.Fragment>
+      )
+    );
   };
 
   const navigationType = useNavigationType();
@@ -634,13 +574,18 @@ export default function BookingForm() {
   if (popEntryRef.current.key !== location.key) {
     popEntryRef.current = {
       key: location.key,
-      popped: typeof window !== "undefined" && navigationType === "POP" && (bookingPopHref === window.location.href || performance.getEntriesByType?.("navigation")?.[0]?.type === "back_forward"),
+      popped:
+        typeof window !== "undefined" &&
+        navigationType === "POP" &&
+        (bookingPopHref === window.location.href || performance.getEntriesByType?.("navigation")?.[0]?.type === "back_forward"),
     };
   }
   const fromHistoryPop = popEntryRef.current.popped;
   const stripRefQueryParam = useCallback(() => {
     const nextSearch = stripRefFromSearch(location.search);
-    if (nextSearch !== null) navigate({ pathname: location.pathname, search: nextSearch, hash: location.hash }, { replace: true, state: location.state });
+    if (nextSearch !== null) {
+      navigate({ pathname: location.pathname, search: nextSearch, hash: location.hash }, { replace: true, state: location.state });
+    }
   }, [location.hash, location.pathname, location.search, location.state, navigate]);
 
   useEffect(() => {
@@ -653,7 +598,7 @@ export default function BookingForm() {
       else if (!fromHistoryPop && code.toLowerCase() !== dismissed) writeLinkReferralToSession(code);
       return;
     }
-    if (dismissed && readReferralFromSession().toLowerCase() === dismissed) writeLinkReferralToSession("");
+    if (dismissed && readLinkReferralFromSession().toLowerCase() === dismissed) writeLinkReferralToSession("");
   }, [dismissedReferralCode, draftLoading, fromHistoryPop, location.search, referralQuery, selectedPackage.title, stripRefQueryParam]);
 
   useEffect(() => {
@@ -663,14 +608,8 @@ export default function BookingForm() {
       restoringDraftPackageRef.current = false;
     } else if (prevTitle && prevTitle !== nextTitle) {
       const prevPkgData = prevPackageDataRef.current;
-      if (
-        prevPkgData &&
-        !isDraftEmpty(form)
-      ) {
-        persistDraft({
-          form: { ...form },
-          selectedPackage: { ...prevPkgData },
-        });
+      if (prevPkgData && !isDraftEmpty(form)) {
+        persistDraft({ form: { ...form }, selectedPackage: { ...prevPkgData } });
       }
       setPreventHoldAutoload(true);
       setErrorStep1("");
@@ -685,26 +624,22 @@ export default function BookingForm() {
   useEffect(() => {
     if (!selectedPackage.title) return;
     try {
-      const raw = sessionStorage.getItem(SESSION_STATE_KEY);
+      const raw = readBrowserStorage("sessionStorage", SESSION_STATE_KEY);
       if (raw) {
         const saved = JSON.parse(raw);
         if (saved.packageTitle === selectedPackage.title) {
           const savedStep = Number(saved.step);
-          const restoredStep = Number.isFinite(savedStep)
-            ? Math.min(3, Math.max(1, Math.trunc(savedStep)))
-            : 1;
-          setStep(restoredStep);
+          setStep(Number.isFinite(savedStep) ? Math.min(3, Math.max(1, Math.trunc(savedStep))) : 1);
           if (saved.month) {
             const m = new Date(saved.month);
-            if (!isNaN(m)) setMonth(m);
+            if (!Number.isNaN(m.getTime())) setMonth(m);
           }
           let restoredDate = false;
           if (saved.selectedSlot?.utcStart) {
             const utcStart = new Date(saved.selectedSlot.utcStart);
-            if (!isNaN(utcStart.getTime())) {
-              const slotId = saved.selectedSlot.slotId || utcStart.toISOString();
+            if (!Number.isNaN(utcStart.getTime())) {
               setSelectedSlot({
-                slotId,
+                slotId: saved.selectedSlot.slotId || utcStart.toISOString(),
                 utcStart,
                 localLabel: saved.selectedSlot.localLabel || "",
               });
@@ -716,7 +651,7 @@ export default function BookingForm() {
           }
           if (!restoredDate && saved.selectedDate) {
             const d = new Date(saved.selectedDate);
-            if (!isNaN(d)) setSelectedDate(d);
+            if (!Number.isNaN(d.getTime())) setSelectedDate(d);
           }
         }
       }
@@ -746,14 +681,7 @@ export default function BookingForm() {
           : null,
       })
     );
-  }, [
-    step,
-    month,
-    selectedDate,
-    selectedSlot,
-    selectedPackage.title,
-    restoredSessionPackageTitle,
-  ]);
+  }, [step, month, selectedDate, selectedSlot, selectedPackage.title, restoredSessionPackageTitle]);
 
   // If no active reservation, reset and clear persisted data so we land on times
   useEffect(() => {
@@ -763,9 +691,7 @@ export default function BookingForm() {
       return;
     }
     if (clearedNoHoldRef.current) return;
-
-    const key = getDraftKey(selectedPackage);
-    clearDraftForPackage(key);
+    clearDraftForPackage(getDraftKey(selectedPackage));
     setForm(createFreshForm());
     setSelectedSlot(null);
     setStep(1);
@@ -775,7 +701,8 @@ export default function BookingForm() {
 
   useEffect(() => {
     try {
-      const parsed = JSON.parse(sessionStorage.getItem(HOLD_STORAGE_KEY) || "null");
+      const rawHold = readBrowserStorage("sessionStorage", HOLD_STORAGE_KEY);
+      const parsed = rawHold ? JSON.parse(rawHold) : null;
       if (!parsed) return;
       if (new Date(parsed.expiresAt) > new Date() || isHoldProtectedFromExpiry(parsed)) {
         const utcDate = getUtcDateFromHold(parsed);
@@ -800,28 +727,21 @@ export default function BookingForm() {
       } else {
         removeBrowserStorage("sessionStorage", HOLD_STORAGE_KEY);
       }
-    } catch {}
+    } catch {
+      removeBrowserStorage("sessionStorage", HOLD_STORAGE_KEY);
+    }
   }, []);
 
   useEffect(() => {
-    if (!myHold) return;
-    if (restoredSessionPackageTitle !== selectedPackage.title) return;
-    if (draftLoading) return;
-
+    if (!myHold || restoredSessionPackageTitle !== selectedPackage.title || draftLoading) return;
     if (preventHoldAutoload) {
       setSelectedSlot(null);
       setStep(1);
       return;
     }
-
-    const samePackage =
-      !myHold.packageTitle ||
-      !selectedPackage.title ||
-      myHold.packageTitle === selectedPackage.title;
-
+    const samePackage = !myHold.packageTitle || !selectedPackage.title || myHold.packageTitle === selectedPackage.title;
     const utcDate = getUtcDateFromHold(myHold);
-
-    if (utcDate && !isNaN(utcDate.getTime())) {
+    if (utcDate && !Number.isNaN(utcDate.getTime())) {
       const localDateKey = getLocalDateKey(utcDate, localSlotFormatters.date);
       const localDate = localDateKey ? new Date(localDateKey) : null;
       if (localDate && !Number.isNaN(localDate.getTime())) {
@@ -829,91 +749,58 @@ export default function BookingForm() {
         setSelectedDate(localDate);
       }
     }
-
     if (samePackage && utcDate) {
       const slotId = utcDate.toISOString();
       const localLabel = formatLocalTime(utcDate, localSlotFormatters.time);
-      setSelectedSlot((prev) => {
-        if (prev?.slotId === slotId && prev.localLabel === localLabel) {
-          return prev;
-        }
-        return { slotId, utcStart: utcDate, localLabel };
-      });
-      const paymentPending =
-        String(myHold.phase || "").trim().toLowerCase() === "payment_pending";
+      setSelectedSlot((prev) => (prev?.slotId === slotId && prev.localLabel === localLabel ? prev : { slotId, utcStart: utcDate, localLabel }));
+      const paymentPending = String(myHold.phase || "").trim().toLowerCase() === "payment_pending";
       if (location.state?.resumeHoldStep === true && resumedHoldStepRef.current !== location.key) {
         resumedHoldStepRef.current = location.key;
         setStep(paymentPending || (REQUIRED_DETAIL_FIELDS.every((k) => form[k].trim()) && isValidEmail(form.email.trim())) ? 3 : 2);
       } else {
-        setStep((currentStep) =>
-          paymentPending ? 3 : currentStep === 3 ? 3 : 2
-        );
+        setStep((currentStep) => (paymentPending ? 3 : currentStep === 3 ? 3 : 2));
       }
     } else {
       setSelectedSlot(null);
       setStep(1);
     }
-  }, [
-    myHold,
-    selectedPackage.title,
-    preventHoldAutoload,
-    restoredSessionPackageTitle,
-    draftLoading,
-    form,
-    location.key,
-    location.state?.resumeHoldStep,
-    localSlotFormatters,
-  ]);
+  }, [myHold, selectedPackage.title, preventHoldAutoload, restoredSessionPackageTitle, draftLoading, form, location.key, location.state?.resumeHoldStep, localSlotFormatters]);
 
   useEffect(() => {
     if (!myHold?.expiresAt) {
       setHoldCountdownMs(null);
-      return;
+      return undefined;
     }
-
     const expiresAtMs = new Date(myHold.expiresAt).getTime();
     if (!Number.isFinite(expiresAtMs)) {
       setHoldCountdownMs(null);
-      return;
+      return undefined;
     }
-
     const tick = () => {
       const diff = expiresAtMs - Date.now();
       if (diff <= 0) {
-        const paymentPending =
-          String(myHold.phase || "").trim().toLowerCase() === "payment_pending";
+        const paymentPending = String(myHold.phase || "").trim().toLowerCase() === "payment_pending";
+        const expiryError = paymentInOtherTab
+          ? "This reservation expired. Use Check again to choose a slot again."
+          : PAYMENT_PENDING_EXPIRY_ERROR;
         if (isHoldProtectedFromExpiry(myHold, { paymentInOtherTab })) {
           setHoldCountdownMs(0);
-          if (paymentPending) {
-            setErrorStep2(paymentInOtherTab
-              ? "This reservation expired. Use Check again to choose a slot again."
-              : PAYMENT_PENDING_EXPIRY_ERROR);
-          }
+          if (paymentPending) setErrorStep2(expiryError);
           return true;
         }
         hasActiveHoldRef.current = false;
         setHoldCountdownMs(0);
-        if (paymentPending) {
-          setErrorStep2(paymentInOtherTab
-            ? "This reservation expired. Use Check again to choose a slot again."
-            : PAYMENT_PENDING_EXPIRY_ERROR);
-        } else {
-          releaseHold();
-        }
+        if (paymentPending) setErrorStep2(expiryError);
+        else releaseHold();
         return false;
       }
       setHoldCountdownMs(diff);
       return true;
     };
-
     tick();
     const id = setInterval(() => {
-      const ok = tick();
-      if (!ok) {
-        clearInterval(id);
-      }
+      if (!tick()) clearInterval(id);
     }, 1000);
-
     return () => clearInterval(id);
   }, [myHold, paymentInOtherTab, confirmationVersion]);
 
@@ -922,22 +809,11 @@ export default function BookingForm() {
   };
 
   const normalizedPackageTitle = normalizePackageKey(selectedPackage.title);
-
-  const isXoc = isTopPackageTitle(
-    selectedPackage.title || selectedPackage.sourceTitle
-  );
-
-  const isVertexEssentials =
-    normalizedPackageTitle.includes("vertex essential");
-
+  const isXoc = isTopPackageTitle(selectedPackage.title || selectedPackage.sourceTitle);
+  const isVertexEssentials = normalizedPackageTitle.includes("vertex essential");
   const displayPackage = modalPackage || vertexPackage;
-  const displayFeatureItems = getPackageFeatureItems(
-    displayPackage || {}
-  );
-  const isStep2Complete = useMemo(
-    () => REQUIRED_DETAIL_FIELDS.every((k) => form[k].trim()),
-    [form]
-  );
+  const displayFeatureItems = getPackageFeatureItems(displayPackage || {});
+  const isStep2Complete = useMemo(() => REQUIRED_DETAIL_FIELDS.every((k) => form[k].trim()), [form]);
 
   const detailMissing = (name) => errorStep2 === REQUIRED_DETAILS_ERROR && !form[name].trim();
   const detailInputRef = (name) => (element) => {
@@ -961,7 +837,6 @@ export default function BookingForm() {
       }
       return REQUIRED_DETAILS_ERROR;
     }
-
     if (!isValidEmail(form.email.trim())) {
       setEmailError("Please enter a valid email address.");
       emailInputRef.current?.focus();
@@ -979,31 +854,17 @@ export default function BookingForm() {
 
   const dateSlotMap = useMemo(() => {
     if (!settings) return null;
-    const baseMap = settings.dateSlotMap;
-    const xocMap = settings.xocDateSlotMap;
-    const essentialsMap = settings.vertexEssentialsDateSlotMap;
-    const packageMaps = settings.packageDateSlotMaps;
+    const { dateSlotMap: baseMap, xocDateSlotMap: xocMap, vertexEssentialsDateSlotMap: essentialsMap, packageDateSlotMaps: packageMaps } = settings;
     const packageMap = getPackageTitleAliases(selectedPackage.title)
       .map(normalizePackageKey)
-      .map((packageTitleKey) =>
-        packageTitleKey && packageMaps ? packageMaps[packageTitleKey] : null
-      )
+      .map((key) => (key && packageMaps ? packageMaps[key] : null))
       .find(Boolean);
-    const hasBase = baseMap && Object.keys(baseMap).length > 0;
-    const hasXoc = xocMap && Object.keys(xocMap).length > 0;
-    const hasEssentials =
-      essentialsMap && Object.keys(essentialsMap).length > 0;
-    const hasPackageMap = packageMap && Object.keys(packageMap).length > 0;
-
-    if (hasPackageMap) return packageMap;
-    if (isXoc && hasXoc) return xocMap;
-    if (isVertexEssentials && hasEssentials) return essentialsMap;
-    if (!isXoc && hasBase) return baseMap;
-
-    if (hasBase) return baseMap;
-    if (hasEssentials) return essentialsMap;
-    if (hasXoc) return xocMap;
-    return {};
+    const nonEmpty = (m) => m && Object.keys(m).length > 0;
+    if (nonEmpty(packageMap)) return packageMap;
+    if (isXoc && nonEmpty(xocMap)) return xocMap;
+    if (isVertexEssentials && nonEmpty(essentialsMap)) return essentialsMap;
+    if (!isXoc && nonEmpty(baseMap)) return baseMap;
+    return [baseMap, essentialsMap, xocMap].find(nonEmpty) || {};
   }, [settings, isXoc, isVertexEssentials, selectedPackage.title]);
 
   const localSlotMap = useMemo(() => {
@@ -1012,37 +873,29 @@ export default function BookingForm() {
     Object.entries(dateSlotMap).forEach(([hostDateKey, minutes]) => {
       const hostDate = new Date(hostDateKey);
       if (Number.isNaN(hostDate.getTime())) return;
-
       const allowedMinutes = new Set((minutes || []).filter(Number.isFinite));
       const visibleMinutes = new Set([...allowedMinutes, ...Array.from({ length: 24 }, (_, hour) => hour * 60)]);
       visibleMinutes.forEach((minute) => {
         if (!Number.isFinite(minute)) return;
-        const utcStart = getUtcFromHostLocal(
-          hostDate.getFullYear(),
-          hostDate.getMonth(),
-          hostDate.getDate(),
-          minute
-        );
+        const utcStart = getUtcFromHostLocal(hostDate.getFullYear(), hostDate.getMonth(), hostDate.getDate(), minute);
         if (Number.isNaN(utcStart.getTime())) return;
-
         const localDateKey = getLocalDateKey(utcStart, localSlotFormatters.date);
         if (!localDateKey) return;
-
-        const slotId = utcStart.toISOString();
-        const localLabel = formatLocalTime(utcStart, localSlotFormatters.time);
-
         const list = map[localDateKey] || [];
-        list.push({ slotId, utcStart, localLabel, isAllowed: allowedMinutes.has(minute) });
+        list.push({
+          slotId: utcStart.toISOString(),
+          utcStart,
+          localLabel: formatLocalTime(utcStart, localSlotFormatters.time),
+          isAllowed: allowedMinutes.has(minute),
+        });
         map[localDateKey] = list;
       });
     });
-
     Object.entries(map).forEach(([key, list]) => {
       map[key] = disambiguateSlotLabels(list, localSlotFormatters)
         .filter((slot) => slot.isAllowed)
         .sort((a, b) => a.utcStart - b.utcStart);
     });
-
     return map;
   }, [dateSlotMap, localSlotFormatters]);
 
@@ -1050,30 +903,13 @@ export default function BookingForm() {
 
   const availableSlots = useMemo(() => {
     if (!settings || !localSlotMap) return [];
-
-    const bookedSet = new Set();
-    const heldMap = new Map();
-    (settings.bookedSlots || []).forEach((slot) => {
-      if (!slot.startTimeUTC) return;
-      if (slot.isHold) {
-        if (slot.isExpiredHold) return;
-        heldMap.set(slot.startTimeUTC, slot.holdId || "");
-        return;
-      }
-      bookedSet.add(slot.startTimeUTC);
-    });
-
+    const { bookedSet, heldMap } = indexBookedAndHeldSlots(settings.bookedSlots);
     const now = new Date();
     return Object.values(localSlotMap)
       .flat()
       .filter((slot) => {
         const holdId = heldMap.get(slot.slotId);
-        const isHeldOther = !!holdId && holdId !== myHold?.holdId;
-        return (
-          slot.utcStart > now &&
-          !bookedSet.has(slot.slotId) &&
-          !isHeldOther
-        );
+        return slot.utcStart > now && !bookedSet.has(slot.slotId) && !(holdId && holdId !== myHold?.holdId);
       })
       .sort((left, right) => left.utcStart - right.utcStart);
   }, [localSlotMap, myHold?.holdId, settings]);
@@ -1098,91 +934,59 @@ export default function BookingForm() {
   const nextAvailableMonth = availableMonths.find((value) => value > shownMonth);
 
   const isDateAllowed = (dateObj) => {
-    if (!settings) return false;
+    if (!settings || !localSlotMap) return false;
     const d = new Date(dateObj);
     d.setHours(0, 0, 0, 0);
-
     if (d < startOfToday) return false;
-
-    if (!localSlotMap) return false;
-
-    const dateKey = d.toDateString();
-    const slots = localSlotMap[dateKey];
+    const slots = localSlotMap[d.toDateString()];
     return Array.isArray(slots) && slots.length > 0;
   };
 
   useEffect(() => {
     availabilityFetchMountedRef.current = true;
-    return () => {
-      availabilityFetchMountedRef.current = false;
-    };
+    return () => { availabilityFetchMountedRef.current = false; };
   }, []);
 
   const fetchAvailability = useCallback(async () => {
     if (availabilityFetchInFlightRef.current) return;
-
     availabilityFetchInFlightRef.current = true;
     setAvailabilityLoading(true);
     lastAvailabilityFetchAtRef.current = Date.now();
     setSettingsError("");
-
     try {
       const data = await fetchJsonWithRetry("/api/bookingAvailability");
-      if (!data?.settings) {
-        throw new Error("Missing booking availability settings.");
-      }
-
-      const s = { ...data.settings };
-
-      s.dateSlotMap = normalizeDateSlots(s.dateSlots);
-      s.xocDateSlotMap = normalizeDateSlots(s.xocDateSlots);
-      s.vertexEssentialsDateSlotMap = normalizeDateSlots(
-        s.vertexEssentialsDateSlots
-      );
-      s.packageDateSlotMaps = normalizePackageDateSlots(s.packageDateSlots);
-      s.bookedSlots = Array.isArray(data.bookedSlots) ? data.bookedSlots : [];
-
+      if (!data?.settings) throw new Error("Missing booking availability settings.");
+      const s = {
+        ...data.settings,
+        dateSlotMap: normalizeDateSlots(data.settings.dateSlots),
+        xocDateSlotMap: normalizeDateSlots(data.settings.xocDateSlots),
+        vertexEssentialsDateSlotMap: normalizeDateSlots(data.settings.vertexEssentialsDateSlots),
+        packageDateSlotMaps: normalizePackageDateSlots(data.settings.packageDateSlots),
+        bookedSlots: Array.isArray(data.bookedSlots) ? data.bookedSlots : [],
+      };
       if (availabilityFetchMountedRef.current) setSettings(s);
     } catch (error) {
       reportRequestError(error);
-      if (availabilityFetchMountedRef.current) {
-        setSettingsError("Booking availability took too long to load.");
-      }
+      if (availabilityFetchMountedRef.current) setSettingsError("Booking availability took too long to load.");
     } finally {
       availabilityFetchInFlightRef.current = false;
       if (availabilityFetchMountedRef.current) setAvailabilityLoading(false);
     }
   }, []);
 
-  useEffect(() => {
-    fetchAvailability();
-  }, [fetchAvailability, settingsReloadKey]);
+  useEffect(() => { fetchAvailability(); }, [fetchAvailability, settingsReloadKey]);
 
   useEffect(() => {
     if (step !== 1) return undefined;
-
     const requestAvailabilityRefresh = () => {
-      if (document.visibilityState !== "visible") return;
-      if (availabilityFetchInFlightRef.current) return;
-
+      if (document.visibilityState !== "visible" || availabilityFetchInFlightRef.current) return;
       const now = Date.now();
-      if (
-        now - lastAvailabilityFetchAtRef.current <
-        AVAILABILITY_REFRESH_DEBOUNCE_MS
-      ) {
-        return;
-      }
-
+      if (now - lastAvailabilityFetchAtRef.current < AVAILABILITY_REFRESH_DEBOUNCE_MS) return;
       lastAvailabilityFetchAtRef.current = now;
       reloadAvailability();
     };
-
     window.addEventListener("focus", requestAvailabilityRefresh);
-    const intervalId = window.setInterval(
-      requestAvailabilityRefresh,
-      AVAILABILITY_REFRESH_INTERVAL_MS
-    );
-
+    const intervalId = window.setInterval(requestAvailabilityRefresh, AVAILABILITY_REFRESH_INTERVAL_MS);
     return () => {
       window.removeEventListener("focus", requestAvailabilityRefresh);
       window.clearInterval(intervalId);
@@ -1199,18 +1003,15 @@ export default function BookingForm() {
 
   // Prefill form if coming from XOC switch
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    if (params.get("prefillFromXoc") === "1") {
-      try {
-        const stored = sessionStorage.getItem(FORM_PREFILL_KEY);
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          setForm((prev) => normalizeForm({ ...prev, ...parsed }));
-          sessionStorage.removeItem(FORM_PREFILL_KEY);
-        }
-      } catch {
-        console.error("Failed to prefill booking form");
+    if (new URLSearchParams(location.search).get("prefillFromXoc") !== "1") return;
+    try {
+      const stored = readBrowserStorage("sessionStorage", FORM_PREFILL_KEY);
+      if (stored) {
+        setForm((prev) => normalizeForm({ ...prev, ...JSON.parse(stored) }));
+        removeBrowserStorage("sessionStorage", FORM_PREFILL_KEY);
       }
+    } catch {
+      console.error("Failed to prefill booking form");
     }
   }, [location.search]);
 
@@ -1225,15 +1026,20 @@ export default function BookingForm() {
       setCodeError("");
       setRestoredCodeCandidates(null);
       migrateCheckoutStorageToSession();
-      const storedDraft = sessionStorage.getItem(BOOKING_DRAFT_KEY);
+      const storedDraft = readBrowserStorage("sessionStorage", BOOKING_DRAFT_KEY);
       if (storedDraft) {
         const parsed = JSON.parse(storedDraft);
-        setDrafts(parsed.packages || {});
         const pkgs = parsed.packages && typeof parsed.packages === "object" ? parsed.packages : null;
         const key = getDraftKey(selectedPackage);
         const exactDraft = pkgs && Object.hasOwn(pkgs, key) ? pkgs[key] : null;
-        const hasExplicitPackage = Boolean(location.state?.bookingPackage?.title || location.state?.bookingData?.packageTitle || resolveKnownPackageTitle(new URLSearchParams(location.search).get("package") || ""));
-        const lastDraft = !hasExplicitPackage && parsed.lastTitle && pkgs && Object.hasOwn(pkgs, parsed.lastTitle) ? pkgs[parsed.lastTitle] : null;
+        const hasExplicitPackage = Boolean(
+          location.state?.bookingPackage?.title ||
+          location.state?.bookingData?.packageTitle ||
+          resolveKnownPackageTitle(new URLSearchParams(location.search).get("package") || "")
+        );
+        const lastDraft = !hasExplicitPackage && parsed.lastTitle && pkgs && Object.hasOwn(pkgs, parsed.lastTitle)
+          ? pkgs[parsed.lastTitle]
+          : null;
         const draftForPkg = hasExplicitPackage || persistedPackage ? exactDraft : lastDraft || exactDraft;
         if (draftForPkg) {
           if (draftForPkg.form) setForm(normalizeForm(draftForPkg.form));
@@ -1242,13 +1048,29 @@ export default function BookingForm() {
             setPersistedPackage(draftForPkg.selectedPackage);
           }
           const cc = draftForPkg.checkoutCodes && typeof draftForPkg.checkoutCodes === "object" ? draftForPkg.checkoutCodes : null;
-          const draftRef = cc?.referral === null ? "" : stripReservedCode(cc?.referral?.code) || stripReservedCode(draftForPkg.appliedReferral?.code) || stripReservedCode(draftForPkg.referralCode);
-          const draftCoupon = cc?.coupon === null ? "" : stripReservedCode(cc?.coupon?.code) || stripReservedCode(draftForPkg.appliedCoupon?.code) || stripReservedCode(draftForPkg.couponCode);
+          const draftRef = cc?.referral === null
+            ? ""
+            : stripReservedCode(cc?.referral?.code) || stripReservedCode(draftForPkg.appliedReferral?.code) || stripReservedCode(draftForPkg.referralCode);
+          const draftCoupon = cc?.coupon === null
+            ? ""
+            : stripReservedCode(cc?.coupon?.code) || stripReservedCode(draftForPkg.appliedCoupon?.code) || stripReservedCode(draftForPkg.couponCode);
           let storedHoldId = "";
-          try { storedHoldId = JSON.parse(sessionStorage.getItem("my_slot_hold") || "null")?.holdId || ""; } catch {}
-          const pay = readStoredCheckoutBooking(), paySync = Boolean(pay?.code && String(pay.packageTitle || "").trim() === getDraftKey(draftForPkg.selectedPackage || selectedPackage) && (!pay.slotHoldId || pay.slotHoldId === storedHoldId));
-          const referralCode = paySync ? stripReservedCode(pay.referralCode) : draftRef, couponCode = paySync ? stripReservedCode(pay.couponCode) : draftCoupon;
-          const dismissedCode = paySync && !referralCode ? stripReservedCode(cc?.dismissedReferralCode) || draftRef : stripReservedCode(cc?.dismissedReferralCode);
+          try {
+            storedHoldId = JSON.parse(readBrowserStorage("sessionStorage", HOLD_STORAGE_KEY) || "null")?.holdId || "";
+          } catch {
+            storedHoldId = "";
+          }
+          const pay = readStoredCheckoutBooking();
+          const paySync = Boolean(
+            pay?.code &&
+            String(pay.packageTitle || "").trim() === getDraftKey(draftForPkg.selectedPackage || selectedPackage) &&
+            (!pay.slotHoldId || pay.slotHoldId === storedHoldId)
+          );
+          const referralCode = paySync ? stripReservedCode(pay.referralCode) : draftRef;
+          const couponCode = paySync ? stripReservedCode(pay.couponCode) : draftCoupon;
+          const dismissedCode = paySync && !referralCode
+            ? stripReservedCode(cc?.dismissedReferralCode) || draftRef
+            : stripReservedCode(cc?.dismissedReferralCode);
           setDismissedReferralCode(dismissedCode);
           if (referralCode || couponCode) setRestoredCodeCandidates({ referralCode, couponCode, dismissedCode });
           setPreventHoldAutoload(false);
@@ -1263,19 +1085,12 @@ export default function BookingForm() {
 
   const persistDraft = (payload) => {
     try {
-      const current = sessionStorage.getItem(BOOKING_DRAFT_KEY);
-      let parsed = { packages: {}, lastTitle: null };
-      if (current) {
-        parsed = { lastTitle: null, packages: {}, ...JSON.parse(current) };
-      }
+      const current = readBrowserStorage("sessionStorage", BOOKING_DRAFT_KEY);
+      const parsed = current ? { lastTitle: null, packages: {}, ...JSON.parse(current) } : { packages: {}, lastTitle: null };
       const key = getDraftKey(payload.selectedPackage);
-      parsed.packages[key] = {
-        ...(parsed.packages[key] || {}),
-        ...payload,
-      };
+      parsed.packages[key] = { ...(parsed.packages[key] || {}), ...payload };
       parsed.lastTitle = key;
-      setDrafts(parsed.packages);
-      sessionStorage.setItem(BOOKING_DRAFT_KEY, JSON.stringify(parsed));
+      writeBrowserStorage("sessionStorage", BOOKING_DRAFT_KEY, JSON.stringify(parsed));
     } catch {
       console.error("Failed to persist booking draft");
     }
@@ -1288,7 +1103,10 @@ export default function BookingForm() {
       form: { ...form },
       selectedPackage: { ...selectedPackage },
       checkoutCodes: { referral: safeReferral, coupon: safeCoupon, dismissedReferralCode: String(dismissedCode || "").trim() },
-      referralCode: "", couponCode: "", appliedReferral: null, appliedCoupon: null,
+      referralCode: "",
+      couponCode: "",
+      appliedReferral: null,
+      appliedCoupon: null,
     });
     const pay = readStoredCheckoutBooking();
     const liveHold = currentHoldRef.current;
@@ -1299,112 +1117,82 @@ export default function BookingForm() {
 
   const clearDraftForPackage = (pkgKey) => {
     try {
-      const current = sessionStorage.getItem(BOOKING_DRAFT_KEY);
+      const current = readBrowserStorage("sessionStorage", BOOKING_DRAFT_KEY);
       if (!current) return;
       const parsed = { lastTitle: null, packages: {}, ...JSON.parse(current) };
-      if (parsed.packages && parsed.packages[pkgKey]) {
-        const rest = { ...parsed.packages[pkgKey] };
-        delete rest.form;
-        if (rest.selectedPackage?.title || Object.keys(rest).length > 0) {
-          parsed.packages[pkgKey] = rest;
-          parsed.lastTitle = pkgKey;
-        } else {
-          delete parsed.packages[pkgKey];
-          if (parsed.lastTitle === pkgKey) parsed.lastTitle = null;
-        }
-        setDrafts(parsed.packages);
-        sessionStorage.setItem(BOOKING_DRAFT_KEY, JSON.stringify(parsed));
+      if (!parsed.packages?.[pkgKey]) return;
+      const rest = { ...parsed.packages[pkgKey] };
+      delete rest.form;
+      if (rest.selectedPackage?.title || Object.keys(rest).length > 0) {
+        parsed.packages[pkgKey] = rest;
+        parsed.lastTitle = pkgKey;
+      } else {
+        delete parsed.packages[pkgKey];
+        if (parsed.lastTitle === pkgKey) parsed.lastTitle = null;
       }
+      writeBrowserStorage("sessionStorage", BOOKING_DRAFT_KEY, JSON.stringify(parsed));
     } catch {
       console.error("Failed to clear booking draft");
     }
   };
 
   useEffect(() => {
-    if (showVertexModal) {
-      const body = document.body;
-      const html = document.documentElement;
-      const scrollY = window.scrollY;
-      const original = {
-        overflow: body.style.overflow,
-        htmlOverflow: html.style.overflow,
-        scrollY,
-      };
-      scrollLockRef.current = original;
-      body.classList.add("is-modal-open");
-      body.classList.add("is-modal-blur");
-      body.style.overflow = "hidden";
-      html.style.overflow = "hidden";
-      return () => {
-        const stored = scrollLockRef.current || original;
-        body.classList.remove("is-modal-open");
-        body.classList.remove("is-modal-blur");
-        body.style.overflow = stored.overflow || "";
-        html.style.overflow = stored.htmlOverflow || "";
-        window.scrollTo(0, stored.scrollY || 0);
-      };
-    }
+    if (!showVertexModal) return undefined;
+    const body = document.body;
+    const html = document.documentElement;
+    const original = { overflow: body.style.overflow, htmlOverflow: html.style.overflow, scrollY: window.scrollY };
+    scrollLockRef.current = original;
+    body.classList.add("is-modal-open", "is-modal-blur");
+    body.style.overflow = "hidden";
+    html.style.overflow = "hidden";
+    return () => {
+      const stored = scrollLockRef.current || original;
+      body.classList.remove("is-modal-open", "is-modal-blur");
+      body.style.overflow = stored.overflow || "";
+      html.style.overflow = stored.htmlOverflow || "";
+      window.scrollTo(0, stored.scrollY || 0);
+    };
   }, [showVertexModal]);
 
   // Hide booking modal close button while viewing current plan modal
   useEffect(() => {
     const body = document.body;
-    if (!body) return;
-
+    if (!body) return undefined;
     if (showVertexModal && modalMode === "view") {
       body.classList.add("view-plan-open");
       return () => body.classList.remove("view-plan-open");
     }
-
     body.classList.remove("view-plan-open");
+    return undefined;
   }, [showVertexModal, modalMode]);
 
-  useEffect(() => {
-    loadPackage("Performance Vertex Overhaul", setVertexPackage);
-  }, []);
+  useEffect(() => { loadPackage("Performance Vertex Overhaul", setVertexPackage); }, []);
 
   useEffect(() => {
-    if (!selectedPackage.title) return;
+    if (!selectedPackage.title) return undefined;
     let active = true;
     setPlanPackage(null);
     loadPackage(getPackageTitleAliases(selectedPackage.title), (plan) => {
       if (active) setPlanPackage(plan);
     });
-    return () => {
-      active = false;
-    };
+    return () => { active = false; };
   }, [selectedPackage.title]);
 
   const times = useMemo(() => {
     if (!settings || !selectedDate || !localSlotMap) return [];
-
     const now = new Date();
     const dateKey = selectedDate.toDateString();
     const daySlots = localSlotMap[dateKey] || [];
+    const { bookedSet, heldMap } = indexBookedAndHeldSlots(settings.bookedSlots);
 
-    const bookedSet = new Set();
-    const heldMap = new Map();
-
-    (settings.bookedSlots || []).forEach((slot) => {
-      if (!slot.startTimeUTC) return;
-      if (slot.isHold) {
-        if (slot.isExpiredHold) return;
-        heldMap.set(slot.startTimeUTC, slot.holdId || "");
-      } else {
-        bookedSet.add(slot.startTimeUTC);
-      }
-    });
-
-    const availableSlots = daySlots.map((slot) => {
+    const dayAvailableSlots = daySlots.map((slot) => {
       const isBooked = bookedSet.has(slot.slotId);
       const holdId = heldMap.get(slot.slotId);
-      const isHeldOther = !!holdId && holdId !== myHold?.holdId;
+      const isHeldOther = Boolean(holdId && holdId !== myHold?.holdId);
       const isPast = slot.utcStart <= now;
-      const disabled = isBooked || isHeldOther || isPast;
-
       return {
         ...slot,
-        disabled,
+        disabled: isBooked || isHeldOther || isPast,
         isBooked,
         isHeldOther,
         isExpiredHold: false,
@@ -1415,7 +1203,6 @@ export default function BookingForm() {
     });
 
     const availableSlotIds = new Set(daySlots.map((s) => s.slotId));
-
     // Generate unavailable hours from all IST hours (0-23) for each host date
     const unavailableSlots = [];
     if (dateSlotMap) {
@@ -1423,25 +1210,17 @@ export default function BookingForm() {
         const hostDate = new Date(hostDateKey);
         if (Number.isNaN(hostDate.getTime())) return;
         const availSet = new Set(availableMinutes || []);
-
         for (let h = 0; h < 24; h++) {
           if (availSet.has(h * 60)) continue;
-          const utcStart = getUtcFromHostLocal(
-            hostDate.getFullYear(),
-            hostDate.getMonth(),
-            hostDate.getDate(),
-            h * 60
-          );
+          const utcStart = getUtcFromHostLocal(hostDate.getFullYear(), hostDate.getMonth(), hostDate.getDate(), h * 60);
           if (Number.isNaN(utcStart.getTime())) continue;
-          const localDateKey = getLocalDateKey(utcStart, localSlotFormatters.date);
-          if (localDateKey !== dateKey) continue;
+          if (getLocalDateKey(utcStart, localSlotFormatters.date) !== dateKey) continue;
           const slotId = `unavail-${hostDateKey}-${h}`;
           if (availableSlotIds.has(slotId)) continue;
-          const localLabel = formatLocalTime(utcStart, localSlotFormatters.time);
           unavailableSlots.push({
             slotId,
             utcStart,
-            localLabel,
+            localLabel: formatLocalTime(utcStart, localSlotFormatters.time),
             disabled: true,
             isBooked: false,
             isHeldOther: false,
@@ -1453,127 +1232,66 @@ export default function BookingForm() {
       });
     }
 
-    const allSlots = [...availableSlots, ...unavailableSlots];
-    allSlots.sort((a, b) => a.utcStart - b.utcStart);
+    const allSlots = [...dayAvailableSlots, ...unavailableSlots].sort((a, b) => a.utcStart - b.utcStart);
     return disambiguateSlotLabels(allSlots, localSlotFormatters);
   }, [settings, selectedDate, localSlotMap, dateSlotMap, myHold, localSlotFormatters]);
 
   const getDaySlotInfo = (dateObj) => {
     if (!settings || !localSlotMap) return null;
-
     const d = new Date(dateObj);
     d.setHours(0, 0, 0, 0);
-
     if (d < startOfToday) return null;
-
-    const dateKey = d.toDateString();
-    const daySlots = localSlotMap[dateKey] || [];
+    const daySlots = localSlotMap[d.toDateString()] || [];
     if (!daySlots.length) return null;
-
-    const bookedSet = new Set();
-    const heldMap = new Map();
-
-    (settings.bookedSlots || []).forEach((slot) => {
-      if (!slot.startTimeUTC) return;
-      if (slot.isHold) {
-        heldMap.set(slot.startTimeUTC, slot.holdId || "");
-      } else {
-        bookedSet.add(slot.startTimeUTC);
+    const { bookedSet, heldMap } = indexBookedAndHeldSlots(settings.bookedSlots, { includeExpiredHolds: true });
+    const now = new Date();
+    let availableCount = 0;
+    daySlots.forEach((slot) => {
+      const holdId = heldMap.get(slot.slotId);
+      if (!bookedSet.has(slot.slotId) && !(holdId && holdId !== myHold?.holdId) && slot.utcStart > now) {
+        availableCount += 1;
       }
     });
-
-    const now = new Date();
-
-    let availableCount = 0;
-    let totalConsidered = 0;
-
-    daySlots.forEach((slot) => {
-      const isBooked = bookedSet.has(slot.slotId);
-      const holdId = heldMap.get(slot.slotId);
-      const isHeldOther = !!holdId && holdId !== myHold?.holdId;
-      const isPast = slot.utcStart <= now;
-      const disabled = isBooked || isHeldOther || isPast;
-
-      totalConsidered++;
-      if (!disabled) availableCount++;
-    });
-
-    if (totalConsidered === 0) {
-      return { color: "red" };
-    }
-
     if (availableCount === 0) return { color: "red" };
-    if (availableCount <= 5) return { color: "yellow" };
-    if (availableCount > 5) return { color: "green" };
-
-    return null;
+    return { color: availableCount <= 5 ? "yellow" : "green" };
   };
 
   useEffect(() => {
-    if (settings && !selectedDate) {
-      if (!localSlotMap) return;
-
-      const initialDate = new Date(earliestAvailableSlot?.localDate || startOfToday);
-      initialDate.setHours(0, 0, 0, 0);
-      setSelectedDate(initialDate);
-      setMonth(new Date(initialDate.getFullYear(), initialDate.getMonth(), 1));
-    }
+    if (!settings || selectedDate || !localSlotMap) return;
+    const initialDate = new Date(earliestAvailableSlot?.localDate || startOfToday);
+    initialDate.setHours(0, 0, 0, 0);
+    setSelectedDate(initialDate);
+    setMonth(new Date(initialDate.getFullYear(), initialDate.getMonth(), 1));
   }, [settings, selectedDate, localSlotMap, earliestAvailableSlot, startOfToday]);
 
   useBookingDialogPending(settings ? !selectedDate && Boolean(localSlotMap) : !settingsError);
 
   const handleChange = (e) => {
     if (isPaymentPendingHold) return;
-    const { name, value } = e.target;
-    const nextForm = { ...form, [name]: value };
+    const nextForm = { ...form, [e.target.name]: e.target.value };
     setForm(nextForm);
     clearErrorIfResolved(nextForm);
-    const empty = isDraftEmpty(nextForm);
-    if (empty) {
-      clearDraftForPackage(getDraftKey(selectedPackage));
-    } else {
-      persistDraft({
-        form: nextForm,
-        selectedPackage: { ...selectedPackage },
-      });
-    }
+    if (isDraftEmpty(nextForm)) clearDraftForPackage(getDraftKey(selectedPackage));
+    else persistDraft({ form: nextForm, selectedPackage: { ...selectedPackage } });
   };
 
   useEffect(() => {
-    if (draftLoading) return;
-    if (isDraftEmpty(form)) {
-      clearDraftForPackage(getDraftKey(selectedPackage));
-    }
-  }, [
-    form.discord,
-    form.email,
-    form.specs,
-    form.mainGame,
-    form.notes,
-    selectedPackage,
-    draftLoading,
-  ]);
+    if (!draftLoading && isDraftEmpty(form)) clearDraftForPackage(getDraftKey(selectedPackage));
+  }, [form.discord, form.email, form.specs, form.mainGame, form.notes, selectedPackage, draftLoading]);
 
   const handleDayClick = (day) => {
-    if (lockingSlot) return;
-    if (isPaymentPendingHold) return;
+    if (lockingSlot || isPaymentPendingHold) return;
     const date = new Date(month.getFullYear(), month.getMonth(), day);
     date.setHours(0, 0, 0, 0);
-
     if (!isDateAllowed(date)) return;
-
     setSelectedDate(date);
     setSelectedSlot(null);
     setPreventHoldAutoload(false);
-    persistDraft({
-      form,
-      selectedPackage: { ...selectedPackage },
-    });
+    persistDraft({ form, selectedPackage: { ...selectedPackage } });
   };
 
   const handleEarliestSlotClick = () => {
-    if (lockingSlot) return;
-    if (!earliestAvailableSlot || isPaymentPendingHold) return;
+    if (lockingSlot || !earliestAvailableSlot || isPaymentPendingHold) return;
     const date = new Date(earliestAvailableSlot.localDate);
     setMonth(new Date(date.getFullYear(), date.getMonth(), 1));
     setSelectedDate(date);
@@ -1583,20 +1301,17 @@ export default function BookingForm() {
   };
 
   const holdLocalTimeLabel = useMemo(() => {
-    if (!myHold) return "";
     const utcDate = getUtcDateFromHold(myHold);
-    if (!utcDate) return "";
-    return getSlotLocalLabel(utcDate, localSlotMap, localSlotFormatters);
+    return utcDate ? getSlotLocalLabel(utcDate, localSlotMap, localSlotFormatters) : "";
   }, [myHold, localSlotMap, localSlotFormatters]);
-  const hasActiveHold =
-    !!myHold &&
-    holdCountdownMs !== null &&
-    (holdCountdownMs > 0 || isPaymentPendingHold);
+  const hasActiveHold = Boolean(myHold && holdCountdownMs !== null && (holdCountdownMs > 0 || isPaymentPendingHold));
   hasActiveHoldRef.current = hasActiveHold;
-  const selectedSlotAvailable = Boolean(selectedSlot && (
-    availableSlots.some((slot) => slot.slotId === selectedSlot.slotId) ||
-    (hasActiveHold && myHold.startTimeUTC === selectedSlot.utcStart.toISOString())
-  ));
+  const selectedSlotAvailable = Boolean(
+    selectedSlot && (
+      availableSlots.some((slot) => slot.slotId === selectedSlot.slotId) ||
+      (hasActiveHold && myHold.startTimeUTC === selectedSlot.utcStart.toISOString())
+    )
+  );
 
   useEffect(() => {
     if (!availabilityReady || settingsError || !selectedSlot) return;
@@ -1612,11 +1327,10 @@ export default function BookingForm() {
     if (!selectedSlot?.utcStart) return "";
     const utcStart = new Date(selectedSlot.utcStart);
     if (Number.isNaN(utcStart.getTime())) return "";
-    const dateLabel = formatShortLocalDate(utcStart, userTimeZone);
-    const timeLabel =
-      getSlotLocalLabel(utcStart, localSlotMap, localSlotFormatters) || selectedSlot.localLabel;
-    return `${dateLabel} · ${timeLabel} (${userTimeZone})`;
+    const timeLabel = getSlotLocalLabel(utcStart, localSlotMap, localSlotFormatters) || selectedSlot.localLabel;
+    return `${formatShortLocalDate(utcStart, userTimeZone)} · ${timeLabel} (${userTimeZone})`;
   }, [selectedSlot, userTimeZone, localSlotMap, localSlotFormatters]);
+
   const reviewBaseAmount = Math.max(0, toMoney(selectedPackage.price));
   const reviewStartTime = selectedSlot?.utcStart ? selectedSlot.utcStart.toISOString() : "";
   const [reviewQuote, setReviewQuote] = useState(null);
@@ -1624,10 +1338,7 @@ export default function BookingForm() {
     setReviewQuote(null);
     if (step !== 3 || !selectedPackage.title || !reviewStartTime) return undefined;
     const controller = new AbortController();
-    const timeout = setTimeout(
-      () => controller.abort(requestTimeoutError()),
-      CLIENT_REQUEST_TIMEOUT_MS
-    );
+    const timeout = setTimeout(() => controller.abort(requestTimeoutError()), CLIENT_REQUEST_TIMEOUT_MS);
     fetchCheckoutQuote(
       {
         packageTitle: selectedPackage.title,
@@ -1643,28 +1354,22 @@ export default function BookingForm() {
       .then((data) => {
         if (!controller.signal.aborted) setReviewQuote(data.quote || null);
       })
-      .catch(() => {})
+      .catch(() => null)
       .finally(() => clearTimeout(timeout));
     return () => {
       clearTimeout(timeout);
       controller.abort();
     };
   }, [step, selectedPackage.title, reviewStartTime, form.email, appliedReferral?.code, appliedCoupon?.code]);
+
   const reviewDiscounts = useMemo(
-    () =>
-      calculateCheckoutDiscounts({
-        baseAmount: reviewBaseAmount,
-        referral: appliedReferral,
-        coupon: appliedCoupon,
-        serverQuote: reviewQuote,
-      }),
+    () => calculateCheckoutDiscounts({ baseAmount: reviewBaseAmount, referral: appliedReferral, coupon: appliedCoupon, serverQuote: reviewQuote }),
     [appliedCoupon, appliedReferral, reviewBaseAmount, reviewQuote]
   );
   const reviewCurrency = normalizeCurrencyCode(reviewQuote?.currency || "USD");
   const formatReviewMoney = (value) =>
     formatCheckoutAmount(value, reviewCurrency, { includeCurrency: reviewCurrency !== "USD" });
-  const reviewTotal =
-    reviewBaseAmount > 0 ? formatReviewMoney(reviewDiscounts.finalAmount) : "";
+  const reviewTotal = reviewBaseAmount > 0 ? formatReviewMoney(reviewDiscounts.finalAmount) : "";
 
   const closeCodeEntry = () => {
     setCodeEntryOpen(false);
@@ -1672,22 +1377,17 @@ export default function BookingForm() {
     setCodeError("");
   };
 
-  const storeReferralSession = writeLinkReferralToSession;
-
   const applyResolvedReferral = (referral) => {
     const safeReferral = sanitizeReferralForCheckout(referral);
     if (!safeReferral) {
       setCodeError(INVALID_CHECKOUT_CODE_MESSAGE);
       return;
     }
-    const nextCoupon =
-      appliedCoupon?.canCombineWithReferral === false
-        ? null
-        : sanitizeCouponForCheckout(appliedCoupon);
+    const nextCoupon = appliedCoupon?.canCombineWithReferral === false ? null : sanitizeCouponForCheckout(appliedCoupon);
     setAppliedReferral(safeReferral);
     setAppliedCoupon(nextCoupon);
     setDismissedReferralCode("");
-    storeReferralSession(safeReferral.code || codeInput.trim());
+    writeLinkReferralToSession(safeReferral.code || codeInput.trim());
     persistCheckoutCodes({ referral: safeReferral, coupon: nextCoupon });
     closeCodeEntry();
   };
@@ -1699,52 +1399,36 @@ export default function BookingForm() {
       return;
     }
     if (safeCoupon.canCombineWithReferral === false && appliedReferral) {
-      setCodeError(
-        "This coupon can't be used together with a referral discount. Remove the referral or use a different coupon."
-      );
+      setCodeError("This coupon can't be used together with a referral discount. Remove the referral or use a different coupon.");
       return;
     }
-
     setAppliedCoupon(safeCoupon);
-    persistCheckoutCodes({
-      referral: sanitizeReferralForCheckout(appliedReferral),
-      coupon: safeCoupon,
-      dismissedCode: dismissedReferralCode,
-    });
+    persistCheckoutCodes({ referral: sanitizeReferralForCheckout(appliedReferral), coupon: safeCoupon, dismissedCode: dismissedReferralCode });
     closeCodeEntry();
   };
 
   const handleCodeSubmit = async (event) => {
     event.preventDefault();
     if (isPaymentPendingHold || validatingCode) return;
-
     const code = codeInput.trim();
     if (!code) {
       setCodeError("Enter a referral or coupon code.");
       return;
     }
-
     const validationHold = currentHoldRef.current;
     const attempt = ++manualCodeAttemptRef.current;
     setValidatingCode(true);
     setCodeError("");
-
     try {
       const result = await resolveCheckoutCode(code, selectedPackage.title);
-      if (!mountedRef.current || manualCodeAttemptRef.current !== attempt ||
-        !hasActiveHoldRef.current || isPaymentPendingHold) return;
-      if (currentHoldRef.current?.holdId !== validationHold?.holdId ||
-        currentHoldRef.current?.holdToken !== validationHold?.holdToken) return;
+      if (!mountedRef.current || manualCodeAttemptRef.current !== attempt || !hasActiveHoldRef.current || isPaymentPendingHold) return;
+      if (currentHoldRef.current?.holdId !== validationHold?.holdId || currentHoldRef.current?.holdToken !== validationHold?.holdToken) return;
       if (!result.ok) {
         setCodeError(result.error || INVALID_CHECKOUT_CODE_MESSAGE);
         return;
       }
-
-      if (result.type === "referral") {
-        applyResolvedReferral(result.value);
-        return;
-      }
-      applyResolvedCoupon(result.value);
+      if (result.type === "referral") applyResolvedReferral(result.value);
+      else applyResolvedCoupon(result.value);
     } finally {
       if (manualCodeAttemptRef.current === attempt) setValidatingCode(false);
     }
@@ -1756,34 +1440,18 @@ export default function BookingForm() {
     autoReferralAttemptRef.current = "";
     setAppliedReferral(null);
     setDismissedReferralCode(removedCode);
-    storeReferralSession("");
-    persistCheckoutCodes({
-      referral: null,
-      coupon: sanitizeCouponForCheckout(appliedCoupon),
-      dismissedCode: removedCode,
-    });
+    writeLinkReferralToSession("");
+    persistCheckoutCodes({ referral: null, coupon: sanitizeCouponForCheckout(appliedCoupon), dismissedCode: removedCode });
   };
 
   const removeAppliedCoupon = () => {
     if (isPaymentPendingHold || validatingCode) return;
     setAppliedCoupon(null);
-    persistCheckoutCodes({
-      referral: sanitizeReferralForCheckout(appliedReferral),
-      coupon: null,
-      dismissedCode: dismissedReferralCode,
-    });
+    persistCheckoutCodes({ referral: sanitizeReferralForCheckout(appliedReferral), coupon: null, dismissedCode: dismissedReferralCode });
   };
 
   useEffect(() => {
-    if (
-      !restoredCodeCandidates ||
-      !hasActiveHold ||
-      isPaymentPendingHold ||
-      step !== 3
-    ) {
-      return;
-    }
-
+    if (!restoredCodeCandidates || !hasActiveHold || isPaymentPendingHold || step !== 3) return undefined;
     let active = true;
     let settled = false;
     setValidatingCode(true);
@@ -1806,12 +1474,9 @@ export default function BookingForm() {
             return;
           }
           invalidCodeFound = true;
-          if (sourceType === "referral") {
-            nextDismissedCode = sourceCode;
-          }
+          if (sourceType === "referral") nextDismissedCode = sourceCode;
           return;
         }
-
         if (result.type === "referral") {
           const safeReferral = sanitizeReferralForCheckout(result.value);
           if (!safeReferral) {
@@ -1820,17 +1485,11 @@ export default function BookingForm() {
           }
           nextReferral = safeReferral;
           nextDismissedCode = "";
-          if (nextCoupon?.canCombineWithReferral === false) {
-            nextCoupon = null;
-          }
+          if (nextCoupon?.canCombineWithReferral === false) nextCoupon = null;
           return;
         }
-
         const safeCoupon = sanitizeCouponForCheckout(result.value);
-        if (
-          !safeCoupon ||
-          (safeCoupon.canCombineWithReferral === false && nextReferral)
-        ) {
+        if (!safeCoupon || (safeCoupon.canCombineWithReferral === false && nextReferral)) {
           invalidCodeFound = true;
           return;
         }
@@ -1838,36 +1497,28 @@ export default function BookingForm() {
       };
 
       const referralCode = restoredCodeCandidates.referralCode;
-      const dismissedReferral = (restoredCodeCandidates.dismissedCode || "").toLowerCase();
-      if (referralCode && referralCode.toLowerCase() !== dismissedReferral) {
-        const result = await resolveCheckoutCode(
-          referralCode,
-          selectedPackage.title
-        );
+      if (referralCode && referralCode.toLowerCase() !== (restoredCodeCandidates.dismissedCode || "").toLowerCase()) {
+        const result = await resolveCheckoutCode(referralCode, selectedPackage.title);
         if (!active || !hasActiveHoldRef.current) return;
         applyResult(result, "referral", referralCode);
       }
-
       const couponCode = restoredCodeCandidates.couponCode;
       if (couponCode && couponCode.toLowerCase() !== referralCode.toLowerCase()) {
-        const result = await resolveCheckoutCode(
-          couponCode,
-          selectedPackage.title
-        );
+        const result = await resolveCheckoutCode(couponCode, selectedPackage.title);
         if (!active || !hasActiveHoldRef.current) return;
         applyResult(result, "coupon", couponCode);
       }
-
       if (!active || !hasActiveHoldRef.current) return;
       setAppliedReferral(nextReferral);
       setAppliedCoupon(nextCoupon);
       setDismissedReferralCode(nextDismissedCode);
       if (!unavailableCode) {
-        if (referralCode && !nextReferral && readReferralFromSession().toLowerCase() === referralCode.toLowerCase()) storeReferralSession("");
+        if (referralCode && !nextReferral && readLinkReferralFromSession().toLowerCase() === referralCode.toLowerCase()) {
+          writeLinkReferralToSession("");
+        }
         persistCheckoutCodes({ referral: nextReferral, coupon: nextCoupon, dismissedCode: nextDismissedCode });
       }
       setRestoredCodeCandidates(null);
-
       if (unavailableCode || invalidCodeFound) {
         setCodeEntryOpen(true);
         if (unavailableCode) setCodeInput(unavailableCode);
@@ -1879,41 +1530,30 @@ export default function BookingForm() {
       settled = true;
       if (active) setValidatingCode(false);
     });
-
     return () => {
       active = false;
       if (!settled) setValidatingCode(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    hasActiveHold,
-    isPaymentPendingHold,
-    restoredCodeCandidates,
-    selectedPackage.title,
-    step,
-  ]);
+  }, [hasActiveHold, isPaymentPendingHold, restoredCodeCandidates, selectedPackage.title, step]);
 
   useEffect(() => {
-    if (
-      draftLoading ||
-      restoredCodeCandidates ||
-      step !== 3 ||
-      !hasActiveHold ||
-      isPaymentPendingHold ||
-      appliedReferral
-    ) {
-      return;
+    if (draftLoading || restoredCodeCandidates || step !== 3 || !hasActiveHold || isPaymentPendingHold || appliedReferral) {
+      return undefined;
     }
-
-    const storedReferral = readReferralFromSession();
+    const storedReferral = readLinkReferralFromSession();
     const pay = readStoredCheckoutBooking();
-    const checkoutRef = pay && String(pay.packageTitle || "").trim() === selectedPackage.title && (!myHold?.holdId || !pay.slotHoldId || pay.slotHoldId === myHold.holdId)
-      ? stripReservedCode(pay.referralCode) : "";
+    const checkoutRef =
+      pay &&
+      String(pay.packageTitle || "").trim() === selectedPackage.title &&
+      (!myHold?.holdId || !pay.slotHoldId || pay.slotHoldId === myHold.holdId)
+        ? stripReservedCode(pay.referralCode)
+        : "";
     const autoCode = storedReferral || checkoutRef || (fromHistoryPop ? "" : referralQuery.code);
-    if (!autoCode || autoCode.toLowerCase() === dismissedReferralCode.toLowerCase()) return;
+    if (!autoCode || autoCode.toLowerCase() === dismissedReferralCode.toLowerCase()) return undefined;
 
     const attemptKey = `${selectedPackage.title}:${myHold?.holdId || ""}:${autoCode.toLowerCase()}`;
-    if (autoReferralAttemptRef.current === attemptKey) return;
+    if (autoReferralAttemptRef.current === attemptKey) return undefined;
     autoReferralAttemptRef.current = attemptKey;
     const isPassiveCandidate = Boolean(storedReferral) || !checkoutRef;
     let active = true;
@@ -1924,11 +1564,10 @@ export default function BookingForm() {
       .then((result) => {
         if (!active || !hasActiveHoldRef.current) return;
         if (!result?.ok) {
-          const nextCoupon = sanitizeCouponForCheckout(appliedCoupon);
           if (!result?.unavailable) {
             setDismissedReferralCode(autoCode);
-            if (readReferralFromSession().toLowerCase() === autoCode.toLowerCase()) storeReferralSession("");
-            persistCheckoutCodes({ referral: null, coupon: nextCoupon, dismissedCode: autoCode });
+            if (readLinkReferralFromSession().toLowerCase() === autoCode.toLowerCase()) writeLinkReferralToSession("");
+            persistCheckoutCodes({ referral: null, coupon: sanitizeCouponForCheckout(appliedCoupon), dismissedCode: autoCode });
           }
           setCodeEntryOpen(true);
           setCodeInput(result?.unavailable ? autoCode : "");
@@ -1936,7 +1575,7 @@ export default function BookingForm() {
           return;
         }
         const dropPassive = () => {
-          if (readReferralFromSession().toLowerCase() === autoCode.toLowerCase()) storeReferralSession("");
+          if (readLinkReferralFromSession().toLowerCase() === autoCode.toLowerCase()) writeLinkReferralToSession("");
           if (referralQuery.code && referralQuery.code.toLowerCase() === autoCode.toLowerCase()) stripRefQueryParam();
         };
         if (result.type === "coupon") {
@@ -1948,17 +1587,16 @@ export default function BookingForm() {
           persistCheckoutCodes({ referral: sanitizeReferralForCheckout(appliedReferral), coupon: safeCoupon, dismissedCode: dismissedReferralCode });
           return;
         }
-
         const safeReferral = sanitizeReferralForCheckout(result.value);
         if (!safeReferral) return;
         if (appliedCoupon?.canCombineWithReferral === false && isPassiveCandidate) return dropPassive();
         const nextCoupon = appliedCoupon?.canCombineWithReferral === false ? null : sanitizeCouponForCheckout(appliedCoupon);
         setAppliedReferral(safeReferral);
         setAppliedCoupon(nextCoupon);
-        storeReferralSession(safeReferral.code || autoCode);
+        writeLinkReferralToSession(safeReferral.code || autoCode);
         persistCheckoutCodes({ referral: safeReferral, coupon: nextCoupon });
       })
-      .catch(() => {})
+      .catch(() => null)
       .finally(() => {
         settled = true;
         if (active) setValidatingCode(false);
@@ -1971,19 +1609,7 @@ export default function BookingForm() {
       setValidatingCode(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    appliedCoupon,
-    appliedReferral,
-    dismissedReferralCode,
-    draftLoading,
-    hasActiveHold,
-    myHold?.holdId,
-    isPaymentPendingHold,
-    referralQuery.code,
-    restoredCodeCandidates,
-    selectedPackage.title,
-    step,
-  ]);
+  }, [appliedCoupon, appliedReferral, dismissedReferralCode, draftLoading, hasActiveHold, myHold?.holdId, isPaymentPendingHold, referralQuery.code, restoredCodeCandidates, selectedPackage.title, step]);
 
   const clearHoldState = (resetStep = true, clearStorage = true) => {
     setEmailError("");
@@ -1992,68 +1618,58 @@ export default function BookingForm() {
     manualCodeAttemptRef.current += 1;
     setValidatingCode(false);
     setMyHold(null);
-    if (clearStorage) {
-      removeBrowserStorage("sessionStorage", HOLD_STORAGE_KEY);
-    }
+    if (clearStorage) removeBrowserStorage("sessionStorage", HOLD_STORAGE_KEY);
     setSelectedSlot(null);
     setHoldCountdownMs(null);
     if (resetStep) setStep(1);
     broadcastHold(null);
   };
 
-  const getPaymentNavigationState = () => {
+  const returnToPayment = () => {
     const bookingData = readStoredCheckoutBooking();
     const backgroundLocation = location.state?.backgroundLocation || null;
-    return {
-      ...(bookingData ? { bookingData } : {}),
-      ...(backgroundLocation ? { backgroundLocation } : {}),
-    };
-  };
-
-  const returnToPayment = () => {
-    navigate("/payment", { state: getPaymentNavigationState() });
+    navigate("/payment", {
+      state: { ...(bookingData ? { bookingData } : {}), ...(backgroundLocation ? { backgroundLocation } : {}) },
+    });
   };
 
   const showCapturedPaymentResult = (data = {}) => {
-    const status = String(data.status || "").trim().toLowerCase(), bookingId = String(data.bookingId || "").trim();
-    if (!["booked", "email_partial"].includes(status) || !bookingId) { returnToPayment(); return; }
+    const status = String(data.status || "").trim().toLowerCase();
+    const bookingId = String(data.bookingId || "").trim();
+    if (!["booked", "email_partial"].includes(status) || !bookingId) {
+      returnToPayment();
+      return;
+    }
     const bookingConfirmation = createBookingConfirmation(data);
     clearHoldState(true);
     const backgroundLocation = location.state?.backgroundLocation || null;
-    navigate("/payment-success", { replace: true, state: { bookingConfirmation, ...(backgroundLocation ? { backgroundLocation } : {}) } });
+    navigate("/payment-success", {
+      replace: true,
+      state: { bookingConfirmation, ...(backgroundLocation ? { backgroundLocation } : {}) },
+    });
   };
 
   const releaseHold = async (resetStep = true, { suppressError = false } = {}) => {
     if (!myHold) return true;
     if (isPaymentPendingHold) {
-      setErrorStep2(
-        "Your payment session is already in progress. Return to payment to finish it."
-      );
+      setErrorStep2(PAYMENT_IN_PROGRESS_ERROR);
       return false;
     }
-
     const holdIdToDelete = myHold.holdId;
     const holdTokenToDelete = myHold.holdToken;
     const hasExpired = () => new Date(myHold.expiresAt).getTime() <= Date.now();
     const isCurrentHold = () =>
-      currentHoldRef.current?.holdId === holdIdToDelete &&
-      currentHoldRef.current?.holdToken === holdTokenToDelete;
-    if (classifyHoldResponse({ endpoint: "release", expired: hasExpired() }) === "clear") {
-      clearHoldState(resetStep);
-    }
+      currentHoldRef.current?.holdId === holdIdToDelete && currentHoldRef.current?.holdToken === holdTokenToDelete;
+    if (classifyHoldResponse({ endpoint: "release", expired: hasExpired() }) === "clear") clearHoldState(resetStep);
     if (releaseInFlightRef.current) return hasExpired();
     releaseInFlightRef.current = true;
-
     let outcome;
     let serverMessage = "";
     try {
       const response = await fetch("/api/releaseHold", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          holdId: holdIdToDelete,
-          holdToken: holdTokenToDelete,
-        }),
+        body: JSON.stringify({ holdId: holdIdToDelete, holdToken: holdTokenToDelete }),
         signal: AbortSignal.timeout(BOOKING_FETCH_TIMEOUT_MS),
       });
       const data = await response.json();
@@ -2087,26 +1703,53 @@ export default function BookingForm() {
 
   const releasePaymentSession = async () => {
     if (!isPaymentPendingHold || releasingPayment) return;
-    setReleasingPayment(true); setErrorStep2(""); setPaymentReleaseStatus("");
+    setReleasingPayment(true);
+    setErrorStep2("");
+    setPaymentReleaseStatus("");
     try {
       const { runBookingPaymentRelease } = await import("../lib/paymentCheckoutHold");
-      await runBookingPaymentRelease({ hold: myHold, checkout: readStoredCheckoutBooking(), packageTitle: selectedPackage.title, holdKey: HOLD_STORAGE_KEY, sessKey: PAYMENT_SESSION_STORAGE_KEY, checkoutKey: CHECKOUT_BOOKING_STORAGE_KEY, timeoutMs: BOOKING_FETCH_TIMEOUT_MS, writeHold: (h) => { setMyHold(h); writeBrowserStorage("sessionStorage", HOLD_STORAGE_KEY, JSON.stringify(h)); }, updateCheckout: updateStoredCheckoutHold, broadcast: broadcastHold, onCaptured: showCapturedPaymentResult, onExpired: (m) => { clearHoldState(true); setErrorStep1(m); }, onReleased: setPaymentReleaseStatus, onError: (m) => { setPaymentReleaseStatus(""); setErrorStep2(m); } });
+      await runBookingPaymentRelease({
+        hold: myHold,
+        checkout: readStoredCheckoutBooking(),
+        packageTitle: selectedPackage.title,
+        holdKey: HOLD_STORAGE_KEY,
+        sessKey: PAYMENT_SESSION_STORAGE_KEY,
+        checkoutKey: CHECKOUT_BOOKING_STORAGE_KEY,
+        timeoutMs: BOOKING_FETCH_TIMEOUT_MS,
+        writeHold: (h) => {
+          setMyHold(h);
+          writeBrowserStorage("sessionStorage", HOLD_STORAGE_KEY, JSON.stringify(h));
+        },
+        updateCheckout: updateStoredCheckoutHold,
+        broadcast: broadcastHold,
+        onCaptured: showCapturedPaymentResult,
+        onExpired: (m) => {
+          clearHoldState(true);
+          setErrorStep1(m);
+        },
+        onReleased: setPaymentReleaseStatus,
+        onError: (m) => {
+          setPaymentReleaseStatus("");
+          setErrorStep2(m);
+        },
+      });
     } catch {
       setPaymentReleaseStatus("");
       setErrorStep2("The payment session could not be released. Please try again.");
-    } finally { setReleasingPayment(false); }
+    } finally {
+      setReleasingPayment(false);
+    }
   };
 
   const handleLockAndGoNext = async (recheckOtherTab = false) => {
     const recheckingPayment = recheckOtherTab === true && paymentInOtherTab;
     if (isPaymentPendingHold && !recheckingPayment) {
-      const message = "Your payment session is already in progress. Return to payment to finish it.";
       if (myHold.startTimeUTC === selectedSlot?.utcStart?.toISOString()) {
         setErrorStep1("");
-        setErrorStep2(message);
+        setErrorStep2(PAYMENT_IN_PROGRESS_ERROR);
         setStep(2);
       } else {
-        setErrorStep1(message);
+        setErrorStep1(PAYMENT_IN_PROGRESS_ERROR);
       }
       return;
     }
@@ -2116,40 +1759,30 @@ export default function BookingForm() {
       return;
     }
     const selectedSlotId = recheckingPayment ? myHold.startTimeUTC : selectedSlot.utcStart.toISOString();
-    const isSameAsExisting =
-      myHold && myHold.startTimeUTC === selectedSlotId;
-
+    const isSameAsExisting = myHold && myHold.startTimeUTC === selectedSlotId;
     if (lockingSlot) return;
 
     setErrorStep1("");
     if (recheckingPayment) setErrorStep2("");
     setLockingSlot(true);
-
     const previousHoldId = myHold?.holdId || null;
     const previousHoldToken = myHold?.holdToken || null;
-
-    if (myHold && !isSameAsExisting) {
-      await releaseHold(false, { suppressError: true });
-    }
+    if (myHold && !isSameAsExisting) await releaseHold(false, { suppressError: true });
 
     try {
-      const body = {
-        startTimeUTC: selectedSlotId,
-        packageTitle: recheckingPayment ? myHold.packageTitle : selectedPackage.title,
-        previousHoldId,
-        previousHoldToken,
-      };
-
       let res;
       let data;
       let networkError = false;
       try {
         res = await fetch("/api/holdSlot", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(body),
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            startTimeUTC: selectedSlotId,
+            packageTitle: recheckingPayment ? myHold.packageTitle : selectedPackage.title,
+            previousHoldId,
+            previousHoldToken,
+          }),
           signal: AbortSignal.timeout(BOOKING_FETCH_TIMEOUT_MS),
         });
         data = await res.json();
@@ -2172,9 +1805,7 @@ export default function BookingForm() {
           writeBrowserStorage("sessionStorage", HOLD_STORAGE_KEY, JSON.stringify(pendingHold));
           broadcastHold(pendingHold);
           setErrorStep1("");
-          setErrorStep2(hasMatchingCheckoutBooking
-            ? "Your payment session is already in progress. Return to payment to finish it."
-            : "");
+          setErrorStep2(hasMatchingCheckoutBooking ? PAYMENT_IN_PROGRESS_ERROR : "");
           setStep(3);
           return;
         }
@@ -2201,23 +1832,16 @@ export default function BookingForm() {
         packageTag: selectedPackage.tag,
         phase: "active",
       };
-
       setMyHold(newHold);
       writeBrowserStorage("sessionStorage", HOLD_STORAGE_KEY, JSON.stringify(newHold));
       broadcastHold(newHold);
       setErrorStep1("");
       setErrorStep2("");
-
-      const expiresIn =
-        newHold.expiresAt && new Date(newHold.expiresAt).getTime() - Date.now();
-      if (Number.isFinite(expiresIn)) {
-        setHoldCountdownMs(Math.max(0, expiresIn));
-      }
+      const expiresIn = newHold.expiresAt && new Date(newHold.expiresAt).getTime() - Date.now();
+      if (Number.isFinite(expiresIn)) setHoldCountdownMs(Math.max(0, expiresIn));
       trackEvent("booking_slot_reserved", {
         package: selectedPackage.title,
-        lead_time_hours: Number(
-          Math.max(0, (new Date(selectedSlotId).getTime() - Date.now()) / 3_600_000).toFixed(1)
-        ),
+        lead_time_hours: Number(Math.max(0, (new Date(selectedSlotId).getTime() - Date.now()) / 3_600_000).toFixed(1)),
       });
       setStep(2);
     } finally {
@@ -2232,34 +1856,21 @@ export default function BookingForm() {
       setStep(2);
       return;
     }
-
     if (!selectedDate || !selectedSlot) {
       setStep(1);
       setErrorStep1("Please select a time slot before continuing.");
       return;
     }
-
-    const holdExpired =
-      myHold?.expiresAt && new Date(myHold.expiresAt) <= new Date();
+    const holdExpired = myHold?.expiresAt && new Date(myHold.expiresAt) <= new Date();
     if (!myHold?.holdId || holdExpired) {
       setStep(1);
       setErrorStep1("Please reserve a slot before continuing.");
       return;
     }
-
     const displayDate =
       formatLocalDate(selectedSlot.utcStart, userTimeZone) ||
-      selectedDate.toLocaleDateString(undefined, {
-        weekday: "long",
-        month: "long",
-        day: "numeric",
-        year: "numeric",
-      });
-
-    const displayTime =
-      getSlotLocalLabel(selectedSlot.utcStart, localSlotMap, localSlotFormatters) ||
-      selectedSlot.localLabel;
-
+      selectedDate.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+    const displayTime = getSlotLocalLabel(selectedSlot.utcStart, localSlotMap, localSlotFormatters) || selectedSlot.localLabel;
     const finalReferralCode = String(appliedReferral?.code || "").trim();
     const finalCouponCode = String(appliedCoupon?.code || "").trim();
     const reviewAmount = toMoney(reviewDiscounts.finalAmount, reviewCurrency);
@@ -2304,15 +1915,10 @@ export default function BookingForm() {
     }
 
     // Keep hold persisted for banner
-    const backgroundLocation =
-      location.state?.backgroundLocation || location.state || null;
+    const backgroundLocation = location.state?.backgroundLocation || location.state || null;
     writeBrowserStorage("sessionStorage", CHECKOUT_BOOKING_STORAGE_KEY, JSON.stringify(payload));
-
     navigate("/payment", {
-      state: {
-        bookingData: payload,
-        ...(backgroundLocation ? { backgroundLocation } : {}),
-      },
+      state: { bookingData: payload, ...(backgroundLocation ? { backgroundLocation } : {}) },
     });
   };
 
@@ -2324,9 +1930,7 @@ export default function BookingForm() {
     }
     setErrorStep2("");
     setPaymentReleaseStatus("");
-    trackEvent("booking_details_completed", {
-      package: selectedPackage.title,
-    });
+    trackEvent("booking_details_completed", { package: selectedPackage.title });
     setStep(3);
   };
 
@@ -2338,69 +1942,52 @@ export default function BookingForm() {
   };
 
   const warrantyCallout = getWarrantyCallout(selectedPackage);
-
   const startOfMonth = new Date(month.getFullYear(), month.getMonth(), 1);
   const endOfMonth = new Date(month.getFullYear(), month.getMonth() + 1, 0);
-  const daysInMonth = Array.from(
-    { length: endOfMonth.getDate() },
-    (_, i) => i + 1
-  );
-
-  const overlayVariants = {
-    hidden: { opacity: 0 },
-    visible: {
-      opacity: 1,
-      transition: { duration: 0.3, ease: "easeOut" },
-    },
-    exit: {
-      opacity: 0,
-      transition: { duration: 0.2, ease: "easeIn" },
-    },
+  const daysInMonth = Array.from({ length: endOfMonth.getDate() }, (_, i) => i + 1);
+  const nextDisabled = !selectedDate || !selectedSlot || !selectedSlotAvailable || availabilityLoading || lockingSlot;
+  const holdBannerProps = {
+    active: hasActiveHold,
+    countdownMs: holdCountdownMs,
+    isPaymentPending: isPaymentPendingHold,
+    localTimeLabel: holdLocalTimeLabel,
+    onRelease: () => releaseHold(true),
   };
-
-  const modalContainerVariants = {
-    hidden: { opacity: 0, y: 15 },
-    visible: {
-      opacity: 1,
-      y: 0,
-      transition: {
-        type: "spring",
-        damping: 25,
-        stiffness: 300,
-        mass: 0.8,
-        staggerChildren: 0.08,
-        delayChildren: 0.1,
-      },
+  const reviewRows = [
+    ["Package", selectedPackage.title, "font-semibold text-ink sm:text-right"],
+    ["Warranty", warrantyCallout.title, "break-words text-ink sm:text-right"],
+    ["Discord", form.discord, "break-words text-ink sm:text-right"],
+    ["Email", form.email, "break-words text-ink sm:text-right"],
+    ["PC specs", form.specs, "whitespace-pre-wrap break-words text-ink sm:text-right"],
+    ["Main game/app", form.mainGame, "break-words text-ink sm:text-right"],
+    ...(form.notes.trim() ? [["Extra requirements", form.notes, "whitespace-pre-wrap break-words text-ink sm:text-right"]] : []),
+  ];
+  const appliedDiscounts = [
+    appliedReferral && {
+      label: "Referral",
+      kind: "referral",
+      code: appliedReferral.code,
+      amount: reviewDiscounts.referralDiscountAmount,
+      onRemove: removeAppliedReferral,
     },
-    exit: {
-      opacity: 0,
-      y: 15,
-      transition: { duration: 0.2 },
+    appliedCoupon && {
+      label: "Coupon",
+      kind: "coupon",
+      code: appliedCoupon.code,
+      amount: reviewDiscounts.couponDiscountAmount,
+      onRemove: removeAppliedCoupon,
     },
-  };
-
-  const itemVariants = {
-    hidden: { opacity: 0, y: 15 },
-    visible: {
-      opacity: 1,
-      y: 0,
-      transition: { type: "spring", stiffness: 200, damping: 20 },
-    },
-  };
+  ].filter(Boolean);
 
   return (
     <>
       <div
         ref={formRootRef}
-        className={`ri-booking text-ink transition-opacity duration-300 ${
-          pageFadeIn ? "opacity-100" : "opacity-0"
-        }`}
+        className={`ri-booking text-ink transition-opacity duration-300 ${pageFadeIn ? "opacity-100" : "opacity-0"}`}
       >
         {!settings || !pricesReady || (step === 1 && !availabilityReady && !earliestAvailableSlot) ? (
           <div className="mt-20 flex flex-col items-center gap-3 text-center">
-            <div className="text-accent">
-              {settingsError || pricesError || "Loading..."}
-            </div>
+            <div className="text-accent">{settingsError || pricesError || "Loading..."}</div>
             {(settingsError || pricesError) && (
               <button
                 type="button"
@@ -2422,9 +2009,7 @@ export default function BookingForm() {
                     </span>
                   </div>
                 )}
-                <h3 className="ri-booking-package-title text-2xl font-bold text-accent">
-                  {selectedPackage.title}
-                </h3>
+                <h3 className="ri-booking-package-title text-2xl font-bold text-accent">{selectedPackage.title}</h3>
                 <PriceDisplay pkg={selectedPackage} size="summary" className="mt-3" />
               </div>
             )}
@@ -2433,29 +2018,15 @@ export default function BookingForm() {
               {step === 1 && (
                 <motion.div
                   key="step1"
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  transition={{ duration: 0.3, ease: "easeInOut" }}
+                  {...STEP_MOTION}
                   className="max-w-3xl mx-auto bg-surface-card border border-line-input rounded-2xl p-8 text-center shadow-[0_0_25px_rgba(14,165,233,0.15)]"
                 >
                   <BookingStepTracker step={1} />
-                  <h3 className="text-accent text-lg font-semibold mb-2">
-                    Select a Date and Time for Your Session
-                  </h3>
+                  <h3 className="text-accent text-lg font-semibold mb-2">Select a Date and Time for Your Session</h3>
                   <p className="text-xs text-accent mb-5">
-                    Times are shown in{" "}
-                    <span className="font-semibold">your local time</span> (
-                    {userTimeZone}).
+                    Times are shown in <span className="font-semibold">your local time</span> ({userTimeZone}).
                   </p>
-                  <HoldBanner
-                    active={hasActiveHold}
-                    countdownMs={holdCountdownMs}
-                    isPaymentPending={isPaymentPendingHold}
-                    localTimeLabel={holdLocalTimeLabel}
-                    onRelease={() => releaseHold(true)}
-                    className="mb-6 text-left"
-                  />
+                  <HoldBanner {...holdBannerProps} className="mb-6 text-left" />
                   {slotAvailabilityNotice && (
                     <p role="status" className="mb-4 text-warning-text">{slotAvailabilityNotice}</p>
                   )}
@@ -2471,260 +2042,163 @@ export default function BookingForm() {
                         >
                           Check again
                         </button>
-                        <Link to="/contact" className="inline-flex min-h-11 items-center text-accent underline underline-offset-4">Contact us</Link>
+                        <Link to="/contact" className="inline-flex min-h-11 items-center text-accent underline underline-offset-4">
+                          Contact us
+                        </Link>
                       </div>
                     </div>
                   ) : (
                     <>
-                    <button
-                      type="button"
-                      onClick={handleEarliestSlotClick}
-                      disabled={lockingSlot}
-                      className="mb-6 rounded-lg border border-info-border bg-info-soft px-4 py-2 text-sm font-semibold text-info-text transition hover:bg-surface-hover-accent disabled:cursor-wait disabled:opacity-60"
-                    >
-                      Earliest available:{" "}
-                      {formatShortLocalDate(
-                        earliestAvailableSlot.utcStart,
-                        userTimeZone
-                      )}{" "}
-                      at {earliestAvailableSlot.localLabel}
-                    </button>
-
-                  {availabilityReady && !availableMonths.includes(shownMonth) && nextAvailableMonth !== undefined && (
-                    <div role="status" className="mb-6 text-ink-secondary">
-                      <p>No open times in {month.toLocaleString("default", { month: "long" })}.</p>
                       <button
                         type="button"
-                        onClick={() => {
-                          if (lockingSlot) return;
-                          setMonth(new Date(nextAvailableMonth));
-                        }}
+                        onClick={handleEarliestSlotClick}
                         disabled={lockingSlot}
-                        className="mt-3 min-h-11 rounded-lg border border-info-border bg-info-soft px-4 py-2 font-semibold text-info-text hover:bg-surface-hover-accent disabled:cursor-wait disabled:opacity-60"
+                        className="mb-6 rounded-lg border border-info-border bg-info-soft px-4 py-2 text-sm font-semibold text-info-text transition hover:bg-surface-hover-accent disabled:cursor-wait disabled:opacity-60"
                       >
-                        Go to {new Date(nextAvailableMonth).toLocaleString("default", { month: "long", year: "numeric" })}
+                        Earliest available: {formatShortLocalDate(earliestAvailableSlot.utcStart, userTimeZone)} at {earliestAvailableSlot.localLabel}
                       </button>
-                    </div>
-                  )}
 
-                  <div
-                    className="booking-calendar-layout"
-                  >
-                    <div className="booking-calendar">
-                      <div className="flex justify-between items-center mb-4">
-                        <button
-                          aria-label="Previous month"
-                          type="button"
-                          onClick={() => {
-                            if (lockingSlot) return;
-                            setMonth(
-                              new Date(
-                                month.getFullYear(),
-                                month.getMonth() - 1,
-                                1
-                              )
-                            );
-                          }}
-                          disabled={lockingSlot}
-                          className="text-accent hover:text-accent transition disabled:cursor-wait disabled:opacity-60"
-                        >
-                          ‹
-                        </button>
-                        <h4 className="text-xl font-semibold text-info-text">
-                          {month.toLocaleString("default", {
-                            month: "long",
-                          })}{" "}
-                          {month.getFullYear()}
-                        </h4>
-                        <button
-                          aria-label="Next month"
-                          type="button"
-                          onClick={() => {
-                            if (lockingSlot) return;
-                            setMonth(
-                              new Date(
-                                month.getFullYear(),
-                                month.getMonth() + 1,
-                                1
-                              )
-                            );
-                          }}
-                          disabled={lockingSlot}
-                          className="text-accent hover:text-accent transition disabled:cursor-wait disabled:opacity-60"
-                        >
-                          ›
-                        </button>
-                      </div>
+                      {availabilityReady && !availableMonths.includes(shownMonth) && nextAvailableMonth !== undefined && (
+                        <div role="status" className="mb-6 text-ink-secondary">
+                          <p>No open times in {month.toLocaleString("default", { month: "long" })}.</p>
+                          <button
+                            type="button"
+                            onClick={() => { if (!lockingSlot) setMonth(new Date(nextAvailableMonth)); }}
+                            disabled={lockingSlot}
+                            className="mt-3 min-h-11 rounded-lg border border-info-border bg-info-soft px-4 py-2 font-semibold text-info-text hover:bg-surface-hover-accent disabled:cursor-wait disabled:opacity-60"
+                          >
+                            Go to {new Date(nextAvailableMonth).toLocaleString("default", { month: "long", year: "numeric" })}
+                          </button>
+                        </div>
+                      )}
 
-                      <div className="booking-calendar-grid text-sm text-accent mb-2">
-                        {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(
-                          (d) => (
-                            <div key={d} className="font-semibold text-accent">
-                              {d}
-                            </div>
-                          )
-                        )}
-                      </div>
-
-                      <div className="booking-calendar-grid text-sm">
-                        {Array(startOfMonth.getDay())
-                          .fill(null)
-                          .map((_, i) => (
-                            <div key={`empty-${i}`} />
-                          ))}
-
-                        {daysInMonth.map((day) => {
-                          const date = new Date(
-                            month.getFullYear(),
-                            month.getMonth(),
-                            day
-                          );
-                          date.setHours(0, 0, 0, 0);
-
-                          const disabled = lockingSlot || !isDateAllowed(date);
-                          const isSelected =
-                            selectedDate && isSameDay(date, selectedDate);
-
-                          const slotInfo = getDaySlotInfo(date);
-                          const availabilityLabel = slotInfo?.color
-                            ? CALENDAR_AVAILABILITY_LABELS[slotInfo.color]
-                            : "";
-                          const dateLabel = formatCalendarDateLabel(date);
-                          let dotClass = "";
-                          if (slotInfo?.color === "red") {
-                            dotClass =
-                              "rounded-sm bg-danger shadow-danger-soft";
-                          } else if (slotInfo?.color === "yellow") {
-                            dotClass =
-                              "rotate-45 rounded-[1px] bg-warning shadow-[0_0_6px_rgba(251,191,36,0.55)]";
-                          } else if (slotInfo?.color === "green") {
-                            dotClass =
-                              "rounded-full bg-success shadow-success-soft";
-                          }
-
-                          return (
+                      <div className="booking-calendar-layout">
+                        <div className="booking-calendar">
+                          <div className="flex justify-between items-center mb-4">
                             <button
-                              key={day}
+                              aria-label="Previous month"
                               type="button"
-                              aria-label={
-                                availabilityLabel
-                                  ? `${dateLabel}, ${availabilityLabel}`
-                                  : dateLabel
-                              }
-                              disabled={disabled}
-                              aria-pressed={Boolean(isSelected)}
-                              onClick={() => handleDayClick(day)}
-                              className={`p-2 rounded-lg transition-all duration-200 flex flex-col items-center justify-center ${lockingSlot ? "cursor-wait opacity-60" : ""} ${
-                                isSelected
-                                  ? "bg-accent-strong text-accent-contrast shadow-glow-soft"
-                                  : disabled
-                                  ? "text-ink-muted cursor-not-allowed"
-                                  : "hover:bg-surface-hover-accent text-info-text"
-                              }`}
+                              onClick={() => { if (!lockingSlot) setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1)); }}
+                              disabled={lockingSlot}
+                              className="text-accent hover:text-accent transition disabled:cursor-wait disabled:opacity-60"
                             >
-                              <span>{day}</span>
-                              {slotInfo?.color && (
-                                <span
-                                  aria-hidden="true"
-                                  className={`mt-0.5 h-1.5 w-1.5 ${dotClass}`}
-                                />
-                              )}
+                              ‹
                             </button>
-                          );
-                        })}
-                      </div>
-                      <div className="mx-auto mt-3 grid w-fit grid-cols-2 gap-x-4 gap-y-1.5 text-[10px] text-accent">
-                        <div className="flex items-center gap-1 whitespace-nowrap">
-                          <span className="h-2 w-2 shrink-0 rounded-full bg-success shadow-success-soft" />
-                          <span>Fully Available</span>
-                        </div>
-                        <div className="flex items-center gap-1 whitespace-nowrap">
-                          <span className="h-2 w-2 shrink-0 rotate-45 rounded-[1px] bg-warning shadow-[0_0_6px_rgba(251,191,36,0.55)]" />
-                          <span>Limited Slots</span>
-                        </div>
-                        <div className="flex items-center gap-1 whitespace-nowrap">
-                          <span className="h-2 w-2 shrink-0 rounded-sm bg-danger shadow-danger-soft" />
-                          <span>Fully Booked</span>
-                        </div>
-                        <div className="flex items-center gap-1 whitespace-nowrap">
-                          <span className="h-2 w-2 shrink-0 rounded-full bg-purple-400 shadow-[0_0_6px_rgba(192,132,252,0.9)]" />
-                          <span>Temporarily Reserved</span>
-                        </div>
-                      </div>
-                      <p className="mt-2 text-[10px] font-bold text-info-text text-center">
-                        All times shown are in your local timezone ({userTimeZone.replace(/_/g, " ")})
-                      </p>
-                    </div>
+                            <h4 className="text-xl font-semibold text-info-text">
+                              {month.toLocaleString("default", { month: "long" })} {month.getFullYear()}
+                            </h4>
+                            <button
+                              aria-label="Next month"
+                              type="button"
+                              onClick={() => { if (!lockingSlot) setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1)); }}
+                              disabled={lockingSlot}
+                              className="text-accent hover:text-accent transition disabled:cursor-wait disabled:opacity-60"
+                            >
+                              ›
+                            </button>
+                          </div>
 
-                    {selectedDate && (
-                      <div className="flex-1">
-                        <p className="text-info-text mb-3 font-semibold">
-                          Availability for{" "}
-                          {selectedDate.toLocaleDateString(undefined, {
-                            weekday: "long",
-                            month: "long",
-                            day: "numeric",
-                          })}
-                        </p>
+                          <div className="booking-calendar-grid text-sm text-accent mb-2">
+                            {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
+                              <div key={d} className="font-semibold text-accent">{d}</div>
+                            ))}
+                          </div>
 
-                        <div
-                          className="booking-slot-grid"
-                        >
-                          {times.map((t) => {
-                            const isMyHold =
-                              myHold && myHold.startTimeUTC === t.slotId;
+                          <div className="booking-calendar-grid text-sm">
+                            {Array(startOfMonth.getDay()).fill(null).map((_, i) => <div key={`empty-${i}`} />)}
+                            {daysInMonth.map((day) => {
+                              const date = new Date(month.getFullYear(), month.getMonth(), day);
+                              date.setHours(0, 0, 0, 0);
+                              const disabled = lockingSlot || !isDateAllowed(date);
+                              const isSelected = selectedDate && isSameDay(date, selectedDate);
+                              const slotInfo = getDaySlotInfo(date);
+                              const availabilityLabel = slotInfo?.color ? CALENDAR_AVAILABILITY_LABELS[slotInfo.color] : "";
+                              const dateLabel = formatCalendarDateLabel(date);
+                              const dotClass = DOT_CLASSES[slotInfo?.color] || "";
 
-                            return (
-                              <button
-                                key={t.slotId}
-                                aria-pressed={selectedSlot?.slotId === t.slotId}
-                                onClick={() => {
-                                  if (lockingSlot) return;
-                                  if (isMyHold) {
-                                    setSelectedSlot(t);
-                                    setPreventHoldAutoload(false);
-                                    return;
-                                  }
-                                  if (
-                                    !t.disabled &&
-                                    !t.isBooked &&
-                                    !t.isHeldOther
-                                  ) {
-                                    setSelectedSlot(t);
-                                    setPreventHoldAutoload(false);
-                                  }
-                                }}
-                                disabled={lockingSlot || (t.disabled && !isMyHold)}
-                                className={`py-2 rounded-lg border transition-all duration-200 ${lockingSlot ? "cursor-wait opacity-60" : ""} ${
-                                  t.isUnavailable
-                                    ? "bg-surface-input border-line-soft text-ink-muted cursor-not-allowed opacity-60"
-                                    : t.isExpiredHold
+                              return (
+                                <button
+                                  key={day}
+                                  type="button"
+                                  aria-label={availabilityLabel ? `${dateLabel}, ${availabilityLabel}` : dateLabel}
+                                  disabled={disabled}
+                                  aria-pressed={Boolean(isSelected)}
+                                  onClick={() => handleDayClick(day)}
+                                  className={`p-2 rounded-lg transition-all duration-200 flex flex-col items-center justify-center ${lockingSlot ? "cursor-wait opacity-60" : ""} ${
+                                    isSelected
+                                      ? "bg-accent-strong text-accent-contrast shadow-glow-soft"
+                                      : disabled
+                                        ? "text-ink-muted cursor-not-allowed"
+                                        : "hover:bg-surface-hover-accent text-info-text"
+                                  }`}
+                                >
+                                  <span>{day}</span>
+                                  {slotInfo?.color && <span aria-hidden="true" className={`mt-0.5 h-1.5 w-1.5 ${dotClass}`} />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div className="mx-auto mt-3 grid w-fit grid-cols-2 gap-x-4 gap-y-1.5 text-[10px] text-accent">
+                            {CALENDAR_LEGEND.map(([dot, label]) => (
+                              <div key={label} className="flex items-center gap-1 whitespace-nowrap">
+                                <span className={`h-2 w-2 shrink-0 ${dot}`} />
+                                <span>{label}</span>
+                              </div>
+                            ))}
+                          </div>
+                          <p className="mt-2 text-[10px] font-bold text-info-text text-center">
+                            All times shown are in your local timezone ({userTimeZone.replace(/_/g, " ")})
+                          </p>
+                        </div>
+
+                        {selectedDate && (
+                          <div className="flex-1">
+                            <p className="text-info-text mb-3 font-semibold">
+                              Availability for {selectedDate.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
+                            </p>
+
+                            <div className="booking-slot-grid">
+                              {times.map((t) => {
+                                const isMyHold = myHold && myHold.startTimeUTC === t.slotId;
+                                const slotClass = t.isUnavailable
+                                  ? "bg-surface-input border-line-soft text-ink-muted cursor-not-allowed opacity-60"
+                                  : t.isExpiredHold
                                     ? "bg-surface-input border-line-soft text-ink-muted cursor-not-allowed line-through opacity-50"
                                     : t.isBooked
-                                    ? "bg-danger-soft border-danger-border text-danger-text cursor-not-allowed"
-                                    : t.isHeldOther
-                                    ? "bg-purple-900/40 border-purple-700/50 text-purple-300 cursor-not-allowed"
-                                    : isMyHold
-                                    ? "bg-purple-900/50 border-purple-500/60 text-purple-100 shadow-[0_0_14px_rgba(168,85,247,0.7)] hover:border-purple-400 hover:bg-purple-800/50"
-                                    : t.disabled
-                                    ? "bg-surface-input text-ink-muted border-line-soft cursor-not-allowed"
-                                    : selectedSlot?.slotId === t.slotId
-                                    ? "bg-accent-strong text-accent-contrast border-info-border shadow-glow-soft"
-                                    : "border-line-input hover:border-info-border hover:bg-surface-hover-accent"
-                                }`}
-                              >
-                                {t.localLabel}
-                              </button>
-                            );
-                          })}
-                        </div>
-                        <p className="mt-4 text-xs text-accent">
-                          {REASSURANCE_COPY}
-                        </p>
-                      </div>
-                    )}
-                  </div>
+                                      ? "bg-danger-soft border-danger-border text-danger-text cursor-not-allowed"
+                                      : t.isHeldOther
+                                        ? "bg-purple-900/40 border-purple-700/50 text-purple-300 cursor-not-allowed"
+                                        : isMyHold
+                                          ? "bg-purple-900/50 border-purple-500/60 text-purple-100 shadow-[0_0_14px_rgba(168,85,247,0.7)] hover:border-purple-400 hover:bg-purple-800/50"
+                                          : t.disabled
+                                            ? "bg-surface-input text-ink-muted border-line-soft cursor-not-allowed"
+                                            : selectedSlot?.slotId === t.slotId
+                                              ? "bg-accent-strong text-accent-contrast border-info-border shadow-glow-soft"
+                                              : "border-line-input hover:border-info-border hover:bg-surface-hover-accent";
 
+                                return (
+                                  <button
+                                    key={t.slotId}
+                                    aria-pressed={selectedSlot?.slotId === t.slotId}
+                                    onClick={() => {
+                                      if (lockingSlot) return;
+                                      if (isMyHold || (!t.disabled && !t.isBooked && !t.isHeldOther)) {
+                                        setSelectedSlot(t);
+                                        setPreventHoldAutoload(false);
+                                      }
+                                    }}
+                                    disabled={lockingSlot || (t.disabled && !isMyHold)}
+                                    className={`py-2 rounded-lg border transition-all duration-200 ${lockingSlot ? "cursor-wait opacity-60" : ""} ${slotClass}`}
+                                  >
+                                    {t.localLabel}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <p className="mt-4 text-xs text-accent">{REASSURANCE_COPY}</p>
+                          </div>
+                        )}
+                      </div>
                     </>
                   )}
 
@@ -2739,7 +2213,7 @@ export default function BookingForm() {
                           setShowVertexModal(true);
                         }}
                         disabled={lockingSlot}
-                        className={`ri-booking-secondary glow-button w-full py-3 rounded-lg font-semibold text-lg transition-all duration-300 inline-flex items-center justify-center gap-2 disabled:cursor-wait disabled:opacity-60`}
+                        className="ri-booking-secondary glow-button w-full py-3 rounded-lg font-semibold text-lg transition-all duration-300 inline-flex items-center justify-center gap-2 disabled:cursor-wait disabled:opacity-60"
                       >
                         View My Plan
                         <GlowLines />
@@ -2747,23 +2221,14 @@ export default function BookingForm() {
 
                       <button
                         onClick={handleLockAndGoNext}
-                        aria-disabled={
-                          !selectedDate || !selectedSlot || !selectedSlotAvailable || availabilityLoading || lockingSlot
-                        }
-                        className={`ri-booking-primary glow-button w-full py-3 rounded-lg font-semibold text-lg transition-all duration-300 ${
-                          !selectedDate || !selectedSlot || !selectedSlotAvailable || availabilityLoading || lockingSlot
-                            ? "opacity-60"
-                            : ""
-                        }`}
+                        aria-disabled={nextDisabled}
+                        className={`ri-booking-primary glow-button w-full py-3 rounded-lg font-semibold text-lg transition-all duration-300 ${nextDisabled ? "opacity-60" : ""}`}
                       >
                         {lockingSlot ? "Reserving..." : "Next"}
                         <GlowLines />
                       </button>
                     </div>
-
-                    {errorStep1 && (
-                      <p role="alert" className="text-danger-text mt-3 text-sm">{errorStep1}</p>
-                    )}
+                    {errorStep1 && <p role="alert" className="text-danger-text mt-3 text-sm">{errorStep1}</p>}
                   </div>
                 </motion.div>
               )}
@@ -2771,36 +2236,18 @@ export default function BookingForm() {
               {step === 2 && (
                 <motion.div
                   key="step2"
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  transition={{ duration: 0.3, ease: "easeInOut" }}
+                  {...STEP_MOTION}
                   className="max-w-4xl mx-auto bg-surface-card border border-line-input rounded-2xl p-8 shadow-[0_0_25px_rgba(14,165,233,0.15)]"
                 >
                   <BookingStepTracker step={2} />
-                  <HoldBanner
-                    active={hasActiveHold}
-                    countdownMs={holdCountdownMs}
-                    isPaymentPending={isPaymentPendingHold}
-                    localTimeLabel={holdLocalTimeLabel}
-                    onRelease={() => releaseHold(true)}
-                    className="mb-6"
-                  />
+                  <HoldBanner {...holdBannerProps} className="mb-6" />
 
                   <div className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl border border-line-input bg-surface-input px-4 py-3 text-left">
                     <div>
-                      <p className="font-semibold text-info-text">
-                        {selectedPackage.title}
-                      </p>
-                      <p className="text-xs text-ink-muted">
-                        {reviewDateTimeLabel ||
-                          holdLocalTimeLabel ||
-                          "Choose a slot"}
-                      </p>
+                      <p className="font-semibold text-info-text">{selectedPackage.title}</p>
+                      <p className="text-xs text-ink-muted">{reviewDateTimeLabel || holdLocalTimeLabel || "Choose a slot"}</p>
                     </div>
-                    <p className="text-lg font-bold text-accent">
-                      {selectedPackage.price}
-                    </p>
+                    <p className="text-lg font-bold text-accent">{selectedPackage.price}</p>
                   </div>
 
                   <form
@@ -2812,66 +2259,39 @@ export default function BookingForm() {
                       handleReviewBeforePayment();
                     }}
                   >
-                    {errorStep2 && (
-                      <p id="booking-details-error" role="alert" className="text-sm text-danger-text">{errorStep2}</p>
-                    )}
-                    <label htmlFor="booking-discord" className="sr-only">Discord username</label>
-                    <input
-                      id="booking-discord"
-                      name="discord"
-                      ref={detailInputRef("discord")}
-                      aria-invalid={detailMissing("discord") ? "true" : undefined}
-                      aria-describedby={detailMissing("discord") ? "booking-details-error" : undefined}
-                      placeholder="Discord (e.g. Servi#1234 or @Servi)"
-                      onChange={handleChange}
-                      value={form.discord}
-                      className={detailFieldClass("discord")}
-                    />
-                    <label htmlFor="booking-email" className="sr-only">Booking email</label>
-                    <input
-                      id="booking-email"
-                      name="email"
-                      ref={detailInputRef("email")}
-                      aria-invalid={emailError || detailMissing("email") ? "true" : undefined}
-                      aria-describedby={emailError ? "booking-email-error" : detailMissing("email") ? "booking-details-error" : undefined}
-                      type="email"
-                      placeholder="Email"
-                      onChange={(event) => {
-                        handleChange(event);
-                        if (isValidEmail(event.target.value.trim())) setEmailError("");
-                      }}
-                      value={form.email}
-                      className={detailFieldClass("email")}
-                    />
-                    {emailError && (
-                      <p id="booking-email-error" className="text-sm text-danger-text">
-                        {emailError}
-                      </p>
-                    )}
-                    <label htmlFor="booking-specs" className="sr-only">PC specifications</label>
-                    <input
-                      id="booking-specs"
-                      name="specs"
-                      ref={detailInputRef("specs")}
-                      aria-invalid={detailMissing("specs") ? "true" : undefined}
-                      aria-describedby={detailMissing("specs") ? "booking-details-error" : undefined}
-                      placeholder="PC Specs"
-                      onChange={handleChange}
-                      value={form.specs}
-                      className={detailFieldClass("specs")}
-                    />
-                    <label htmlFor="booking-mainGame" className="sr-only">Main game or application</label>
-                    <input
-                      id="booking-mainGame"
-                      name="mainGame"
-                      ref={detailInputRef("mainGame")}
-                      aria-invalid={detailMissing("mainGame") ? "true" : undefined}
-                      aria-describedby={detailMissing("mainGame") ? "booking-details-error" : undefined}
-                      placeholder="Main use case (Game/Apps)"
-                      onChange={handleChange}
-                      value={form.mainGame}
-                      className={detailFieldClass("mainGame")}
-                    />
+                    {errorStep2 && <p id="booking-details-error" role="alert" className="text-sm text-danger-text">{errorStep2}</p>}
+                    {DETAIL_FIELDS.map(({ name, label, placeholder, type }) => {
+                      const isEmail = name === "email";
+                      const missing = detailMissing(name);
+                      const describedBy = isEmail && emailError
+                        ? "booking-email-error"
+                        : missing
+                          ? "booking-details-error"
+                          : undefined;
+                      return (
+                        <React.Fragment key={name}>
+                          <label htmlFor={`booking-${name}`} className="sr-only">{label}</label>
+                          <input
+                            id={`booking-${name}`}
+                            name={name}
+                            type={type}
+                            ref={detailInputRef(name)}
+                            aria-invalid={(isEmail && emailError) || missing ? "true" : undefined}
+                            aria-describedby={describedBy}
+                            placeholder={placeholder}
+                            onChange={(event) => {
+                              handleChange(event);
+                              if (isEmail && isValidEmail(event.target.value.trim())) setEmailError("");
+                            }}
+                            value={form[name]}
+                            className={detailFieldClass(name)}
+                          />
+                          {isEmail && emailError && (
+                            <p id="booking-email-error" className="text-sm text-danger-text">{emailError}</p>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
                     <label htmlFor="booking-notes" className="sr-only">Extra booking requirements (optional)</label>
                     <textarea
                       id="booking-notes"
@@ -2919,32 +2339,20 @@ export default function BookingForm() {
               {step === 3 && (
                 <motion.div
                   key="step3"
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  transition={{ duration: 0.3, ease: "easeInOut" }}
+                  {...STEP_MOTION}
                   className="max-w-3xl mx-auto bg-surface-card border border-line-input rounded-2xl p-8 shadow-[0_0_25px_rgba(14,165,233,0.15)]"
                 >
                   <BookingStepTracker step={3} />
-                  <HoldBanner
-                    active={hasActiveHold}
-                    countdownMs={holdCountdownMs}
-                    isPaymentPending={isPaymentPendingHold}
-                    localTimeLabel={holdLocalTimeLabel}
-                    onRelease={() => releaseHold(true)}
-                    className="mb-6"
-                  />
+                  <HoldBanner {...holdBannerProps} className="mb-6" />
 
                   <div className="rounded-xl border border-line-input bg-surface-card p-5">
                     <div className="flex items-center justify-between gap-4 border-b border-line-input pb-4">
-                      <h3 className="text-lg font-semibold text-info-text">
-                        Review your booking
-                      </h3>
+                      <h3 className="text-lg font-semibold text-info-text">Review your booking</h3>
                       {!isPaymentPendingHold && (
                         <button
                           type="button"
                           disabled={validatingCode}
-                          onClick={() => { if (validatingCode) return; setStep(2); }}
+                          onClick={() => { if (!validatingCode) setStep(2); }}
                           className="text-xs font-semibold text-accent underline underline-offset-2 transition hover:text-info-text disabled:cursor-wait disabled:opacity-60"
                         >
                           Edit details
@@ -2952,29 +2360,21 @@ export default function BookingForm() {
                       )}
                     </div>
                     <dl className="divide-y divide-line-input text-left text-sm">
-                      <div className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr]">
-                        <dt className="text-ink-muted">Package</dt>
-                        <dd className="font-semibold text-ink sm:text-right">
-                          {selectedPackage.title}
-                        </dd>
-                      </div>
-                      <div className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr]">
-                        <dt className="text-ink-muted">Warranty</dt>
-                        <dd className="break-words text-ink sm:text-right">
-                          {warrantyCallout.title}
-                        </dd>
-                      </div>
+                      {reviewRows.slice(0, 2).map(([label, value, ddClass]) => (
+                        <div key={label} className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr]">
+                          <dt className="text-ink-muted">{label}</dt>
+                          <dd className={ddClass}>{value}</dd>
+                        </div>
+                      ))}
                       <div className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr_auto] sm:items-center">
                         <dt className="text-ink-muted">Date &amp; time</dt>
-                        <dd className="font-semibold text-ink sm:text-right">
-                          {reviewDateTimeLabel || "Not selected"}
-                        </dd>
+                        <dd className="font-semibold text-ink sm:text-right">{reviewDateTimeLabel || "Not selected"}</dd>
                         {!isPaymentPendingHold && (
                           <dd className="flex justify-self-start sm:justify-self-end">
                             <button
                               type="button"
                               disabled={validatingCode}
-                              onClick={() => { if (validatingCode) return; setStep(1); }}
+                              onClick={() => { if (!validatingCode) setStep(1); }}
                               className="text-xs font-semibold text-accent underline underline-offset-2 transition hover:text-info-text disabled:cursor-wait disabled:opacity-60"
                             >
                               Edit
@@ -2982,54 +2382,23 @@ export default function BookingForm() {
                           </dd>
                         )}
                       </div>
-                      <div className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr]">
-                        <dt className="text-ink-muted">Discord</dt>
-                        <dd className="break-words text-ink sm:text-right">
-                          {form.discord}
-                        </dd>
-                      </div>
-                      <div className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr]">
-                        <dt className="text-ink-muted">Email</dt>
-                        <dd className="break-words text-ink sm:text-right">
-                          {form.email}
-                        </dd>
-                      </div>
-                      <div className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr]">
-                        <dt className="text-ink-muted">PC specs</dt>
-                        <dd className="whitespace-pre-wrap break-words text-ink sm:text-right">
-                          {form.specs}
-                        </dd>
-                      </div>
-                      <div className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr]">
-                        <dt className="text-ink-muted">Main game/app</dt>
-                        <dd className="break-words text-ink sm:text-right">
-                          {form.mainGame}
-                        </dd>
-                      </div>
-                      {form.notes.trim() && (
-                        <div className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr]">
-                          <dt className="text-ink-muted">Extra requirements</dt>
-                          <dd className="whitespace-pre-wrap break-words text-ink sm:text-right">
-                            {form.notes}
-                          </dd>
+                      {reviewRows.slice(2).map(([label, value, ddClass]) => (
+                        <div key={label} className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr]">
+                          <dt className="text-ink-muted">{label}</dt>
+                          <dd className={ddClass}>{value}</dd>
                         </div>
-                      )}
-                      {appliedReferral && (
-                        <div className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr] sm:items-center">
-                          <dt className="text-ink-muted">Referral</dt>
+                      ))}
+                      {appliedDiscounts.map(({ label, kind, code, amount, onRemove }) => (
+                        <div key={kind} className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr] sm:items-center">
+                          <dt className="text-ink-muted">{label}</dt>
                           <dd className="flex flex-wrap items-center gap-2 font-semibold text-ink sm:justify-end sm:text-right">
-                            <span>
-                              {appliedReferral.code} · −
-                              {formatReviewMoney(
-                                reviewDiscounts.referralDiscountAmount
-                              )}
-                            </span>
+                            <span>{code} · −{formatReviewMoney(amount)}</span>
                             {!isPaymentPendingHold && (
                               <button
                                 type="button"
-                                onClick={removeAppliedReferral}
+                                onClick={onRemove}
                                 disabled={validatingCode}
-                                aria-label={`Remove referral code ${appliedReferral.code}`}
+                                aria-label={`Remove ${kind} code ${code}`}
                                 className="text-sm font-semibold text-ink-muted transition hover:text-danger-text disabled:cursor-wait disabled:opacity-60"
                               >
                                 ×
@@ -3037,42 +2406,15 @@ export default function BookingForm() {
                             )}
                           </dd>
                         </div>
-                      )}
-                      {appliedCoupon && (
-                        <div className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr] sm:items-center">
-                          <dt className="text-ink-muted">Coupon</dt>
-                          <dd className="flex flex-wrap items-center gap-2 font-semibold text-ink sm:justify-end sm:text-right">
-                            <span>
-                              {appliedCoupon.code} · −
-                              {formatReviewMoney(reviewDiscounts.couponDiscountAmount)}
-                            </span>
-                            {!isPaymentPendingHold && (
-                              <button
-                                type="button"
-                                onClick={removeAppliedCoupon}
-                                disabled={validatingCode}
-                                aria-label={`Remove coupon code ${appliedCoupon.code}`}
-                                className="text-sm font-semibold text-ink-muted transition hover:text-danger-text disabled:cursor-wait disabled:opacity-60"
-                              >
-                                ×
-                              </button>
-                            )}
-                          </dd>
-                        </div>
-                      )}
+                      ))}
                       {!isPaymentPendingHold && (
                         <div className="py-3">
-                          <dt className="sr-only">
-                            Referral or coupon code
-                          </dt>
+                          <dt className="sr-only">Referral or coupon code</dt>
                           <dd>
                             {!codeEntryOpen ? (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setCodeEntryOpen(true);
-                                  setCodeError("");
-                                }}
+                                onClick={() => { setCodeEntryOpen(true); setCodeError(""); }}
                                 className="text-xs font-semibold text-accent underline underline-offset-2 transition hover:text-info-text"
                               >
                                 Have a referral or coupon code?
@@ -3080,12 +2422,7 @@ export default function BookingForm() {
                             ) : (
                               <form onSubmit={handleCodeSubmit}>
                                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                                  <label
-                                    htmlFor="booking-review-code"
-                                    className="sr-only"
-                                  >
-                                    Referral or coupon code
-                                  </label>
+                                  <label htmlFor="booking-review-code" className="sr-only">Referral or coupon code</label>
                                   <input
                                     id="booking-review-code"
                                     value={codeInput}
@@ -3093,35 +2430,23 @@ export default function BookingForm() {
                                       setCodeInput(event.target.value);
                                       if (codeError) setCodeError("");
                                     }}
-                                    disabled={
-                                      validatingCode || !!restoredCodeCandidates
-                                    }
+                                    disabled={validatingCode || Boolean(restoredCodeCandidates)}
                                     aria-invalid={codeError ? "true" : "false"}
-                                    aria-describedby={
-                                      codeError
-                                        ? "booking-review-code-error"
-                                        : undefined
-                                    }
+                                    aria-describedby={codeError ? "booking-review-code-error" : undefined}
                                     autoFocus
                                     placeholder="Enter code"
                                     className="min-w-0 flex-1 rounded-lg border border-line-input bg-surface-input p-3 text-sm outline-none transition focus:border-info-border disabled:cursor-wait disabled:opacity-60"
                                   />
                                   <button
                                     type="submit"
-                                    disabled={
-                                      validatingCode || !!restoredCodeCandidates
-                                    }
+                                    disabled={validatingCode || Boolean(restoredCodeCandidates)}
                                     className="rounded-lg border border-line-input bg-surface-input px-4 py-3 text-sm font-semibold text-ink transition hover:bg-surface-hover disabled:cursor-wait disabled:opacity-60"
                                   >
                                     {validatingCode ? "Checking..." : "Apply"}
                                   </button>
                                 </div>
                                 {codeError && (
-                                  <p
-                                    id="booking-review-code-error"
-                                    role="alert"
-                                    className="mt-2 text-sm text-danger-text"
-                                  >
+                                  <p id="booking-review-code-error" role="alert" className="mt-2 text-sm text-danger-text">
                                     {codeError}
                                   </p>
                                 )}
@@ -3157,33 +2482,31 @@ export default function BookingForm() {
                             </button>
                           </>
                         ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={releasePaymentSession}
-                            disabled={releasingPayment}
-                            className="w-full min-w-0 rounded-lg border border-danger-border bg-danger-soft py-3 font-semibold text-danger-text transition hover:bg-surface-hover disabled:cursor-wait disabled:opacity-60"
-                          >
-                            {releasingPayment
-                              ? "Checking payment..."
-                              : "Release payment"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={returnToPayment}
-                            className="ri-booking-primary glow-button inline-flex w-full min-w-0 items-center justify-center gap-2 rounded-lg py-3 font-semibold transition"
-                          >
-                            Return to payment
-                            <GlowLines />
-                          </button>
-                        </>
+                          <>
+                            <button
+                              type="button"
+                              onClick={releasePaymentSession}
+                              disabled={releasingPayment}
+                              className="w-full min-w-0 rounded-lg border border-danger-border bg-danger-soft py-3 font-semibold text-danger-text transition hover:bg-surface-hover disabled:cursor-wait disabled:opacity-60"
+                            >
+                              {releasingPayment ? "Checking payment..." : "Release payment"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={returnToPayment}
+                              className="ri-booking-primary glow-button inline-flex w-full min-w-0 items-center justify-center gap-2 rounded-lg py-3 font-semibold transition"
+                            >
+                              Return to payment
+                              <GlowLines />
+                            </button>
+                          </>
                         )
                       ) : (
                         <>
                           <button
                             type="button"
                             disabled={validatingCode}
-                            onClick={() => { if (validatingCode) return; setStep(2); }}
+                            onClick={() => { if (!validatingCode) setStep(2); }}
                             className="w-full min-w-0 bg-surface-input hover:bg-surface-hover py-3 rounded-lg font-semibold transition disabled:cursor-wait disabled:opacity-60"
                           >
                             Back
@@ -3191,20 +2514,16 @@ export default function BookingForm() {
                           <button
                             type="button"
                             onClick={handlePay}
-                            disabled={
-                              validatingCode || !!restoredCodeCandidates
-                            }
+                            disabled={validatingCode || Boolean(restoredCodeCandidates)}
                             className={`ri-booking-primary glow-button inline-flex w-full min-w-0 items-center justify-center gap-2 rounded-lg py-3 font-semibold transition ${
-                              loading || validatingCode || restoredCodeCandidates
-                                ? "cursor-wait opacity-60"
-                                : ""
+                              loading || validatingCode || restoredCodeCandidates ? "cursor-wait opacity-60" : ""
                             }`}
                           >
                             {loading
                               ? "Preparing payment..."
                               : validatingCode || restoredCodeCandidates
-                              ? "Checking code..."
-                              : "Continue to payment"}
+                                ? "Checking code..."
+                                : "Continue to payment"}
                             <GlowLines />
                           </button>
                         </>
@@ -3215,14 +2534,8 @@ export default function BookingForm() {
                         No charge until you confirm on the payment page.
                       </p>
                     )}
-                    {paymentReleaseStatus && (
-                      <p className="mt-3 text-sm text-success-text">
-                        {paymentReleaseStatus}
-                      </p>
-                    )}
-                    {errorStep2 && (
-                      <p role="alert" className="mt-3 text-sm text-danger-text">{errorStep2}</p>
-                    )}
+                    {paymentReleaseStatus && <p className="mt-3 text-sm text-success-text">{paymentReleaseStatus}</p>}
+                    {errorStep2 && <p role="alert" className="mt-3 text-sm text-danger-text">{errorStep2}</p>}
                   </div>
                 </motion.div>
               )}
@@ -3235,10 +2548,8 @@ export default function BookingForm() {
           <AnimatePresence>
             {showVertexModal && (
               <motion.div
-                className={`ri-booking fixed inset-0 z-[100] ${
-                  modalMode === "view" ? "bg-transparent" : "bg-black/60"
-                } backdrop-blur-lg flex items-center justify-center px-4`}
-                variants={overlayVariants}
+                className={`ri-booking fixed inset-0 z-[100] ${modalMode === "view" ? "bg-transparent" : "bg-black/60"} backdrop-blur-lg flex items-center justify-center px-4`}
+                variants={OVERLAY_VARIANTS}
                 initial="hidden"
                 animate="visible"
                 exit="exit"
@@ -3253,7 +2564,7 @@ export default function BookingForm() {
                   aria-modal="true"
                   aria-labelledby="booking-plan-title"
                   tabIndex={-1}
-                  variants={modalContainerVariants}
+                  variants={MODAL_CONTAINER_VARIANTS}
                   // Inherit initial/animate from the parent.
                   className="booking-plan-dialog relative w-full max-w-md bg-panel border border-info-border rounded-2xl shadow-glow-strong p-6 text-center transition-all duration-500 ease-in-out hover:shadow-glow-strong"
                   onClick={(e) => e.stopPropagation()}
@@ -3261,117 +2572,73 @@ export default function BookingForm() {
                   <motion.button
                     aria-label="Close"
                     ref={planCloseRef}
-                    variants={itemVariants}
+                    variants={ITEM_VARIANTS}
                     className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-lg text-info-text hover:text-white transition text-2xl z-10"
                     onClick={closePlan}
                   >
                     ×
                   </motion.button>
 
-                  <motion.div variants={itemVariants}>
+                  <motion.div variants={ITEM_VARIANTS}>
                     <div className="inline-flex items-center px-4 py-1.5 rounded-full text-xs font-semibold text-accent-contrast bg-info shadow-info-soft mb-4">
-                      {displayPackage?.tag ||
-                        "For All Budget, Mid-Ranged and High End PCs"}
+                      {displayPackage?.tag || "For All Budget, Mid-Ranged and High End PCs"}
                     </div>
                   </motion.div>
 
-                  <motion.h3
-                    id="booking-plan-title"
-                    variants={itemVariants}
-                    className="text-2xl font-bold text-info-text"
-                  >
+                  <motion.h3 id="booking-plan-title" variants={ITEM_VARIANTS} className="text-2xl font-bold text-info-text">
                     {displayPackage.title}
                   </motion.h3>
 
-                  <motion.div
-                    variants={itemVariants}
-                    className="mt-2"
-                  >
-                    <PriceDisplay
-                      pkg={displayPackage}
-                      size="modal"
-                    />
+                  <motion.div variants={ITEM_VARIANTS} className="mt-2">
+                    <PriceDisplay pkg={displayPackage} size="modal" />
                   </motion.div>
 
                   <motion.ul className="mx-auto mt-4 w-fit max-w-full space-y-2 text-left text-sm text-info-text">
                     {displayFeatureItems.map((item, i) => (
                       <motion.li
                         key={`${item.included ? "on" : "off"}-${item.label}-${i}`}
-                        variants={itemVariants}
-                        className={`flex items-start gap-2 ${
-                          item.included ? "" : "opacity-40"
-                        }`}
-                        aria-label={`${item.label}: ${
-                          item.included ? "included" : "not included"
-                        }`}
+                        variants={ITEM_VARIANTS}
+                        className={`flex items-start gap-2 ${item.included ? "" : "opacity-40"}`}
+                        aria-label={`${item.label}: ${item.included ? "included" : "not included"}`}
                       >
                         <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center text-accent" aria-hidden="true">
                           {item.included ? "\u2713" : "\u25CB"}
                         </span>
-                        <span className="min-w-0 flex-1">
-                          {renderFeatureWithUpgradeLink(item.label)}
-                        </span>
+                        <span className="min-w-0 flex-1">{renderFeatureWithUpgradeLink(item.label)}</span>
                       </motion.li>
                     ))}
                   </motion.ul>
 
                   {modalMode !== "view" && (
-                    <motion.div variants={itemVariants}>
+                    <motion.div variants={ITEM_VARIANTS}>
                       <button
                         type="button"
                         onClick={() => {
                           if (lockingSlot) return;
-                          document.body.classList.remove("is-modal-blur");
-                          setShowVertexModal(false);
+                          closePlan();
                           setErrorStep2("");
                           setPreventHoldAutoload(true);
                           setStep(1);
                           setSelectedDate(null);
                           setSelectedSlot(null);
+                          const nextPackage = {
+                            title: displayPackage.title,
+                            price: displayPackage.price,
+                            tag: displayPackage?.tag || "",
+                          };
                           try {
-                            const nextPackage = {
-                              title:
-                                displayPackage.title,
-                              price:
-                                displayPackage.price,
-                              tag: displayPackage?.tag || "",
-                            };
-                            persistDraft({
-                              form: { ...form },
-                              selectedPackage: nextPackage,
-                            });
+                            persistDraft({ form: { ...form }, selectedPackage: nextPackage });
                             persistBookingPackageSelection(nextPackage);
                           } catch {
                             console.error("Failed to store booking form draft");
                           }
-                          navigate(
-                            bookingPackagePath(displayPackage.title),
-                            location.state?.backgroundLocation
-                              ? {
-                                  state: {
-                                    backgroundLocation:
-                                      location.state.backgroundLocation,
-                                    bookingPackage: {
-                                      title:
-                                        displayPackage.title,
-                                      price:
-                                        displayPackage.price,
-                                      tag: displayPackage?.tag || "",
-                                    },
-                                  },
-                                }
-                              : {
-                                  state: {
-                                    bookingPackage: {
-                                      title:
-                                        displayPackage.title,
-                                      price:
-                                        displayPackage.price,
-                                      tag: displayPackage?.tag || "",
-                                    },
-                                  },
-                                }
-                          );
+                          const backgroundLocation = location.state?.backgroundLocation;
+                          navigate(bookingPackagePath(displayPackage.title), {
+                            state: {
+                              ...(backgroundLocation ? { backgroundLocation } : {}),
+                              bookingPackage: nextPackage,
+                            },
+                          });
                         }}
                         disabled={lockingSlot}
                         className="ri-booking-primary glow-button w-full mt-6 py-3 rounded-lg font-semibold text-white shadow-[0_0_20px_rgba(56,189,248,0.4)] inline-flex items-center justify-center gap-2 opacity-90 hover:opacity-100 disabled:cursor-wait disabled:opacity-60"

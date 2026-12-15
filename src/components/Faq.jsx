@@ -1,21 +1,13 @@
-import React, { useEffect, useMemo, useState, useRef, useLayoutEffect } from "react";
-import { reportRequestError } from "../lib/clientRequest";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown } from "lucide-react";
 import { useLocation } from "react-router-dom";
+import { reportRequestError } from "../lib/clientRequest";
 import homeCopy from "../lib/homeCopy";
 import packageContent from "../lib/packageContent";
 import { fetchHomeSectionData, HOME_SECTION_DATA_KEYS } from "../lib/homeSectionData";
 import { alignToHashTarget, getCssHeaderOffsetPx } from "../lib/scrollCoordinator";
 import { scrollWindowTo } from "../lib/scrollWindowTo";
-
-
-const slugify = (text = "") =>
-  text
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "") || "faq-item";
 
 const UPGRADE_HASH = "upgrade-path";
 const TRUST_HASH = "trust";
@@ -31,64 +23,40 @@ const UPGRADE_PATTERNS = [
   /rexocd/i,
   /re[- ]?xoc/i,
 ];
-
-const isUpgradeQuestion = (question = "", answer = "") => {
-  const target = `${question} ${answer}`;
-  return UPGRADE_PATTERNS.some((re) => re.test(target));
-};
-
-const getQuestionId = (question = "", answer = "") => {
-  if (question.toLowerCase().includes("how can i trust")) return TRUST_HASH;
-  if (isUpgradeQuestion(question, answer)) return UPGRADE_HASH;
-  return slugify(question);
-};
-
-function useElementSize() {
-  const ref = useRef(null);
-  const [size, setSize] = useState({ width: 0, height: 0 });
-
-  useLayoutEffect(() => {
-    if (!ref.current) return;
-
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        setSize({
-          width: entry.contentRect.width,
-          height: entry.contentRect.height,
-        });
-      }
-    });
-
-    observer.observe(ref.current);
-    return () => observer.disconnect();
-  }, []);
-
-  return [ref, size];
-}
-
-const variants = {
-  enter: (direction) => ({
-    x: direction > 0 ? 30 : -30,
-    opacity: 0,
-    filter: "blur(4px)",
-  }),
-  center: {
-    zIndex: 1,
-    x: 0,
-    opacity: 1,
-    filter: "blur(0px)",
-  },
-  exit: (direction) => ({
-    zIndex: 0,
-    x: direction < 0 ? 30 : -30,
-    opacity: 0,
-    filter: "blur(4px)",
-  }),
-};
-
 const FAQ_ANSWER_CLASS = "pb-5 pr-10 text-[15px] leading-relaxed text-ink-secondary sm:text-base";
 const FAQ_PAGE_LAYOUT_CLASS = "lg:grid lg:grid-cols-[22rem_minmax(0,1fr)] lg:items-start lg:gap-x-16";
 const FAQ_PAGE_QUESTIONS_CLASS = "lg:col-start-2 lg:row-start-1 lg:mt-0 lg:max-w-none";
+const PAGE_BTN_CLASS =
+  "w-24 sm:w-28 shrink-0 rounded-full border border-line-input bg-surface-card px-3 sm:px-4 py-2 font-semibold text-ink text-center transition hover:border-line-accent disabled:opacity-40 disabled:cursor-not-allowed active:scale-95";
+
+const variants = {
+  enter: (direction) => ({ x: direction > 0 ? 30 : -30, opacity: 0, filter: "blur(4px)" }),
+  center: { zIndex: 1, x: 0, opacity: 1, filter: "blur(0px)" },
+  exit: (direction) => ({ zIndex: 0, x: direction < 0 ? 30 : -30, opacity: 0, filter: "blur(4px)" }),
+};
+
+const slugify = (text = "") =>
+  text.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "faq-item";
+
+const getQuestionId = (question = "", answer = "") => {
+  if (question.toLowerCase().includes("how can i trust")) return TRUST_HASH;
+  if (UPGRADE_PATTERNS.some((re) => re.test(`${question} ${answer}`))) return UPGRADE_HASH;
+  return slugify(question);
+};
+
+function useElementHeight() {
+  const ref = useRef(null);
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => {
+    if (!ref.current) return undefined;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) setHeight(entry.contentRect.height);
+    });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, height];
+}
 
 export default function FaqSection({
   compact = false,
@@ -99,30 +67,20 @@ export default function FaqSection({
 }) {
   const Heading = headingTag;
   const location = useLocation();
-  const [activeHash, setActiveHash] = useState(() =>
-    (location.hash || "").replace(/^#/, "")
-  );
+  const [activeHash, setActiveHash] = useState(() => (location.hash || "").replace(/^#/, ""));
   const [faqCopy, setFaqCopy] = useState(() => initialFaqCopy);
   const [openQuestions, setOpenQuestions] = useState({});
   const [questions, setQuestions] = useState(() =>
-    initialQuestions !== null
-      ? Array.isArray(initialQuestions)
-        ? normalizeFaqQuestions(initialQuestions)
-        : []
-      : null
+    initialQuestions !== null ? (Array.isArray(initialQuestions) ? normalizeFaqQuestions(initialQuestions) : []) : null
   );
+  const [[page, direction], setPage] = useState([0, 0]);
+  const pendingPageScrollRef = useRef(null);
+  const [containerRef, height] = useElementHeight();
 
   useEffect(() => {
-    if (initialFaqCopy !== null) {
-      setFaqCopy(initialFaqCopy);
-    }
-
+    if (initialFaqCopy !== null) setFaqCopy(initialFaqCopy);
     if (initialQuestions !== null) {
-      setQuestions(
-        Array.isArray(initialQuestions)
-          ? normalizeFaqQuestions(initialQuestions)
-          : []
-      );
+      setQuestions(Array.isArray(initialQuestions) ? normalizeFaqQuestions(initialQuestions) : []);
     }
   }, [initialFaqCopy, initialQuestions]);
 
@@ -131,72 +89,44 @@ export default function FaqSection({
       setActiveHash((location.hash || "").replace(/^#/, ""));
       return undefined;
     }
-
     const syncHash = (event) => {
       pendingPageScrollRef.current = null;
-      const nextHash = String(
-        event?.detail?.hash || window.location.hash || location.hash || ""
-      ).replace(/^#/, "");
+      const nextHash = String(event?.detail?.hash || window.location.hash || location.hash || "").replace(/^#/, "");
       setActiveHash((prev) => (prev === nextHash ? prev : nextHash));
     };
-
     syncHash();
     window.addEventListener("hashchange", syncHash);
     window.addEventListener("roo:pending-section-target", syncHash);
-
     return () => {
       window.removeEventListener("hashchange", syncHash);
       window.removeEventListener("roo:pending-section-target", syncHash);
     };
   }, [location.hash]);
-  
-  const [[page, direction], setPage] = useState([0, 0]);
-  const pendingPageScrollRef = useRef(null);
-
-  const [containerRef, { height }] = useElementSize();
-
-  const toggleQuestion = (questionId) => {
-    setOpenQuestions((prev) => ({
-      ...prev,
-      [questionId]: !prev[questionId],
-    }));
-  };
 
   useEffect(() => {
     if (faqCopy !== null) return;
-    fetchHomeSectionData(HOME_SECTION_DATA_KEYS.faqSettings)
-      .then(setFaqCopy)
-      .catch(reportRequestError);
+    fetchHomeSectionData(HOME_SECTION_DATA_KEYS.faqSettings).then(setFaqCopy).catch(reportRequestError);
   }, [faqCopy]);
 
   useEffect(() => {
     if (questions !== null) return;
     fetchHomeSectionData(HOME_SECTION_DATA_KEYS.faqQuestions)
-      .then((res) =>
-        setQuestions(normalizeFaqQuestions(Array.isArray(res) ? res : []))
-      )
+      .then((res) => setQuestions(normalizeFaqQuestions(Array.isArray(res) ? res : [])))
       .catch(reportRequestError);
   }, [questions]);
 
   const flatQuestions = useMemo(
-    () =>
-      (questions || []).map((q, idx) => ({
-        ...q,
-        id: getQuestionId(q.question, q.answer),
-        key: String(idx),
-        index: idx,
-      })),
+    () => (questions || []).map((q, idx) => ({ ...q, id: getQuestionId(q.question, q.answer), key: String(idx), index: idx })),
     [questions]
   );
 
   const questionsPerPage = compact ? QUESTIONS_PER_PAGE : Math.max(flatQuestions.length, 1);
   const totalPages = Math.ceil(flatQuestions.length / questionsPerPage);
   const safePage = Math.min(Math.max(0, page), Math.max(0, totalPages - 1));
-
-  const pagedQuestions = useMemo(() => {
-    const start = safePage * questionsPerPage;
-    return flatQuestions.slice(start, start + questionsPerPage);
-  }, [flatQuestions, questionsPerPage, safePage]);
+  const pagedQuestions = useMemo(
+    () => flatQuestions.slice(safePage * questionsPerPage, (safePage + 1) * questionsPerPage),
+    [flatQuestions, questionsPerPage, safePage]
+  );
 
   const paginate = (newDirection) => {
     const newPage = safePage + newDirection;
@@ -214,60 +144,42 @@ export default function FaqSection({
     if (faq) scrollWindowTo(faq.getBoundingClientRect().top + window.scrollY - 96);
   };
 
-  const isLoading = questions === null;
-
   useEffect(() => {
-    if (!flatQuestions.length) return;
-    const hash = activeHash;
-    if (!hash) return;
-    if (hash === "faq") {
-      return;
+    if (!flatQuestions.length || !activeHash || activeHash === "faq") return undefined;
+    const questionIndex = flatQuestions.findIndex((q) => q.id === activeHash);
+    if (questionIndex < 0) return undefined;
+    const targetPage = Math.floor(questionIndex / questionsPerPage);
+    if (targetPage !== safePage) {
+      pendingPageScrollRef.current = null;
+      setPage([targetPage, targetPage > safePage ? 1 : -1]);
     }
-
-    const questionIndex = flatQuestions.findIndex((q) => q.id === hash);
-    if (questionIndex >= 0) {
-      const targetPage = Math.floor(questionIndex / questionsPerPage);
-      if (targetPage !== safePage) {
-        const dir = targetPage > safePage ? 1 : -1;
-        pendingPageScrollRef.current = null;
-        setPage([targetPage, dir]);
-      }
-      setOpenQuestions((prev) => ({ ...prev, [hash]: true }));
-      return alignToHashTarget({
-        hash: `#${hash}`,
-        behavior: "auto",
-        getOffsetPx: () => getCssHeaderOffsetPx(96),
-        stableFramesRequired: 4,
-        preAlignStableFramesRequired: 1,
-        minRuntimeMs: 180,
-        maxWaitMs: 5000,
-      });
-    }
+    setOpenQuestions((prev) => ({ ...prev, [activeHash]: true }));
+    return alignToHashTarget({
+      hash: `#${activeHash}`,
+      behavior: "auto",
+      getOffsetPx: () => getCssHeaderOffsetPx(96),
+      stableFramesRequired: 4,
+      preAlignStableFramesRequired: 1,
+      minRuntimeMs: 180,
+      maxWaitMs: 5000,
+    });
   }, [activeHash, flatQuestions, questionsPerPage, safePage]);
 
+  const isLoading = questions === null;
   const eyebrowText = faqCopy?.eyebrow || HOME_COPY.faqSettings.eyebrow;
   const headingText = faqCopy?.title || HOME_COPY.faqSettings.title;
   const subtitleText = faqCopy?.subtitle || HOME_COPY.faqSettings.subtitle;
-  const sectionPaddingClass = compact ? "pt-20 pb-10" : "page-top pb-24";
-  const sectionId = compact ? undefined : "faq";
 
   return (
-    <>
     <section
-      id={sectionId}
-      className={`relative z-10 scroll-mt-32 ${sectionPaddingClass} px-4 sm:px-6 text-ink`}
+      id={compact ? undefined : "faq"}
+      className={`relative z-10 scroll-mt-32 ${compact ? "pt-20 pb-10" : "page-top pb-24"} px-4 sm:px-6 text-ink`}
     >
       <div className={`relative max-w-6xl mx-auto ${compact ? "" : FAQ_PAGE_LAYOUT_CLASS}`}>
         <div className={compact ? "text-center" : "text-center lg:text-left"}>
-          <p className="text-sm font-semibold text-ink-secondary">
-            {eyebrowText}
-          </p>
-          <Heading className="ri-faq-heading section-title mt-3">
-            {headingText}
-          </Heading>
-          <p className="section-lede">
-            {subtitleText}
-          </p>
+          <p className="text-sm font-semibold text-ink-secondary">{eyebrowText}</p>
+          <Heading className="ri-faq-heading section-title mt-3">{headingText}</Heading>
+          <p className="section-lede">{subtitleText}</p>
         </div>
 
         <div className={`ri-faq-questions mx-auto mt-12 w-full max-w-3xl ${compact ? "" : FAQ_PAGE_QUESTIONS_CLASS}`}>
@@ -296,16 +208,12 @@ export default function FaqSection({
                   animate="center"
                   exit="exit"
                   onAnimationComplete={finishPageChange}
-                  transition={{
-                    x: { type: "spring", stiffness: 300, damping: 30 },
-                    opacity: { duration: 0.2 },
-                  }}
+                  transition={{ x: { type: "spring", stiffness: 300, damping: 30 }, opacity: { duration: 0.2 } }}
                   className="space-y-3 py-2" // py-2 prevents margin collapse issues
                 >
                   {pagedQuestions.map((q) => {
-                    const isAnswerOpen = openQuestions[q.id] || false;
+                    const isAnswerOpen = Boolean(openQuestions[q.id]);
                     const answerId = `${q.id}-answer`;
-
                     return (
                       <motion.div
                         layout="position"
@@ -315,14 +223,12 @@ export default function FaqSection({
                       >
                         <button
                           type="button"
-                          onClick={() => toggleQuestion(q.id)}
+                          onClick={() => setOpenQuestions((prev) => ({ ...prev, [q.id]: !prev[q.id] }))}
                           className="flex min-h-14 w-full items-center justify-between gap-4 py-4 text-left"
                           aria-expanded={isAnswerOpen}
                           aria-controls={answerId}
                         >
-                          <div className="flex-1 text-base font-semibold leading-snug text-ink sm:text-[17px]">
-                            {q.question}
-                          </div>
+                          <div className="flex-1 text-base font-semibold leading-snug text-ink sm:text-[17px]">{q.question}</div>
                           <motion.span
                             animate={{ rotate: isAnswerOpen ? 180 : 0 }}
                             transition={{ duration: 0.2 }}
@@ -343,26 +249,18 @@ export default function FaqSection({
                                 transition={{ duration: 0.3, ease: "easeOut" }}
                                 className="overflow-hidden"
                               >
-                                <div className={FAQ_ANSWER_CLASS}>
-                                  {q.answer}
-                                </div>
+                                <div className={FAQ_ANSWER_CLASS}>{q.answer}</div>
                               </motion.div>
                             )}
                           </AnimatePresence>
-                          {!isAnswerOpen && (
-                            <div hidden className={FAQ_ANSWER_CLASS}>
-                              {q.answer}
-                            </div>
-                          )}
+                          {!isAnswerOpen && <div hidden className={FAQ_ANSWER_CLASS}>{q.answer}</div>}
                         </div>
                       </motion.div>
                     );
                   })}
 
                   {!isLoading && flatQuestions.length === 0 && (
-                    <div className="text-ink-secondary text-sm">
-                      No questions added yet.
-                    </div>
+                    <div className="text-ink-secondary text-sm">No questions added yet.</div>
                   )}
                 </motion.div>
               </AnimatePresence>
@@ -371,23 +269,13 @@ export default function FaqSection({
 
           {totalPages > 1 && (
             <div className="pt-6 flex items-center justify-center gap-2 sm:gap-3 text-sm text-ink-secondary">
-              <button
-                type="button"
-                onClick={() => paginate(-1)}
-                disabled={safePage <= 0}
-                className="w-24 sm:w-28 shrink-0 rounded-full border border-line-input bg-surface-card px-3 sm:px-4 py-2 font-semibold text-ink text-center transition hover:border-line-accent disabled:opacity-40 disabled:cursor-not-allowed active:scale-95"
-              >
+              <button type="button" onClick={() => paginate(-1)} disabled={safePage <= 0} className={PAGE_BTN_CLASS}>
                 Previous
               </button>
               <span className="min-w-[96px] sm:min-w-[110px] text-center text-ink-secondary font-medium">
                 Page {safePage + 1} of {totalPages}
               </span>
-              <button
-                type="button"
-                onClick={() => paginate(1)}
-                disabled={safePage >= totalPages - 1}
-                className="w-24 sm:w-28 shrink-0 rounded-full border border-line-input bg-surface-card px-3 sm:px-4 py-2 font-semibold text-ink text-center transition hover:border-line-accent disabled:opacity-40 disabled:cursor-not-allowed active:scale-95"
-              >
+              <button type="button" onClick={() => paginate(1)} disabled={safePage >= totalPages - 1} className={PAGE_BTN_CLASS}>
                 Next
               </button>
             </div>
@@ -395,6 +283,5 @@ export default function FaqSection({
         </div>
       </div>
     </section>
-    </>
   );
 }
