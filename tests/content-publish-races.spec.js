@@ -18,6 +18,82 @@ const waitFor = async (request, gate, params, timeout) => {
 
 const report = (name, result) => console.log(`CASE ${name} ${JSON.stringify(result)}`);
 
+test("a stalled review read recovers in the same packages rebuild", async ({ page, request, baseURL }) => {
+  const gate = createContentGate(request, baseURL);
+  const slow = gate.traced();
+  const pkg = await gate.document("tooling-package-0");
+  const price = "$381.42";
+  try {
+    await gate.rebuild(["/packages"]);
+    await gate.publish(pkg, { price });
+    await gate.clearRounds();
+    await slow.rules([{
+      rpc: "^roo_fetch_public_content_documents$", types: "(^|,)proReviewsCarousel(,|$)", action: "hold", times: 1,
+    }]);
+    const count = await writesFor(request, gate, "/packages");
+    const first = await read(request, "/packages", slow.headers);
+    expect(first).toMatchObject({ status: 200, cache: "STALE" });
+    expect(first.body).not.toContain(price);
+    await slow.waitForHold();
+    const written = await waitFor(request, gate, { kind: "write", key: "/packages", count: String(count + 1) }, 15000);
+    expect(written.ok()).toBe(true);
+    const rebuilt = await read(request, "/packages");
+    expect(rebuilt).toMatchObject({ status: 200, cache: "HIT", maxAge: 3600 });
+    expect(rebuilt.body).toContain(price);
+    const calls = await (await request.get(`${gate.control}/store-calls?trace=${slow.trace}&details=1`)).json();
+    const reads = (type) => calls.filter((call) => call.types.split(",").includes(type));
+    expect(reads("proReviewsCarousel")).toHaveLength(2);
+    expect(reads("package")).toHaveLength(1);
+    await page.goto("/packages");
+    expect(await page.locator('meta[name="description"]').getAttribute("content")).toContain(price);
+    const card = page.locator(".ri-package-card").filter({ hasText: price });
+    await card.locator(".ri-package-details-button").click();
+    await expect(page.getByRole("dialog").locator(".ri-price-current")).toHaveText(price);
+  } finally {
+    await gate.cleanup(
+      () => slow.close(),
+      () => gate.restore(pkg.document._id, pkg.document),
+      () => gate.rebuild(["/packages"]),
+      () => gate.clearRounds(),
+    );
+  }
+});
+
+test("a delayed final revision check cannot block a newer publish", async ({ request, baseURL }) => {
+  const gate = createContentGate(request, baseURL);
+  const slow = gate.traced();
+  const contact = await gate.document("tooling-contact");
+  const before = `Before ${randomUUID()}`;
+  const after = `After ${randomUUID()}`;
+  try {
+    await gate.rebuild(["/contact"]);
+    await gate.publish(contact, { subtitle: before });
+    await gate.clearRounds();
+    await slow.rules([{ rpc: "^roo_fetch_public_content_documents$", types: "^contact$", action: "hold", times: 1 }]);
+    const count = await writesFor(request, gate, "/contact");
+    expect(await read(request, "/contact", slow.headers)).toMatchObject({ status: 200, cache: "STALE" });
+    await slow.waitForHold();
+    await expect.poll(() => slow.keptAlive()).toContain("settled");
+    await slow.rules([{ rpc: "^roo_read_public_content_revision$", action: "hold", times: 1 }]);
+    await slow.release();
+    await slow.waitForHold();
+    await gate.publishElsewhere(await gate.document(contact.document._id), { subtitle: after });
+    const written = await waitFor(request, gate, { kind: "write", key: "/contact", count: String(count + 1) }, 15000);
+    expect(written.ok()).toBe(true);
+    const rebuilt = await read(request, "/contact");
+    expect(rebuilt).toMatchObject({ status: 200, cache: "HIT", maxAge: 3600 });
+    expect(rebuilt.body).toContain(after);
+    expect(rebuilt.body).not.toContain(before);
+  } finally {
+    await gate.cleanup(
+      () => slow.close(),
+      () => gate.restore(contact.document._id, contact.document),
+      () => gate.rebuild(["/contact"]),
+      () => gate.clearRounds(),
+    );
+  }
+});
+
 test("R1 a missing required singleton is never cached as fresh", async ({ request, baseURL }) => {
   const gate = createContentGate(request, baseURL);
   const hero = await gate.document("tooling-hero");

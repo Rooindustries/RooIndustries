@@ -152,6 +152,26 @@ test("/contact, /privacy, /terms and /meet-the-team keep their last content when
   }
 });
 
+test("an empty package catalogue cannot replace the last published offers", async ({ request, baseURL }) => {
+  const control = contentControl(request, baseURL);
+  const read = pageReader(request, []);
+  try {
+    await control({ missing: ["package"] });
+    await markPages(request);
+    const first = await read("/packages", "before revalidation");
+    expect(first.cache).toBe("STALE");
+    const cards = (body) => body.match(/class="ri-package-card /g) || [];
+    expect(cards(first.body).length).toBeGreaterThan(0);
+    await expect.poll(async () => (await read("/packages", "revalidating")).cache, { timeout: 20000 }).toBe("HIT");
+    const after = await read("/packages", "after revalidation");
+    expect(after.status).toBe(200);
+    expect(cards(after.body)).toHaveLength(cards(first.body).length);
+    expect(after.body).toContain("Performance Vertex Max");
+  } finally {
+    await control({ reset: true });
+  }
+});
+
 test("/faq publishes its own changes while unrelated home content is unavailable", async ({ request, baseURL }, testInfo) => {
   const control = contentControl(request, baseURL);
   const timeline = [];
