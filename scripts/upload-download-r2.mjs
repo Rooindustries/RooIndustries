@@ -35,6 +35,20 @@ const readUploadSecret = (env) => {
   return secret.length >= 32 && /^\S+$/.test(secret) ? secret : "";
 };
 
+const resolvePartBytes = (env) => {
+  if (env.NODE_ENV === "test") {
+    const raw = envValue.readOutsideEnvValue(env, "DOWNLOAD_R2_PART_BYTES");
+    if (raw) {
+      const value = /^\d+$/.test(raw) ? Number(raw) : NaN;
+      if (!Number.isSafeInteger(value) || value < 1024 || value > PART_BYTES) {
+        throw new OperatorError("Invalid DOWNLOAD_R2_PART_BYTES.");
+      }
+      return value;
+    }
+  }
+  return PART_BYTES;
+};
+
 const resolveWorkerEndpoint = (origin, env) => {
   if (env.NODE_ENV === "test") {
     const override = envValue.readOutsideEnvValue(env, "DOWNLOAD_R2_ENDPOINT");
@@ -211,8 +225,8 @@ const retry = async (send, signal) => {
   }
 };
 
-const uploadParts = async ({ client, file, artifact, key, uploadId, concurrency, signal }) => {
-  const partCount = Math.ceil(artifact.sizeBytes / PART_BYTES);
+const uploadParts = async ({ client, file, artifact, key, uploadId, concurrency, partBytes, signal }) => {
+  const partCount = Math.ceil(artifact.sizeBytes / partBytes);
   const uploadedParts = new Array(partCount);
   const hash = createHash("sha256");
   const handle = await open(file, "r");
@@ -229,8 +243,8 @@ const uploadParts = async ({ client, file, artifact, key, uploadId, concurrency,
     for (let index = 0; index < partCount; index++) {
       if (firstError) throw firstError;
       partsController.signal.throwIfAborted();
-      const offset = index * PART_BYTES;
-      const length = Math.min(PART_BYTES, artifact.sizeBytes - offset);
+      const offset = index * partBytes;
+      const length = Math.min(partBytes, artifact.sizeBytes - offset);
       const body = Buffer.allocUnsafe(length);
       let filled = 0;
       while (filled < length) {
@@ -444,6 +458,7 @@ const main = async () => {
         key: blobPath,
         uploadId,
         concurrency,
+        partBytes: resolvePartBytes(env),
         signal: controller.signal,
       });
       controller.signal.throwIfAborted();

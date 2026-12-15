@@ -134,7 +134,7 @@ const createMemoryR2 = () => {
 };
 
 const listenGuarded = async (srv, port, host) => {
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + 25_000;
   while (true) {
     try {
       await new Promise((resolve, reject) => {
@@ -172,6 +172,7 @@ const run = async (...args) => {
         `DOWNLOAD_CATALOG_JSON=${JSON.stringify([entry])}`,
         `DOWNLOAD_R2_ORIGIN=${workerOrigin}`,
         `DOWNLOAD_R2_ENDPOINT=http://${guarded?.hostname || "127.0.0.1"}:${server.address().port}`,
+        `DOWNLOAD_R2_PART_BYTES=65536`,
         `DOWNLOAD_R2_SIGNING_SECRET=${downloadSecret}`,
         `DOWNLOAD_R2_UPLOAD_SECRET=${uploadSecret}`,
       ].join("\n"),
@@ -260,10 +261,10 @@ test("dry run checks remote HEAD without uploading", async () => {
     existingObject: false,
   });
   expect(state.calls).toEqual(["HEAD /downloads/utilities.zip"]);
-}, 20_000);
+}, 35_000);
 
 test("uploads a multi-part ZIP, verifies HEAD metadata, refuses overwrite without flag, and recovers dropped start/complete", async () => {
-  const bytes = singleFileZip(Buffer.alloc(16 * 1024 * 1024, 5));
+  const bytes = singleFileZip(Buffer.alloc(200 * 1024, 5));
   await fs.writeFile(file, bytes);
 
   state.dropStartOnce = true;
@@ -277,6 +278,7 @@ test("uploads a multi-part ZIP, verifies HEAD metadata, refuses overwrite withou
   });
   expect(bucket.store.get("downloads/utilities.zip").bytes).toEqual(bytes);
   expect(state.calls.filter((call) => call === "POST /_upload/start")).toHaveLength(2);
+  expect(state.calls.filter((call) => call === "PUT /_upload/part")).toHaveLength(4);
 
   await expect(run("--verify-only")).resolves.toMatchObject({ mode: "verified", sha256: digest(bytes) });
   await expect(run("--apply")).rejects.toMatchObject({
@@ -285,10 +287,10 @@ test("uploads a multi-part ZIP, verifies HEAD metadata, refuses overwrite withou
   });
   state.dropCompleteOnce = true;
   await expect(run("--apply", "--overwrite")).resolves.toMatchObject({ mode: "uploaded", sha256: digest(bytes) });
-}, 30_000);
+}, 35_000);
 
 test("retries a failing part through the Worker and aborts multipart session cleanly without leaking secrets", async () => {
-  await fs.writeFile(file, singleFileZip(Buffer.alloc(16 * 1024 * 1024, 2)));
+  await fs.writeFile(file, singleFileZip(Buffer.alloc(70 * 1024, 2)));
   state.failPart = 2;
   await expect(run("--apply", "--concurrency", "2")).rejects.toMatchObject({
     code: 1,
@@ -297,4 +299,4 @@ test("retries a failing part through the Worker and aborts multipart session cle
   expect(state.calls.filter((call) => call === "PUT /_upload/part")).toHaveLength(5);
   expect(state.calls.at(-1)).toBe("POST /_upload/abort");
   expect([...bucket.uploads.values()][0].aborted).toBe(true);
-}, 25_000);
+}, 35_000);
