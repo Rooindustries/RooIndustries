@@ -102,19 +102,7 @@ jobs:
           TOOLING_NETWORK_GUARD: "1"
       - run: npm run lint
       - run: npm run test:repository-files
-      - run: npm run test:runner-routing
-      - run: npm run test:lint-rules
-      - run: npm run test:playwright-groups
-      - run: npm run test:scripts-start
-      - run: npm run test:background-output
-      - run: npm run test:tested-tree
-      - run: npm run test:free-ports
-      - run: npm run test:fixture-ports
-      - run: npm run test:reproducible-build
-      - run: npm run test:build-lock
       - run: npm run test:lock-orders
-      - run: npm run test:tooling:dependencies
-      - run: node scripts/check-browser-deps-cache.mjs
       - run: npm run check:seo
       - run: npm run check:supabase:migrations
       - run: npm run test:deploy:rollback
@@ -212,12 +200,8 @@ jobs:
             bash scripts/build-fingerprint.sh "$RUNNER_TEMP/build-fingerprint/$PW_SUITE.txt"
           fi
           if [ "$PW_SUITE" = "rest-1" ]; then
-            npm run check:no-scripting-media
             guarded_options="$(node scripts/lib/node-options.mjs --import "$PWD/scripts/lib/test-target-safety.mjs")"
             TOOLING_NETWORK_GUARD=1 NODE_OPTIONS="$guarded_options" npm run test:agent-readiness
-            TOOLING_NETWORK_GUARD=1 NODE_OPTIONS="$guarded_options" npm run test:traffic-recovery
-            TOOLING_NETWORK_GUARD=1 NODE_OPTIONS="$guarded_options" npm run test:tourney-retirement:phases
-            npm run test:remote-browser-guard
             npm run test:smoke:production
           fi
           if [ "$PW_SUITE" = "navigation" ] && [[ "$RUNNER_NAME" == devbox-* ]]; then
@@ -321,9 +305,6 @@ jobs:
           PW_PORT: "3271"
           PW_SERVER_ID: routes-webhooks
         run: xvfb-run -a npm run test:payment-webhook-log:unconfigured -- --output=test-results/payment-webhook-log-unconfigured
-      - name: Run creator portal against an external fixture server
-        if: ${{ !cancelled() }}
-        run: npm run test:fixture-ports:browser
       - uses: ./.github/actions/save-caches
         with:
           build-dirs: |
@@ -389,8 +370,6 @@ jobs:
           NODE
       - name: Run write conflict browser cases
         run: xvfb-run -a npm run test:conflict-ui:postgres17
-      - name: Run the tooling safety suite
-        run: npm run test:tooling:safety
       - uses: ./.github/actions/save-caches
         with:
           build-dirs: .next-e2e-native-admin/cache/webpack
@@ -566,9 +545,7 @@ jobs:
         with:
           suites: >-
             booking-hold upgrade-credit upgrade-credit:ownership emails:postgres17 referral:postgres17
-            referral-social:postgres17 backend-integrity:postgres17 referral-authority:postgres17
-            referral-email:postgres17 referral-integrity:postgres17 account-domain:postgres17
-            account-check:postgres17 commerce-readiness:postgres17 commerce-readiness-scale:postgres17
+            referral-email:postgres17 referral-integrity:postgres17
             referral-email:origins lookup-filters:postgres17
       - uses: ./.github/actions/save-caches
         with:

@@ -1,7 +1,6 @@
 const config = require("../../vercel.json");
 
 const COMMERCE_PATTERNS = [
-  "app/api/admin/commerce-readiness/route.js",
   "app/api/bookingAvailability/route.js",
   "app/api/holdSlot/route.js",
   "app/api/releaseHold/route.js",
