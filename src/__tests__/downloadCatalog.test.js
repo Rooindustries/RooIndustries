@@ -6,6 +6,7 @@ jest.mock("../server/safeErrorLog", () => ({
 
 const {
   getDownloadBySlug,
+  getPublicDownloadInfo,
   hasMatchingDownloadBasename,
   parseDownloadCatalog,
 } = require("../server/downloads/downloadCatalog");
@@ -22,6 +23,41 @@ const catalogEnv = (entry) => ({
 describe("download catalog normalization", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  const cloudFront = {
+    slug: "utilities",
+    storageBackend: "cloudfront",
+    storageBucket: "private-downloads",
+    storageRegion: "eu-west-1",
+    cdnOrigin: "https://downloads.rooindustries.com",
+    allowedPackageTitles: ["Eligible"],
+  };
+
+  test("isolates cached CloudFront entries and exposes only public fields", () => {
+    const env = catalogEnv(cloudFront);
+    const [entry] = parseDownloadCatalog(env);
+    expect(entry).toMatchObject(cloudFront);
+    entry.allowedPackageTitles.push("Other");
+    entry.storageBucket = "changed";
+    const next = getDownloadBySlug("utilities", env);
+    expect(next).toMatchObject(cloudFront);
+    next.allowedPackageTitles.length = 0;
+    expect(parseDownloadCatalog(env)[0]).toMatchObject(cloudFront);
+    expect(getPublicDownloadInfo(next)).toEqual({
+      slug: "utilities", fileName: "utilities.zip", title: next.title, description: next.description,
+    });
+    const changed = catalogEnv({ ...cloudFront, storageRegion: "us-west-2" });
+    expect(getDownloadBySlug("utilities", changed).storageRegion).toBe("us-west-2");
+  });
+
+  test.each([
+    { storageBucket: undefined }, { storageBucket: "bad..name" }, { storageBucket: "127.0.0.1" },
+    { storageRegion: "eu-1" }, { cdnOrigin: "http://edge.test" }, { cdnOrigin: "https://edge.test/path" },
+    { cdnOrigin: "https://me@edge.test" }, { cdnOrigin: "https://edge.test/#" },
+    { blobPath: "archive/%2e%2e/utilities.zip" },
+  ])("rejects invalid CloudFront catalog fields %j", (patch) => {
+    expect(getDownloadBySlug("utilities", catalogEnv({ ...cloudFront, ...patch }))).toBeNull();
   });
 
   test("keeps an exact catalog filename and Blob basename mapping", () => {

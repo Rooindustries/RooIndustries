@@ -9,6 +9,7 @@ import { installNetworkGuard, localOrigin, refuseEnvFiles, validateDistDir } fro
 import { lockBuildDirectory } from "./lib/build-lock.mjs";
 import { withNodeOption } from "./lib/node-options.mjs";
 import { createToolingContentFixture } from "../tests/fixtures/tooling-content.mjs";
+import { createDownloadFixture } from "../tests/fixtures/download-cloudfront.mjs";
 import { apiRouteSecrets } from "../tests/fixtures/api-routes.mjs";
 import { adoptHeldTcpPorts, nextTestKeepAliveTimeout, portFromEnv, releaseTcpPorts, reserveTcpPorts } from "./lib/free-tcp-port.mjs";
 import fixturePorts from "../tests/fixtures/fixture-ports.cjs";
@@ -43,6 +44,7 @@ if (monitoringStartup && (process.env.NEXT_PUBLIC_SENTRY_DSN !== "false" || proc
 const paddedSettings = process.env.TOOLING_PADDED_SETTINGS === "1";
 const outside = value => paddedSettings ? ` ${value}\\n ` : value;
 const clockFile = apiRoutes ? path.resolve(`${dist}-clock.json`) : undefined;
+const downloads = apiRoutes ? createDownloadFixture() : null;
 if (clockFile) fs.writeFileSync(clockFile, "null");
 const env = withNodeOption({
   PATH: process.env.PATH,
@@ -65,6 +67,7 @@ const env = withNodeOption({
   SALES_PREVIEW_READ_ONLY: apiRoutes ? "0" : "1",
   ...(apiRoutes ? {
     ...apiRouteSecrets,
+    ...downloads.env,
     CRON_SECRET: "fixture-only-tooling-cron-secret",
     RESEND_API_KEY: "fixture-only-referral-email-key",
     RESEND_BASE_URL: contentURL,
@@ -81,7 +84,13 @@ const env = withNodeOption({
   TOOLING_NETWORK_GUARD: "1",
   NEXT_CACHE_HANDLER_PATH: fileURLToPath(new URL("../tests/fixtures/stale-mark-cache-handler.cjs", import.meta.url)),
   ...(clockFile ? { TOOLING_CLOCK_FILE: clockFile } : {}),
-}, "--import", fileURLToPath(new URL("./lib/test-target-safety.mjs", import.meta.url)), fileURLToPath(new URL("../tests/fixtures/page-marks.mjs", import.meta.url)), ...(apiRoutes ? [fileURLToPath(new URL("../tests/fixtures/server-clock.mjs", import.meta.url))] : []));
+}, "--import",
+  fileURLToPath(new URL("./lib/test-target-safety.mjs", import.meta.url)),
+  fileURLToPath(new URL("../tests/fixtures/page-marks.mjs", import.meta.url)),
+  ...(apiRoutes ? [
+    fileURLToPath(new URL("../tests/fixtures/download-cloudfront.mjs", import.meta.url)),
+    fileURLToPath(new URL("../tests/fixtures/server-clock.mjs", import.meta.url)),
+  ] : []));
 if (monitoringStartup) Object.assign(env, { NODE_ENV: "production", VERCEL: "1", VERCEL_ENV: "production", NEXT_PUBLIC_SENTRY_DSN: "false" });
 const next = path.resolve("node_modules/next/dist/bin/next");
 const development = process.env.TOOLING_DEV_SERVER === "1";
@@ -120,7 +129,9 @@ if (development) {
   if (fs.existsSync(dist) && fs.readdirSync(dist).some(entry => entry !== "cache")) throw new Error("Incomplete isolated build exists; choose a fresh NEXT_DIST_DIR.");
 }
 const instance = fixturePorts.fixtureInstance();
-const fixture = await createToolingContentFixture({ origin: contentURL, artifact: process.env.TOOLING_CONTENT_ARTIFACT, apiRoutes, clockFile, instance });
+const fixture = await createToolingContentFixture({
+  origin: contentURL, artifact: process.env.TOOLING_CONTENT_ARTIFACT, apiRoutes, clockFile, instance, downloads,
+});
 fixturePorts.writeFixturePorts(baseURL, instance, { TOOLING_CONTENT_PORT: contentPort });
 try {
   await execute(["scripts/generate-sitemap.js"]);

@@ -36,6 +36,42 @@ const paidBooking = (overrides = {}) => ({
 });
 
 describe("download access", () => {
+  test.each([true, false])("starts both checks and prioritizes availability when available=%s", async (ok) => {
+    let finish;
+    const availabilityCheck = jest.fn(() => new Promise((resolve) => { finish = resolve; }));
+    const booking = paidBooking();
+    const client = createClient(booking);
+    client.getDocument.mockRejectedValue(new Error("Booking unavailable"));
+    const response = validateDownloadAccess({
+      slug: "utilities", orderId: booking._id, email: booking.email, client, env, availabilityCheck,
+    });
+    expect(availabilityCheck).toHaveBeenCalled();
+    expect(client.getDocument).toHaveBeenCalledWith(booking._id);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    finish(ok);
+    if (ok) {
+      await expect(response).rejects.toThrow("Booking unavailable");
+    } else {
+      await expect(response).resolves.toEqual({
+        status: 404,
+        body: { ok: false, error: "This download file is not available yet. Please contact support." },
+      });
+    }
+  });
+
+  test("returns an unavailable file before a late booking failure", async () => {
+    let rejectLookup;
+    const booking = paidBooking();
+    const client = createClient(booking);
+    client.getDocument.mockReturnValue(new Promise((_, reject) => { rejectLookup = reject; }));
+    const response = await validateDownloadAccess({
+      slug: "utilities", orderId: booking._id, email: booking.email, client, env, availabilityCheck: async () => false,
+    });
+    rejectLookup(new Error("Late booking failure"));
+    expect(response.status).toBe(404);
+    expect(client.fetch).not.toHaveBeenCalled();
+  });
+
   test("returns a short-lived download URL for a paid matching booking", async () => {
     const booking = paidBooking();
     const result = await validateDownloadAccess({

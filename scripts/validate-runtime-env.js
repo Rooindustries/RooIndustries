@@ -14,6 +14,19 @@ if (
 }
 
 const posixPath = require("node:path/posix");
+const { isAwsRegion, isS3Bucket } = require("../src/server/downloads/awsS3SigV4.js");
+const {
+  cloudFrontKeyPairId,
+  cloudFrontOrigin,
+  cloudFrontPrivateKey,
+} = require("../src/server/downloads/downloadCloudFront.js");
+const {
+  downloadCatalogEntries,
+  isCloudFrontPath,
+  normalizeCdnOrigin,
+  normalizeDownloadSlug,
+} = require("../src/server/downloads/downloadCatalog.js");
+const { normalizeEtag } = require("../src/server/downloads/downloadRedirect.js");
 const {
   resolveDodoProductIds,
   resolvePaymentProviders,
@@ -67,14 +80,6 @@ const numericPercent = (key) => {
   return Number.isFinite(parsed) ? Math.max(0, Math.min(100, parsed)) : 0;
 };
 
-const normalizeDownloadSlug = (value) =>
-  String(value || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
-
 const validateUtilitiesDownloadCatalog = (rawValue) => {
   const raw = String(rawValue || "").trim();
   if (!raw) {
@@ -88,16 +93,7 @@ const validateUtilitiesDownloadCatalog = (rawValue) => {
     return "DOWNLOAD_CATALOG_JSON must contain valid JSON for remote-backed production downloads.";
   }
 
-  const entries = Array.isArray(parsed)
-    ? parsed
-    : parsed && typeof parsed === "object"
-      ? Object.entries(parsed).map(([slug, value]) => ({
-          slug,
-          ...(value && typeof value === "object" && !Array.isArray(value)
-            ? value
-            : {}),
-        }))
-      : null;
+  const entries = parsed && typeof parsed === "object" ? downloadCatalogEntries(parsed) : null;
   if (
     !entries ||
     entries.some(
@@ -156,7 +152,7 @@ const validateUtilitiesDownloadCatalog = (rawValue) => {
   }
   if (
     storageBackend &&
-    !["blob", "local", "supabase"].includes(storageBackend)
+    !validDownloadBackends.includes(storageBackend)
   ) {
     return "The utilities DOWNLOAD_CATALOG_JSON entry has an invalid storageBackend.";
   }
@@ -169,6 +165,31 @@ const validateUtilitiesDownloadCatalog = (rawValue) => {
   if (storageBackend === "supabase" && !storageBucket) {
     missingPins.push("storageBucket");
   }
+  if (utilities.cdnOrigin !== undefined && !normalizeCdnOrigin(utilities.cdnOrigin)) {
+    return "The utilities DOWNLOAD_CATALOG_JSON entry has an invalid cdnOrigin.";
+  }
+  if (utilities.storageRegion !== undefined && !isAwsRegion(utilities.storageRegion)) {
+    return "The utilities DOWNLOAD_CATALOG_JSON entry has an invalid storageRegion.";
+  }
+  if (effectiveDownloadBackend === "cloudfront") {
+    const bucket = utilities.storageBucket || (!storageBackend && getOutsideValue(["DOWNLOAD_S3_BUCKET"]));
+    if (!isS3Bucket(bucket)) missingPins.push("storageBucket");
+    if (!isCloudFrontPath(utilities.blobPath ?? rawBlobPath)) missingPins.push("blobPath");
+    if (blobEtag && !normalizeEtag(blobEtag).trim()) missingPins.push("blobEtag");
+    const invalid = [];
+    const env = { ...process.env, NODE_ENV: "production" };
+    if (!cloudFrontOrigin(utilities, env)) invalid.push("DOWNLOAD_CLOUDFRONT_ORIGIN or cdnOrigin");
+    if (!cloudFrontKeyPairId(env)) invalid.push("DOWNLOAD_CLOUDFRONT_KEY_PAIR_ID");
+    if (!cloudFrontPrivateKey(env)) invalid.push("DOWNLOAD_CLOUDFRONT_PRIVATE_KEY");
+    if (!isAwsRegion(utilities.storageRegion || getOutsideValue(["DOWNLOAD_S3_REGION"]))) {
+      invalid.push("DOWNLOAD_S3_REGION or storageRegion");
+    }
+    for (const field of ["DOWNLOAD_S3_ACCESS_KEY_ID", "DOWNLOAD_S3_SECRET_ACCESS_KEY"]) {
+      if (!/^\S+$/.test(getOutsideValue([field]))) invalid.push(field);
+    }
+    if (/\s/.test(getOutsideValue(["DOWNLOAD_S3_SESSION_TOKEN"]))) invalid.push("DOWNLOAD_S3_SESSION_TOKEN");
+    if (invalid.length) return `CloudFront downloads require valid ${invalid.join(", ")}.`;
+  }
 
   return missingPins.length > 0
     ? `The utilities DOWNLOAD_CATALOG_JSON entry requires valid ${missingPins.join(
@@ -180,14 +201,7 @@ const validateUtilitiesDownloadCatalog = (rawValue) => {
 const getUtilitiesDownloadBackend = (rawValue) => {
   try {
     const parsed = JSON.parse(String(rawValue || ""));
-    const entries = Array.isArray(parsed)
-      ? parsed
-      : Object.entries(parsed || {}).map(([slug, value]) => ({
-          slug,
-          ...(value && typeof value === "object" && !Array.isArray(value)
-            ? value
-            : {}),
-        }));
+    const entries = downloadCatalogEntries(parsed);
     const utilities = entries.find(
       (entry) => normalizeDownloadSlug(entry?.slug) === "utilities"
     );
@@ -479,7 +493,7 @@ const downloadCatalogValue = readEnvValue(
 const catalogDownloadBackend = getUtilitiesDownloadBackend(
   downloadCatalogValue
 );
-const validDownloadBackends = ["blob", "local", "supabase"];
+const validDownloadBackends = ["blob", "cloudfront", "local", "supabase"];
 const hasInvalidCatalogDownloadBackend =
   Boolean(catalogDownloadBackend) &&
   !validDownloadBackends.includes(catalogDownloadBackend);
@@ -494,16 +508,15 @@ const effectiveDownloadBackend =
     : "") ||
   downloadStorageBackend ||
   (hasBlobCredentials ? "blob" : "local");
-const remoteDownloadsEnabled = ["blob", "supabase"].includes(
+const remoteDownloadsEnabled = ["blob", "cloudfront", "supabase"].includes(
   effectiveDownloadBackend
 );
-const supabaseDownloadsEnabled = effectiveDownloadBackend === "supabase";
 if (
   downloadStorageBackend &&
   !validDownloadBackends.includes(downloadStorageBackend)
 ) {
   downloadConsistencyFailures.push(
-    "DOWNLOAD_STORAGE_BACKEND must be blob, local, or supabase."
+    "DOWNLOAD_STORAGE_BACKEND must be blob, cloudfront, local, or supabase."
   );
 }
 const missing = requiredChecks
