@@ -81,12 +81,12 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  jest:
-    name: Jest
+  checks:
+    name: Static checks
     needs: tested-tree
     if: ${{ !cancelled() && needs.tested-tree.outputs.tested != 'true' }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.TESTS_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -94,14 +94,9 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           node-version: 22
-      - run: |
-          node_options="$(node scripts/lib/node-options.mjs --import "$PWD/scripts/lib/test-target-safety.mjs")"
-          NODE_OPTIONS="$node_options" npm test -- --maxWorkers=2
-        env:
-          BASE_URL: http://127.0.0.1:3211
-          TOOLING_NETWORK_GUARD: "1"
       - run: npm run lint
       - run: npm run test:repository-files
+      - run: npm run test:contracts
       - run: npm run test:lock-orders
       - run: npm run check:seo
       - run: npm run check:supabase:migrations
@@ -643,7 +638,7 @@ jobs:
     if: >-
       !cancelled()
       && needs.monitoring.result == 'success'
-      && needs.jest.result == 'success'
+      && needs.checks.result == 'success'
       && needs.booking-model.result == 'success'
       && needs.playwright.result == 'success'
       && needs.routes.result == 'success'
@@ -652,7 +647,7 @@ jobs:
       && needs.native-publish.result == 'success'
       && needs.native-payouts.result == 'success'
       && needs.revalidation.result == 'success'
-    needs: [monitoring, jest, booking-model, playwright, routes, native, native-booking, native-publish, native-payouts, revalidation]
+    needs: [monitoring, checks, booking-model, playwright, routes, native, native-booking, native-publish, native-payouts, revalidation]
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.TESTS_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
@@ -688,7 +683,7 @@ jobs:
     needs:
       - tested-tree
       - monitoring
-      - jest
+      - checks
       - booking-model
       - playwright
       - routes
