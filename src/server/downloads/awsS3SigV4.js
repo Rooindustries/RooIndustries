@@ -72,13 +72,17 @@ export const createS3Client = (download, {
   const settings = getS3Settings(download, env);
   const { bucket, region } = settings;
   const fixture = s3Endpoint || (env.NODE_ENV === "test" && readOutsideEnvValue(env, "DOWNLOAD_S3_ENDPOINT"));
-  const origin = fixture || `https://${bucket}.s3.${region}.amazonaws.com`;
+  const pathStyle = !fixture && bucket.includes(".");
+  const origin = fixture || (pathStyle
+    ? `https://s3.${region}.amazonaws.com`
+    : `https://${bucket}.s3.${region}.amazonaws.com`);
   if (fixture && !/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+$/.test(fixture)) {
     throw unavailableDownloadError("DOWNLOAD_CLOUDFRONT_ENDPOINT_INVALID");
   }
 
   const request = async ({ method, key = download.blobPath, query, headers, body, allowMissing = false }) => {
-    const signed = signS3Request({ ...settings, origin, method, key, query, headers, body });
+    const requestKey = pathStyle ? (key ? `${bucket}/${key}` : bucket) : key;
+    const signed = signS3Request({ ...settings, origin, method, key: requestKey, query, headers, body });
     const signal = AbortSignal.timeout(timeoutMs);
     let response;
     let xml;

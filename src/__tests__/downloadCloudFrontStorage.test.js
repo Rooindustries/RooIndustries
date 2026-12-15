@@ -1,5 +1,5 @@
 const { createHash, createVerify, generateKeyPairSync } = require("node:crypto");
-const { isS3Bucket, signS3Request } = require("../server/downloads/awsS3SigV4");
+const { createS3Client, isS3Bucket, signS3Request } = require("../server/downloads/awsS3SigV4");
 const {
   createSignedCloudFrontDownloadUrl,
   DOWNLOAD_STORAGE_CLOUDFRONT,
@@ -94,6 +94,26 @@ test("uses a fresh authenticated virtual-hosted HEAD and ignores production endp
   expect(options.headers["x-amz-content-sha256"]).toBe(createHash("sha256").digest("hex"));
   expect(options.headers.authorization)
     .toContain("SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token");
+});
+
+test("uses path-style HTTPS addressing for dotted S3 buckets on object and bucket requests", async () => {
+  const dotted = { ...download, storageBucket: "downloads.rooindustries.com" };
+  const headFetch = head();
+  await verifyCloudFrontDownloadMetadata(dotted, { env, fetchImpl: headFetch });
+  const [headUrl, headOptions] = headFetch.mock.calls[0];
+  expect(headUrl).toBe(`https://s3.eu-west-1.amazonaws.com/downloads.rooindustries.com${path}`);
+  expect(headOptions.headers.host).toBe("s3.eu-west-1.amazonaws.com");
+
+  const blockFetch = jest.fn(async () => ({
+    status: 200,
+    headers: new Headers(),
+    text: async () => "<PublicAccessBlockConfiguration/>",
+  }));
+  const client = createS3Client(dotted, { env, fetchImpl: blockFetch });
+  await client.request({ method: "GET", key: "", query: { publicAccessBlock: "" } });
+  const [blockUrl, blockOptions] = blockFetch.mock.calls[0];
+  expect(blockUrl).toBe("https://s3.eu-west-1.amazonaws.com/downloads.rooindustries.com?publicAccessBlock=");
+  expect(blockOptions.headers.host).toBe("s3.eu-west-1.amazonaws.com");
 });
 
 test.each([
