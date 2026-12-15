@@ -63,15 +63,32 @@ if (!/create(?:\s+or\s+replace)?\s+function\s+public\.roo_migration_history\s*\(
 if (!/grant\s+(?:execute|all)\s+on\s+function\s+public\.roo_migration_history\s*\(\s*\)\s+to\s+service_role\s*;/i.test(combinedSql)) {
   failures.push("public.roo_migration_history() lacks service_role grant.");
 }
+const firstFunctionIndex = combinedSql.search(/create(?:\s+or\s+replace)?\s+function\s+/i);
+const globalDefaultRevokeIndex = combinedSql.search(
+  /alter\s+default\s+privileges\s+for\s+role\s+postgres\s+revoke\s+execute\s+on\s+functions\s+from\s+public,\s*anon,\s*authenticated\s*;/i,
+);
+if (globalDefaultRevokeIndex === -1 || (firstFunctionIndex !== -1 && globalDefaultRevokeIndex > firstFunctionIndex)) {
+  failures.push("Global default function execute privileges are not revoked before function creation.");
+}
 const defaultRevokeIndex = combinedSql.search(
   /alter\s+default\s+privileges\s+for\s+role\s+postgres\s+in\s+schema\s+public\s+revoke\s+execute\s+on\s+functions\s+from\s+public,\s*anon,\s*authenticated\s*;/i,
 );
-const firstFunctionIndex = combinedSql.search(/create(?:\s+or\s+replace)?\s+function\s+/i);
 if (defaultRevokeIndex === -1 || (firstFunctionIndex !== -1 && defaultRevokeIndex > firstFunctionIndex)) {
   failures.push("Default public function execute privileges are not revoked before function creation.");
 }
-if (!/revoke\s+all\s+on\s+table\s+public\.profiles\s+from\s+public,\s*anon,\s*authenticated\s*;/i.test(combinedSql)) {
-  failures.push("public.profiles lacks explicit revoke from public, anon, authenticated.");
+const profilesRevokeIndex = combinedSql.search(
+  /revoke\s+all\s+on\s+table\s+public\.profiles\s+from\s+public,\s*anon,\s*authenticated\s*;/i,
+);
+const profilesGrantIndex = combinedSql.search(
+  /grant\s+select\s+on\s+table\s+public\.profiles\s+to\s+authenticated\s*;/i,
+);
+if (profilesRevokeIndex === -1 || (profilesGrantIndex !== -1 && profilesRevokeIndex > profilesGrantIndex)) {
+  failures.push("public.profiles revoke from public, anon, authenticated must precede authenticated grants.");
+}
+for (const match of combinedSql.matchAll(/create(?:\s+or\s+replace)?\s+function\s+([^\s(]+)\s*\([\s\S]*?(?=\bas\s+\$[A-Za-z0-9_]*\$)/gi)) {
+  if (/\bsecurity\s+definer\b/i.test(match[0]) && !/\bset\s+search_path\b/i.test(match[0])) {
+    failures.push(`SECURITY DEFINER function lacks SET search_path: ${match[1]}`);
+  }
 }
 
 const hostedHistoryRaw = String(

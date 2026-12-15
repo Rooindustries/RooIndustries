@@ -39,6 +39,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA ops REVOKE ALL ON SEQUENCES
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA ops REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
 CREATE FUNCTION accounts.assign_principal_id() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 begin
   if new.user_id is null then
@@ -51,6 +52,7 @@ end;
 $$;
 CREATE FUNCTION accounts.ensure_principal_for_user(p_user_id uuid, p_source text DEFAULT 'migration'::text) RETURNS uuid
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_principal_id uuid;
@@ -64,6 +66,7 @@ begin
   from accounts.principal_auth_users mapping
   where mapping.user_id = p_user_id;
   if v_principal_id is not null then return v_principal_id; end if;
+
   insert into accounts.principals (id) values (p_user_id)
   on conflict (id) do nothing;
   insert into accounts.principal_auth_users (
@@ -82,6 +85,7 @@ end;
 $$;
 CREATE FUNCTION accounts.guard_referral_email_dispatch_terminal_state() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path TO ''
     AS $$
 begin
   if old.status in ('sent', 'resolved') and new is distinct from old then
@@ -93,6 +97,7 @@ end;
 $$;
 CREATE FUNCTION accounts.principal_account_json(p_principal_id uuid, p_login_user_id uuid DEFAULT NULL::uuid) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   with selected_profile as (
     select profile.*
@@ -162,6 +167,7 @@ CREATE FUNCTION accounts.principal_account_json(p_principal_id uuid, p_login_use
 $$;
 CREATE FUNCTION accounts.principal_domain(p_principal_id uuid) RETURNS text
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select case
     when exists (
@@ -181,6 +187,7 @@ CREATE FUNCTION accounts.principal_domain(p_principal_id uuid) RETURNS text
 $$;
 CREATE FUNCTION accounts.real_verified_email(p_principal_id uuid) RETURNS text
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
   with verified_email as (
     select
@@ -213,6 +220,7 @@ CREATE FUNCTION accounts.real_verified_email(p_principal_id uuid) RETURNS text
 $_$;
 CREATE FUNCTION accounts.referral_email_dispatch_source_error(p_referral_id text, p_dispatch_kind text, p_recipient_hash text, p_token_hash text, p_expires_at timestamp with time zone) RETURNS text
     LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_source migration.source_documents%rowtype;
@@ -224,6 +232,7 @@ begin
   where source.legacy_sanity_id = p_referral_id
     and source.document_type = 'referral'
     and not source.tombstoned;
+
   if not found then
     return 'source_document_missing';
   end if;
@@ -233,6 +242,7 @@ begin
   ) is distinct from p_recipient_hash then
     return 'source_recipient_changed';
   end if;
+
   if p_dispatch_kind = 'registration_verification' then
     if v_source.payload->>'registrationStatus' is distinct from 'pending_email' then
       return 'source_registration_not_pending';
@@ -257,6 +267,7 @@ begin
   else
     return 'source_dispatch_kind_invalid';
   end if;
+
   if v_expiry_text is null then
     return 'source_expiry_missing';
   end if;
@@ -276,6 +287,7 @@ end;
 $$;
 CREATE FUNCTION accounts.reject_orphan_identity_reclaim_audit_mutation() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path TO ''
     AS $$
 begin
   raise exception 'Orphan identity reclaim audit rows are immutable'
@@ -284,6 +296,7 @@ end;
 $$;
 CREATE FUNCTION accounts.require_active_principal_for_user(p_user_id uuid) RETURNS uuid
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_principal_id uuid;
@@ -294,6 +307,7 @@ begin
   where mapping.user_id = p_user_id
     and principal.status = 'active'
   for share of principal;
+
   if v_principal_id is null then
     raise exception 'active licensing principal not found'
       using errcode = 'P0002';
@@ -303,6 +317,7 @@ end;
 $$;
 CREATE FUNCTION accounts.revoke_inactive_principal_sessions() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_principal_id uuid;
@@ -316,6 +331,7 @@ begin
   else
     return new;
   end if;
+
   update auth.users auth_user
   set
     banned_until = 'infinity'::timestamptz,
@@ -325,18 +341,21 @@ begin
     from accounts.principal_auth_users mapping
     where mapping.principal_id = v_principal_id
   );
+
   delete from auth.refresh_tokens refresh_token
   where refresh_token.user_id::text in (
     select mapping.user_id::text
     from accounts.principal_auth_users mapping
     where mapping.principal_id = v_principal_id
   );
+
   delete from auth.sessions session
   where session.user_id in (
     select mapping.user_id
     from accounts.principal_auth_users mapping
     where mapping.principal_id = v_principal_id
   );
+
   if tg_op = 'DELETE' then
     return old;
   end if;
@@ -345,6 +364,7 @@ end;
 $$;
 CREATE FUNCTION accounts.set_discord_assignment_pending_since() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path TO ''
     AS $$
 begin
   if current_setting('roo.tourney_mirror_apply',true)='1' then return new; end if;
@@ -365,6 +385,7 @@ end;
 $$;
 CREATE FUNCTION cms.sync_document_from_source(p_payload jsonb, p_content_hash text) RETURNS void
     LANGUAGE plpgsql
+    SET search_path TO ''
     AS $$
 declare
   v_id text := p_payload->>'_id';
@@ -416,6 +437,7 @@ begin
   if not (v_type = any(v_cms_types)) then
     return;
   end if;
+
   insert into cms.documents (
     legacy_sanity_id,
     document_type,
@@ -464,6 +486,7 @@ end;
 $$;
 CREATE FUNCTION commerce.booking_confirmation_is_inactive(p_booking_id uuid) RETURNS boolean
     LANGUAGE sql STABLE
+    SET search_path TO ''
     AS $$
   select coalesce((
     select lower(btrim(coalesce(source.payload->>'status', '')))
@@ -475,12 +498,14 @@ CREATE FUNCTION commerce.booking_confirmation_is_inactive(p_booking_id uuid) RET
 $$;
 CREATE FUNCTION commerce.dodo_cleanup_allowed(p_payload jsonb, p_now timestamp with time zone, p_dodo_enabled boolean) RETURNS boolean
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
   select (coalesce(p_dodo_enabled, false) or not commerce.is_pending_or_partial_dodo_state(p_payload->>'providerPaymentState')
     or (commerce.has_active_late_capture_watch(p_payload) and commerce.safe_payload_timestamptz(p_payload, 'lateCaptureWatchUntil') <= p_now)) is true;
 $$;
 CREATE FUNCTION commerce.exhausted_cleanup_watch_active(p_status text, p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
   select (lower(coalesce(p_payload->>'provider', '')) = 'dodo' and (p_payload->'reconciliationRecoveryTerminal' = 'true'::jsonb)
     and not ((p_payload->'providerRecoveryTerminal' = 'true'::jsonb) is true) and not commerce.has_preserved_owner_review(p_status, p_payload)
@@ -488,6 +513,7 @@ CREATE FUNCTION commerce.exhausted_cleanup_watch_active(p_status text, p_payload
 $$;
 CREATE FUNCTION commerce.exhausted_late_capture_watch_needs_resume(payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
     select payload->>'provider' in ('paypal', 'razorpay', 'dodo')
       and lower(payload->>'status') = 'abandoned'
@@ -512,6 +538,7 @@ CREATE FUNCTION commerce.exhausted_late_capture_watch_needs_resume(payload jsonb
   $$;
 CREATE FUNCTION commerce.exhausted_live_dodo_state_needs_resume(p_status text, p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
   select (lower(coalesce(p_payload->>'provider', '')) = 'dodo' and (p_payload->'reconciliationRecoveryTerminal' = 'true'::jsonb)
     and not ((p_payload->'resourceReleasePending' = 'true'::jsonb) is true) and not ((p_payload->'providerRecoveryTerminal' = 'true'::jsonb) is true)
@@ -519,6 +546,7 @@ CREATE FUNCTION commerce.exhausted_live_dodo_state_needs_resume(p_status text, p
 $$;
 CREATE FUNCTION commerce.exhausted_pending_cleanup_needs_resume(p_status text, p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
   select (lower(coalesce(p_payload->>'provider', '')) = 'dodo' and (p_payload->'reconciliationRecoveryTerminal' = 'true'::jsonb)
     and (p_payload->'resourceReleasePending' = 'true'::jsonb) and not ((p_payload->'providerRecoveryTerminal' = 'true'::jsonb) is true)
@@ -526,6 +554,7 @@ CREATE FUNCTION commerce.exhausted_pending_cleanup_needs_resume(p_status text, p
 $$;
 CREATE FUNCTION commerce.exhausted_resume_is_due(p_payload jsonb, p_next_recovery_at timestamp with time zone, p_now timestamp with time zone) RETURNS boolean
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
   select (coalesce(commerce.safe_payload_timestamptz(p_payload, 'nextRecoveryAt'), p_next_recovery_at) is null
     or coalesce(commerce.safe_payload_timestamptz(p_payload, 'nextRecoveryAt'), p_next_recovery_at) <= p_now
@@ -533,6 +562,7 @@ CREATE FUNCTION commerce.exhausted_resume_is_due(p_payload jsonb, p_next_recover
 $$;
 CREATE FUNCTION commerce.expire_timed_out_reconcile_runs(p_now timestamp with time zone DEFAULT clock_timestamp()) RETURNS integer
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v_count integer := 0;
 begin
@@ -545,6 +575,7 @@ end;
 $$;
 CREATE FUNCTION commerce.guard_booking_confirmation_source() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path TO ''
     AS $$
 begin
   if new.document_type = 'booking' and not new.tombstoned then
@@ -557,11 +588,13 @@ end;
 $$;
 CREATE FUNCTION commerce.has_active_late_capture_watch(p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
   select commerce.safe_payload_timestamptz(p_payload, 'lateCaptureWatchUntil') is not null;
 $$;
 CREATE FUNCTION commerce.has_explicit_owner_review(p_status text, p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
   select ((p_payload->'recoveryOwnerReviewRequired' = 'true'::jsonb)
     or coalesce(p_payload->>'recoveryReason', '') in ('captured_payment_release_requires_review', 'late_capture_watch_unverified_owner_review', 'resource_release_exhausted_owner_review')
@@ -571,6 +604,7 @@ CREATE FUNCTION commerce.has_explicit_owner_review(p_status text, p_payload json
 $$;
 CREATE FUNCTION commerce.has_preserved_owner_review(p_status text, p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
   select (commerce.has_explicit_owner_review(p_status, p_payload)
     or (lower(coalesce(p_payload->>'provider', '')) = 'dodo' and (p_payload->'providerRecoveryTerminal' = 'true'::jsonb)
@@ -578,22 +612,26 @@ CREATE FUNCTION commerce.has_preserved_owner_review(p_status text, p_payload jso
 $$;
 CREATE FUNCTION commerce.has_verified_reversal(p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
   select (lower(coalesce(p_payload->>'providerPaymentState', '')) in ('refunded', 'disputed') and (p_payload->'providerReversalVerified' = 'true'::jsonb)) is true;
 $$;
 CREATE FUNCTION commerce.is_cleanup_pending(p_status text, p_resource_release_pending boolean, p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
   select (case when p_payload ? 'resourceReleasePending' then (p_payload->'resourceReleasePending' = 'true'::jsonb) is true else coalesce(p_resource_release_pending, false) end
     and not commerce.has_preserved_owner_review(p_status, p_payload)) is true;
 $$;
 CREATE FUNCTION commerce.is_pending_or_partial_dodo_state(p_state text) RETURNS boolean
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
   select lower(btrim(coalesce(p_state, ''))) in ('processing', 'requires_payment_method', 'requires_customer_action', 'requires_merchant_action', 'requires_confirmation', 'requires_capture', 'partially_captured', 'partially_captured_and_capturable');
 $$;
 CREATE FUNCTION commerce.normalize_booking_confirmation_source(p_previous jsonb, p_document jsonb) RETURNS jsonb
     LANGUAGE plpgsql
+    SET search_path TO ''
     AS $$
 declare
   v_previous jsonb := coalesce(p_previous, '{}'::jsonb);
@@ -680,6 +718,7 @@ end;
 $$;
 CREATE FUNCTION commerce.payment_protects_expired_hold(p_status text, p_payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
   select (commerce.has_preserved_owner_review(p_status, p_payload)
     or (lower(coalesce(p_payload->>'providerPaymentState', '')) in ('refunded', 'disputed') and not commerce.has_verified_reversal(p_payload))
@@ -695,6 +734,7 @@ CREATE FUNCTION commerce.payment_protects_expired_hold(p_status text, p_payload 
 $$;
 CREATE FUNCTION commerce.preserve_refund_payment_binding() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path TO ''
     AS $$
 declare
   existing_payment_id uuid;
@@ -707,6 +747,7 @@ begin
     raise exception 'refund payment binding conflict'
       using errcode = '23505';
   end if;
+
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended('commerce-refund:' || new.provider || ':' || new.provider_refund_id, 0)
   );
@@ -724,6 +765,7 @@ end;
 $$;
 CREATE FUNCTION commerce.preserve_terminal_email_dispatch() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path TO ''
     AS $$
 begin
   if tg_op = 'UPDATE' and old.status = 'sent' and new.status <> 'sent' then
@@ -763,6 +805,7 @@ end;
 $$;
 CREATE FUNCTION commerce.safe_payload_timestamptz(p_payload jsonb, p_key text) RETURNS timestamp with time zone
     LANGUAGE plpgsql IMMUTABLE
+    SET search_path TO ''
     AS $_$
 declare v_raw text; v_ts timestamptz;
 begin
@@ -777,6 +820,7 @@ end;
 $_$;
 CREATE FUNCTION licensing.roo_activate_device_without_principal_check(p_user_id uuid, p_entitlement_id uuid, p_device_fingerprint_hmac text, p_request_id text, p_device_label text DEFAULT NULL::text, p_app_version text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_entitlement licensing.entitlements%rowtype;
@@ -793,14 +837,17 @@ begin
     raise exception 'invalid activation request id'
       using errcode = '22023';
   end if;
+
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended(p_request_id, 0)
   );
+
   select *
   into v_entitlement
   from licensing.entitlements
   where id = p_entitlement_id
   for update;
+
   if not found
      or v_entitlement.user_id is distinct from p_user_id
      or v_entitlement.status <> 'active'
@@ -808,10 +855,12 @@ begin
     raise exception 'active entitlement not found'
       using errcode = 'P0002';
   end if;
+
   select *
   into v_existing_event
   from licensing.activation_events
   where request_id = p_request_id;
+
   if found then
     if v_existing_event.entitlement_id <> p_entitlement_id
        or v_existing_event.actor_user_id is distinct from p_user_id
@@ -850,12 +899,16 @@ begin
       'idempotent_replay', true
     );
   end if;
+
+
+
   select *
   into v_existing_active
   from licensing.device_activations
   where entitlement_id = p_entitlement_id
     and status = 'active'
   for update;
+
   if found then
     if v_existing_active.device_fingerprint_hmac <> p_device_fingerprint_hmac then
       insert into licensing.activation_events (
@@ -884,6 +937,7 @@ begin
         'idempotent_replay', false
       );
     end if;
+
     v_action := 'heartbeat';
     update licensing.device_activations
     set
@@ -899,6 +953,7 @@ begin
     where entitlement_id = p_entitlement_id
       and device_fingerprint_hmac = p_device_fingerprint_hmac
     for update;
+
     if found then
       v_action := 'reactivate';
       update licensing.device_activations
@@ -933,6 +988,7 @@ begin
       returning * into v_activation;
     end if;
   end if;
+
   insert into licensing.activation_events (
     entitlement_id,
     activation_id,
@@ -949,6 +1005,7 @@ begin
     p_user_id,
     jsonb_build_object('app_version', p_app_version)
   );
+
   return jsonb_build_object(
     'activation_id', v_activation.id,
     'entitlement_id', p_entitlement_id,
@@ -960,6 +1017,7 @@ end;
 $_$;
 CREATE FUNCTION licensing.roo_claim_entitlement_without_principal_check(p_user_id uuid, p_verified_email text, p_purchase_reference text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_entitlement licensing.entitlements%rowtype;
@@ -974,10 +1032,12 @@ begin
   order by created_at
   limit 1
   for update;
+
   if not found then
     raise exception 'eligible entitlement not found'
       using errcode = 'P0002';
   end if;
+
   update licensing.entitlements
   set
     user_id = p_user_id,
@@ -985,6 +1045,7 @@ begin
     claimed_at = coalesce(claimed_at, now()),
     updated_at = now()
   where id = v_entitlement.id;
+
   insert into licensing.activation_events (
     entitlement_id,
     action,
@@ -1000,6 +1061,7 @@ begin
     jsonb_build_object('purchase_reference', v_entitlement.purchase_reference)
   )
   on conflict (request_id) do nothing;
+
   return jsonb_build_object(
     'entitlement_id', v_entitlement.id,
     'status', 'active',
@@ -1010,6 +1072,7 @@ end;
 $$;
 CREATE FUNCTION licensing.roo_entitlement_status_without_principal_check(p_user_id uuid) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select coalesce(
     jsonb_agg(
@@ -1046,6 +1109,7 @@ CREATE FUNCTION licensing.roo_entitlement_status_without_principal_check(p_user_
 $$;
 CREATE FUNCTION licensing.roo_revoke_device_without_principal_check(p_entitlement_id uuid, p_request_id text, p_reason text, p_actor_user_id uuid DEFAULT NULL::uuid) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_activation licensing.device_activations%rowtype;
@@ -1056,9 +1120,11 @@ begin
     raise exception 'invalid revocation request id'
       using errcode = '22023';
   end if;
+
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended(p_request_id, 0)
   );
+
   select *
   into v_existing_event
   from licensing.activation_events
@@ -1077,6 +1143,7 @@ begin
       'idempotent_replay', true
     );
   end if;
+
   perform 1
   from licensing.entitlements
   where id = p_entitlement_id
@@ -1085,12 +1152,14 @@ begin
     raise exception 'entitlement not found'
       using errcode = 'P0002';
   end if;
+
   select *
   into v_activation
   from licensing.device_activations
   where entitlement_id = p_entitlement_id
     and status = 'active'
   for update;
+
   if found then
     update licensing.device_activations
     set
@@ -1103,6 +1172,7 @@ begin
   else
     v_outcome := 'no_active_device';
   end if;
+
   insert into licensing.activation_events (
     entitlement_id,
     activation_id,
@@ -1122,6 +1192,7 @@ begin
       'outcome', v_outcome
     )
   );
+
   return jsonb_build_object(
     'activation_id', v_activation.id,
     'entitlement_id', p_entitlement_id,
@@ -1132,6 +1203,7 @@ end;
 $$;
 CREATE FUNCTION migration.apply_cms_commerce_mutation(p_command_id text, p_mutation jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_generation integer;
@@ -1161,6 +1233,7 @@ begin
     raise exception 'invalid CMS commerce mutation'
       using errcode = '22023';
   end if;
+
   select generation, starts_paused into v_generation, v_starts_paused
   from migration.commerce_control
   where singleton
@@ -1174,14 +1247,17 @@ begin
       using errcode = '55006';
   end if;
   perform migration.assert_commerce_write_fence(v_generation);
+
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended('cms-commerce-document:' || v_id, 0)
   );
+
   select * into v_current
   from migration.source_documents
   where legacy_sanity_id = v_id
   for update;
   v_current_exists := found;
+
   if v_operation = 'delete' then
     if not v_current_exists or v_current.tombstoned then
       raise exception 'document not found: %', v_id using errcode = 'P0002';
@@ -1192,6 +1268,7 @@ begin
     raise exception 'document type is outside the CMS commerce domain: %', coalesce(v_type, '')
       using errcode = '22023';
   end if;
+
   v_request_hash := migration.commerce_command_hash(
     'document_mutation',
     jsonb_build_array(p_mutation),
@@ -1200,6 +1277,7 @@ begin
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended(p_command_id, 0)
   );
+
   select * into v_existing
   from migration.commerce_commands
   where command_id = p_command_id
@@ -1211,6 +1289,7 @@ begin
     end if;
     return v_existing.result;
   end if;
+
   if v_operation = 'create' and v_current_exists and not v_current.tombstoned then
     raise exception 'document already exists: %', v_id using errcode = '23505';
   end if;
@@ -1226,6 +1305,7 @@ begin
      and v_current.source_revision is distinct from v_expected_revision then
     raise exception 'document revision conflict: %', v_id using errcode = 'PT409';
   end if;
+
   if v_operation = 'delete' then
     update migration.source_documents
     set
@@ -1266,6 +1346,7 @@ begin
       );
     end if;
     v_hash := encode(extensions.digest(v_payload::text, 'sha256'), 'hex');
+
     insert into migration.source_documents (
       legacy_sanity_id, document_type, source_revision, source_hash, payload,
       source_created_at, source_updated_at, first_seen_at, last_seen_at,
@@ -1297,6 +1378,7 @@ begin
     from migration.source_documents source
     where source.legacy_sanity_id = v_id and not source.tombstoned;
   end if;
+
   perform migration.project_commerce_document_ids(array[v_id]);
   perform migration.project_commerce_extensions(array[v_id]);
   perform migration.restore_commerce_owners(array[v_id]);
@@ -1307,6 +1389,7 @@ begin
     set source_backend = 'supabase', updated_at = now()
     where legacy_sanity_id = v_id;
   end if;
+
   v_canonical_hash := encode(
     extensions.digest(
       jsonb_build_object(
@@ -1337,17 +1420,21 @@ begin
       else v_documents
     end
   );
+
   insert into migration.commerce_commands (
     command_id, request_hash, cutover_generation, operation, result, completed_at
   ) values (
     p_command_id, v_request_hash, v_generation,
     'document_mutation', v_result, now()
   );
+  
+
   return v_result;
 end;
 $_$;
 CREATE FUNCTION migration.assert_commerce_start_fence(p_generation integer) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_control migration.commerce_control%rowtype;
@@ -1365,6 +1452,7 @@ end;
 $$;
 CREATE FUNCTION migration.assert_commerce_write_fence(p_generation integer) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_control migration.commerce_control%rowtype;
@@ -1373,10 +1461,12 @@ begin
   from migration.commerce_control
   where singleton
   for share;
+
   if not found or v_control.primary_backend <> 'supabase' then
     raise exception 'Supabase is not the authoritative commerce writer'
       using errcode = '55000';
   end if;
+
   if coalesce(p_generation, -1) <> v_control.generation then
     raise exception 'Commerce generation is stale'
       using errcode = 'PT409';
@@ -1385,6 +1475,7 @@ end;
 $$;
 CREATE FUNCTION migration.assert_referral_coupon_namespace(p_mutations jsonb) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v_mutation jsonb; v_document jsonb; v_code text; v_old_code text;
 begin
@@ -1401,6 +1492,7 @@ end;
 $$;
 CREATE FUNCTION migration.assert_slot_claim_integrity(p_start_time timestamp with time zone) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_booking_count integer;
@@ -1413,6 +1505,7 @@ begin
   if p_start_time is null then
     return;
   end if;
+
   select
     count(*)::integer,
     (array_agg(slot.booking_id order by slot.booking_id))[1]
@@ -1420,6 +1513,7 @@ begin
   from commerce.booking_slots slot
   where slot.start_time_utc = p_start_time
     and slot.status = 'active';
+
   select
     count(*)::integer,
     (array_agg(hold.id order by hold.id))[1]
@@ -1428,10 +1522,12 @@ begin
   where hold.start_time_utc = p_start_time
     and (hold.phase = 'payment' or (hold.phase = 'active'
     and hold.expires_at > pg_catalog.clock_timestamp()));
+
   select * into v_claim
   from commerce.slot_claims claim
   where claim.start_time_utc = p_start_time;
   v_claim_found := found;
+
   if v_booking_count + v_hold_count > 1
      or (
        v_booking_count = 1
@@ -1457,6 +1553,7 @@ end;
 $$;
 CREATE FUNCTION migration.booking_currency(p_payload jsonb, p_legacy_id text) RETURNS text
     LANGUAGE plpgsql STABLE
+    SET search_path TO ''
     AS $$
     declare
       currency_values jsonb := jsonb_build_array(p_payload->'currency', p_payload->'bookingPayload'->'currency');
@@ -1474,6 +1571,7 @@ CREATE FUNCTION migration.booking_currency(p_payload jsonb, p_legacy_id text) RE
     $$;
 CREATE FUNCTION migration.booking_paid_event_fields(p_payload jsonb) RETURNS TABLE(payment_record_ref text, provider text, value numeric, attribution jsonb)
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
     select
       fields.payment_record_ref,
@@ -1496,11 +1594,13 @@ CREATE FUNCTION migration.booking_paid_event_fields(p_payload jsonb) RETURNS TAB
   $$;
 CREATE FUNCTION migration.booking_paid_event_id(p_payment_record_ref text) RETURNS text
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
     select left(encode(sha256(convert_to('booking-confirmed:' || p_payment_record_ref, 'UTF8')), 'hex'), 40);
   $$;
 CREATE FUNCTION migration.canonical_business_document(p_payload jsonb) RETURNS jsonb
     LANGUAGE sql IMMUTABLE STRICT
+    SET search_path TO ''
     AS $$
   select case
     when p_payload->>'_type' = 'referral' then p_payload - array[
@@ -1524,6 +1624,7 @@ CREATE FUNCTION migration.canonical_business_document(p_payload jsonb) RETURNS j
 $$;
 CREATE FUNCTION migration.canonical_business_hash(p_payload jsonb) RETURNS text
     LANGUAGE sql IMMUTABLE STRICT
+    SET search_path TO ''
     AS $$
   select encode(
     extensions.digest(migration.canonical_business_document(p_payload)::text, 'sha256'),
@@ -1532,6 +1633,7 @@ CREATE FUNCTION migration.canonical_business_hash(p_payload jsonb) RETURNS text
 $$;
 CREATE FUNCTION migration.check_slot_claim_integrity_trigger() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 begin
   if tg_op <> 'INSERT' then
@@ -1548,6 +1650,7 @@ end;
 $$;
 CREATE FUNCTION migration.cleanup_commerce_document_ids(p_document_ids text[]) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_holds integer := 0;
@@ -1563,6 +1666,7 @@ begin
       'removed_slot_claims', 0
     );
   end if;
+
   delete from commerce.slot_claims claim
   where claim.hold_id in (
       select hold.id
@@ -1581,6 +1685,7 @@ begin
         and source.legacy_sanity_id = any(p_document_ids)
     );
   get diagnostics v_claims = row_count;
+
   update commerce.slot_holds hold
   set phase = case when hold.expires_at <= now() then 'expired' else 'released' end,
       released_at = coalesce(hold.released_at, now()),
@@ -1592,6 +1697,7 @@ begin
     and source.legacy_sanity_id = any(p_document_ids)
     and hold.phase not in ('released', 'expired', 'consumed');
   get diagnostics v_holds = row_count;
+
   update commerce.booking_slots slot
   set status = 'released',
       released_at = coalesce(slot.released_at, now()),
@@ -1603,6 +1709,7 @@ begin
     and source.legacy_sanity_id = any(p_document_ids)
     and slot.status = 'active';
   get diagnostics v_slots = row_count;
+
   update commerce.coupons coupon
   set active = false,
       updated_at = now()
@@ -1612,11 +1719,13 @@ begin
     and source.legacy_sanity_id = any(p_document_ids)
     and coupon.active;
   get diagnostics v_coupons = row_count;
+
   delete from commerce.payment_upgrade_locks lock
   using migration.source_documents source
   where source.legacy_sanity_id = lock.legacy_sanity_id
     and source.tombstoned
     and source.legacy_sanity_id = any(p_document_ids);
+
   return jsonb_build_object(
     'released_holds', v_holds,
     'released_slots', v_slots,
@@ -1627,6 +1736,7 @@ end;
 $$;
 CREATE FUNCTION migration.cms_nested_refs(p_document jsonb) RETURNS TABLE(ref text, field_path text)
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
  with recursive nodes(value,path) as (
  select p_document,''::text
@@ -1640,6 +1750,7 @@ CREATE FUNCTION migration.cms_nested_refs(p_document jsonb) RETURNS TABLE(ref te
 $$;
 CREATE FUNCTION migration.cms_package_namespace(p_title text) RETURNS text
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $_$
  with whitespace as (select U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF' chars), normalized as (select lower(btrim(regexp_replace(btrim(coalesce(p_title,''),chars),'[(]upgrade[)]$','','i'),chars) collate pg_catalog."und-x-icu") title,chars from whitespace)
  select case when title ~ ('^(performance vertex max|xoc(['||chars||']*/['||chars||']*extreme overclocking)?)$') then 'performance vertex max' else title end from normalized;
@@ -1682,11 +1793,13 @@ CREATE TABLE cms.uploads (
 );
 CREATE FUNCTION migration.cms_upload_json(p_upload cms.uploads) RETURNS jsonb
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
  select to_jsonb(p_upload)||jsonb_build_object('uploadId',p_upload.upload_id,'kind',p_upload.kind,'fileName',p_upload.file_name,'mimeType',p_upload.declared_mime_type,'byteSize',p_upload.declared_byte_size,'sha1',p_upload.declared_sha1,'sha256',p_upload.declared_sha256,'width',p_upload.declared_width,'height',p_upload.declared_height,'bucket',p_upload.staging_bucket,'path',p_upload.staging_path,'expiresAt',p_upload.expires_at,'status',p_upload.status);
 $$;
 CREATE FUNCTION migration.cms_usable_price(p_price text) RETURNS boolean
     LANGUAGE plpgsql IMMUTABLE
+    SET search_path TO ''
     AS $_$
 declare v text:=btrim(regexp_replace(p_price,'[,$€£₹]','','g'),U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF'); n double precision;
 begin
@@ -1698,6 +1811,7 @@ end;
 $_$;
 CREATE FUNCTION migration.commerce_command_hash(p_operation text, p_payload jsonb, p_generation integer) RETURNS text
     LANGUAGE sql IMMUTABLE STRICT
+    SET search_path TO ''
     AS $$
   select encode(
     extensions.digest(
@@ -1713,6 +1827,7 @@ CREATE FUNCTION migration.commerce_command_hash(p_operation text, p_payload json
 $$;
 CREATE FUNCTION migration.commerce_document_start_times(p_document_ids text[]) RETURNS timestamp with time zone[]
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select coalesce(
     array_agg(distinct candidate.start_time_utc order by candidate.start_time_utc),
@@ -1740,11 +1855,13 @@ CREATE FUNCTION migration.commerce_document_start_times(p_document_ids text[]) R
 $$;
 CREATE FUNCTION migration.commerce_reconcilable_document_types() RETURNS text[]
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
   select array_remove(migration.commerce_shadow_document_types(), 'referral');
 $$;
 CREATE FUNCTION migration.commerce_shadow_document_types() RETURNS text[]
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
   select array[
     'bookingSettings',
@@ -1769,6 +1886,7 @@ CREATE FUNCTION migration.commerce_shadow_document_types() RETURNS text[]
 $$;
 CREATE FUNCTION migration.currency_code(p_value text) RETURNS text
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $_$
   select case
     when upper(btrim(coalesce(p_value, ''))) ~ '^[A-Z]{3}$'
@@ -1778,6 +1896,7 @@ CREATE FUNCTION migration.currency_code(p_value text) RETURNS text
 $_$;
 CREATE FUNCTION migration.document_uuid(p_kind text, p_legacy_id text) RETURNS uuid
     LANGUAGE sql IMMUTABLE STRICT
+    SET search_path TO ''
     AS $$
   select extensions.uuid_generate_v5(
     '6b18b9d2-c7f4-4d04-b02b-9f9db840c632'::uuid,
@@ -1786,12 +1905,14 @@ CREATE FUNCTION migration.document_uuid(p_kind text, p_legacy_id text) RETURNS u
 $$;
 CREATE FUNCTION migration.is_payment_hold_document(document_type text, tombstoned boolean, payload jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
   select coalesce(document_type = 'slotHold' and not tombstoned
     and pg_catalog.lower(coalesce(payload->>'phase', 'active')) in ('payment', 'payment_pending'), false);
 $$;
 CREATE FUNCTION migration.mark_cms_source_imported() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 begin
   update migration.source_documents source set cms_imported = true
@@ -1803,6 +1924,7 @@ end;
 $$;
 CREATE FUNCTION migration.money_subunits(p_value text) RETURNS bigint
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
   select greatest(
     0,
@@ -1811,6 +1933,7 @@ CREATE FUNCTION migration.money_subunits(p_value text) RETURNS bigint
 $$;
 CREATE FUNCTION migration.money_subunits(p_value text, p_currency text) RETURNS bigint
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
       select greatest(0, coalesce(round(migration.try_numeric(p_value) *
         case
@@ -1823,6 +1946,7 @@ CREATE FUNCTION migration.money_subunits(p_value text, p_currency text) RETURNS 
     $$;
 CREATE FUNCTION migration.money_subunits_exact(p_value jsonb) RETURNS bigint
     LANGUAGE plpgsql IMMUTABLE
+    SET search_path TO ''
     AS $_$
 declare
   v_text text;
@@ -1840,6 +1964,7 @@ end;
 $_$;
 CREATE FUNCTION migration.normalize_new_creator_terms_total() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path TO ''
     AS $$
 begin
   new.total_basis_points := greatest(
@@ -1851,6 +1976,7 @@ end;
 $$;
 CREATE FUNCTION migration.payment_currency(p_payload jsonb, p_currency jsonb DEFAULT NULL::jsonb) RETURNS text
     LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
     AS $$
       with currencies as (
         select jsonb_build_array(
@@ -1869,6 +1995,7 @@ CREATE FUNCTION migration.payment_currency(p_payload jsonb, p_currency jsonb DEF
     $$;
 CREATE FUNCTION migration.populate_commerce_mirror_delete_guards() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path TO ''
     AS $$
 begin
   select coalesce(jsonb_object_agg(
@@ -1888,6 +2015,7 @@ end;
 $$;
 CREATE FUNCTION migration.project_commerce_document_ids(p_document_ids text[]) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_before timestamptz[];
@@ -1898,6 +2026,7 @@ begin
   v_before := migration.commerce_document_start_times(p_document_ids);
   v_result := migration.project_commerce_document_ids_unserialized(p_document_ids);
   v_after := migration.commerce_document_start_times(p_document_ids);
+
   select coalesce(
     array_agg(distinct start_time order by start_time),
     '{}'::timestamptz[]
@@ -1907,12 +2036,14 @@ begin
       || coalesce(v_after, '{}'::timestamptz[])
   ) start_time
   where start_time is not null;
+
   perform migration.reconcile_slot_claims_for_times(v_affected);
   return v_result;
 end;
 $$;
 CREATE FUNCTION migration.project_commerce_document_ids_unserialized(p_document_ids text[]) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_counts jsonb;
@@ -1927,6 +2058,7 @@ begin
     raise exception 'A valid list of at most 500 commerce document IDs is required'
       using errcode = '22023';
   end if;
+
   insert into commerce.booking_settings (
     id,
     payload,
@@ -1964,6 +2096,7 @@ begin
     source_updated_at = excluded.source_updated_at,
     imported_at = now(),
     updated_at = now();
+
   insert into commerce.bookings (
     id,
     legacy_sanity_id,
@@ -2094,6 +2227,7 @@ begin
     imported_at = now(),
     updated_at = now(),
     backend_owner = 'sanity';
+
   insert into commerce.coupons (
     id,
     legacy_sanity_id,
@@ -2184,6 +2318,7 @@ begin
     imported_at = now(),
     updated_at = now(),
     backend_owner = 'sanity';
+
   with payment_sources as (
     select
       source.*,
@@ -2359,6 +2494,7 @@ begin
     imported_at = now(),
     updated_at = now(),
     backend_owner = 'sanity';
+
   update commerce.bookings booking
   set
     payment_record_id = payment.id,
@@ -2370,12 +2506,14 @@ begin
     and source.document_type = 'booking'
     and not source.tombstoned
     and booking.legacy_sanity_id = source.legacy_sanity_id;
+
   delete from commerce.payment_events event
   where event.payment_record_id in (
     select payment.id
     from commerce.payment_records payment
     where payment.legacy_sanity_id = any(p_document_ids)
   );
+
   insert into commerce.payment_events (
     id,
     payment_record_id,
@@ -2424,6 +2562,7 @@ begin
   where source.legacy_sanity_id = any(p_document_ids)
     and source.document_type = 'paymentRecord'
     and not source.tombstoned;
+
   insert into commerce.payment_start_claims (
     id,
     legacy_sanity_id,
@@ -2469,6 +2608,7 @@ begin
     source_revision = excluded.source_revision,
     source_hash = excluded.source_hash,
     backend_owner = 'sanity';
+
   insert into commerce.payment_proof_claims (
     id,
     legacy_sanity_id,
@@ -2527,6 +2667,7 @@ begin
     source_revision = excluded.source_revision,
     source_hash = excluded.source_hash,
     backend_owner = 'sanity';
+
   insert into commerce.payment_upgrade_locks (
     id,
     legacy_sanity_id,
@@ -2571,6 +2712,7 @@ begin
     source_revision = excluded.source_revision,
     source_hash = excluded.source_hash,
     backend_owner = 'sanity';
+
   insert into commerce.webhook_receipts (
     id,
     legacy_sanity_id,
@@ -2640,6 +2782,7 @@ begin
     source_revision = excluded.source_revision,
     source_hash = excluded.source_hash,
     backend_owner = 'sanity';
+
   insert into commerce.coupon_redemptions (
     id,
     legacy_sanity_id,
@@ -2709,6 +2852,7 @@ begin
     payload = excluded.payload,
     updated_at = now(),
     backend_owner = 'sanity';
+
   update commerce.payment_records payment
   set
     coupon_redemption_id = redemption.id,
@@ -2720,6 +2864,7 @@ begin
     and source.document_type = 'paymentRecord'
     and not source.tombstoned
     and payment.legacy_sanity_id = source.legacy_sanity_id;
+
   insert into commerce.recovery_cases (
     id,
     legacy_sanity_id,
@@ -2813,6 +2958,7 @@ begin
     resolved_at = excluded.resolved_at,
     updated_at = now(),
     backend_owner = 'sanity';
+
   insert into commerce.slot_holds (
     id,
     legacy_sanity_id,
@@ -2904,6 +3050,7 @@ begin
     imported_at = now(),
     updated_at = now(),
     backend_owner = 'sanity';
+
   insert into commerce.booking_slots (
     id,
     legacy_sanity_id,
@@ -2970,6 +3117,7 @@ begin
     imported_at = now(),
     updated_at = now(),
     backend_owner = 'sanity';
+
   insert into commerce.booking_slots (
     id,
     legacy_sanity_id,
@@ -3020,6 +3168,7 @@ begin
     imported_at = now(),
     updated_at = now(),
     backend_owner = 'sanity';
+
   delete from commerce.slot_claims claim
   where claim.hold_id in (
       select hold.id from commerce.slot_holds hold
@@ -3033,6 +3182,7 @@ begin
       select slot.start_time_utc from commerce.booking_slots slot
       where slot.legacy_sanity_id = any(p_document_ids)
     );
+
   insert into commerce.slot_claims (
     start_time_utc,
     claim_type,
@@ -3056,6 +3206,7 @@ begin
   where slot.status = 'active'
     and slot.backend_owner = 'sanity'
     and slot.legacy_sanity_id = any(p_document_ids);
+
   insert into commerce.slot_claims (
     start_time_utc,
     claim_type,
@@ -3083,6 +3234,7 @@ begin
     and (hold.phase = 'payment' or (hold.phase = 'active'
     and hold.expires_at > now()))
   on conflict (start_time_utc) do nothing;
+
   insert into commerce.rate_limit_buckets (
     bucket_key_hmac,
     window_started_at,
@@ -3123,6 +3275,7 @@ begin
     source_revision = excluded.source_revision,
     source_hash = excluded.source_hash,
     backend_owner = 'sanity';
+
   update migration.source_documents
   set operational_imported = true
   where legacy_sanity_id = any(p_document_ids)
@@ -3143,6 +3296,7 @@ begin
     'refRateLimitBucket'
   )
     and not tombstoned;
+
   select jsonb_build_object(
     'booking_settings', (select count(*) from commerce.booking_settings),
     'bookings', (select count(*) from commerce.bookings where backend_owner = 'sanity'),
@@ -3159,11 +3313,13 @@ begin
     'recovery_cases', (select count(*) from commerce.recovery_cases where backend_owner = 'sanity'),
     'rate_limit_buckets', (select count(*) from commerce.rate_limit_buckets where backend_owner = 'sanity')
   ) into v_counts;
+
   return v_counts;
 end;
 $_$;
 CREATE FUNCTION migration.project_commerce_extensions(p_document_ids text[] DEFAULT NULL::text[]) RETURNS jsonb
     LANGUAGE plpgsql
+    SET search_path TO ''
     AS $$
 declare
   v_emails integer := 0;
@@ -3171,6 +3327,8 @@ declare
   v_referrals integer := 0;
   v_refunds integer := 0;
 begin
+  -- New and changed booking delivery state. Historical-unknown rows stay inert
+  -- unless an explicit sent timestamp is later observed.
   insert into commerce.email_dispatches (
     id, booking_id, recipient_type, recipient_email_hash, idempotency_key,
     status, lease_id, lease_expires_at, provider_message_id, attempt_count,
@@ -3273,6 +3431,7 @@ begin
     cutover_generation = excluded.cutover_generation,
     updated_at = now();
   get diagnostics v_emails = row_count;
+
   insert into commerce.email_dispatches (
     id, booking_id, recipient_type, recipient_email_hash, idempotency_key,
     status, lease_id, lease_expires_at, provider_message_id, attempt_count,
@@ -3359,6 +3518,7 @@ begin
     updated_at = now();
   get diagnostics v_changed = row_count;
   v_emails := v_emails + v_changed;
+
   insert into commerce.referral_ledger (
     id, creator_user_id, entry_type, amount_subunits, currency,
     idempotency_key, legacy_sanity_id, payload, occurred_at,
@@ -3405,6 +3565,7 @@ begin
     backend_owner = excluded.backend_owner,
     cutover_generation = excluded.cutover_generation;
   get diagnostics v_referrals = row_count;
+
   insert into commerce.refunds (
     id, payment_record_id, booking_id, provider, provider_refund_id,
     event_type, status, amount_subunits, currency, full_refund,
@@ -3488,11 +3649,13 @@ begin
     cutover_generation = excluded.cutover_generation,
     updated_at = now();
   get diagnostics v_refunds = row_count;
+
   update migration.source_documents
   set operational_imported = true
   where document_type in ('owedReferral', 'creatorPayout')
     and not tombstoned
     and (p_document_ids is null or legacy_sanity_id = any(p_document_ids));
+
   return jsonb_build_object(
     'email_dispatches', v_emails,
     'referral_ledger', v_referrals,
@@ -3502,6 +3665,7 @@ end;
 $$;
 CREATE FUNCTION migration.project_commerce_recovery_fields(p_document_ids text[] DEFAULT NULL::text[]) RETURNS integer
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_updated integer := 0;
@@ -3535,6 +3699,7 @@ end;
 $$;
 CREATE FUNCTION migration.project_referral_source_change() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 begin
   if new.document_type = 'referral' then
@@ -3545,6 +3710,7 @@ end;
 $$;
 CREATE FUNCTION migration.reconcile_slot_claims_for_times(p_start_times timestamp with time zone[]) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_start_time timestamptz;
@@ -3562,26 +3728,32 @@ begin
     perform pg_catalog.pg_advisory_xact_lock(
       pg_catalog.hashtextextended('commerce-slot:' || v_start_time::text, 0)
     );
+
     select count(*)::integer into v_booking_count
     from commerce.booking_slots slot
     where slot.start_time_utc = v_start_time
       and slot.status = 'active';
+
     select count(*)::integer into v_hold_count
     from commerce.slot_holds hold
     where hold.start_time_utc = v_start_time
       and (hold.phase = 'payment' or (hold.phase = 'active'
       and hold.expires_at > pg_catalog.clock_timestamp()));
+
     if v_booking_count + v_hold_count > 1 then
       raise exception 'commerce slot % has conflicting active owners', v_start_time
         using errcode = '23505', constraint = 'slot_claims_pkey';
     end if;
+
     delete from commerce.slot_claims claim
     where claim.start_time_utc = v_start_time;
+
     if v_booking_count = 1 then
       select * into strict v_booking_slot
       from commerce.booking_slots slot
       where slot.start_time_utc = v_start_time
         and slot.status = 'active';
+
       insert into commerce.slot_claims (
         start_time_utc,
         claim_type,
@@ -3607,6 +3779,7 @@ begin
       where hold.start_time_utc = v_start_time
         and (hold.phase = 'payment' or (hold.phase = 'active'
         and hold.expires_at > pg_catalog.clock_timestamp()));
+
       insert into commerce.slot_claims (
         start_time_utc,
         claim_type,
@@ -3634,6 +3807,7 @@ end;
 $$;
 CREATE FUNCTION migration.record_booking_paid_event() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   begin
     insert into ops.booking_paid_events (
@@ -3662,6 +3836,7 @@ CREATE FUNCTION migration.record_booking_paid_event() RETURNS trigger
   $$;
 CREATE FUNCTION migration.referral_accounting_patch(p_payload jsonb) RETURNS jsonb
     LANGUAGE sql IMMUTABLE STRICT
+    SET search_path TO ''
     AS $$
   select coalesce(jsonb_object_agg(field.key, field.value), '{}'::jsonb)
   from jsonb_each(p_payload) field
@@ -3684,6 +3859,7 @@ CREATE FUNCTION migration.referral_accounting_patch(p_payload jsonb) RETURNS jso
 $$;
 CREATE FUNCTION migration.referral_commerce_patch(p_payload jsonb) RETURNS jsonb
     LANGUAGE sql IMMUTABLE STRICT
+    SET search_path TO ''
     AS $$
   select coalesce(jsonb_object_agg(field.key, field.value), '{}'::jsonb)
   from jsonb_each(p_payload) field
@@ -3710,6 +3886,7 @@ CREATE FUNCTION migration.referral_commerce_patch(p_payload jsonb) RETURNS jsonb
 $$;
 CREATE FUNCTION migration.reject_creator_terms_audit_mutation() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path TO ''
     AS $$
 begin
   raise exception 'creator terms audit rows are immutable' using errcode = '55000';
@@ -3717,6 +3894,7 @@ end;
 $$;
 CREATE FUNCTION migration.release_credential_mirror_wait(p_operation_key text DEFAULT NULL::text) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 begin
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('cms-reference-integrity',0));
@@ -3730,6 +3908,7 @@ end;
 $$;
 CREATE FUNCTION migration.require_asset_record() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 begin
   if exists (
@@ -3756,6 +3935,7 @@ end;
 $$;
 CREATE FUNCTION migration.require_commerce_lock_for_payment_hold_document() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_key bigint := pg_catalog.hashtextextended('cms-reference-integrity', 0);
@@ -3804,6 +3984,7 @@ end;
 $$;
 CREATE FUNCTION migration.require_payment_hold_claim() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_claim commerce.slot_claims%rowtype;
@@ -3811,21 +3992,25 @@ begin
   if new.phase <> 'payment' then
     return new;
   end if;
+
   select * into v_claim
   from commerce.slot_claims claim
   where claim.start_time_utc = new.start_time_utc
   for update;
+
   if not found
      or v_claim.claim_type <> 'hold'
      or v_claim.hold_id is distinct from new.id then
     raise exception 'payment start requires an owned slot claim'
       using errcode = '23505', constraint = 'slot_claims_pkey';
   end if;
+
   return new;
 end;
 $$;
 CREATE FUNCTION migration.resolve_currency(p_values jsonb) RETURNS text
     LANGUAGE plpgsql IMMUTABLE
+    SET search_path TO ''
     AS $_$
     declare
       value jsonb;
@@ -3852,6 +4037,7 @@ CREATE FUNCTION migration.resolve_currency(p_values jsonb) RETURNS text
     $_$;
 CREATE FUNCTION migration.restore_commerce_owners(p_document_ids text[] DEFAULT NULL::text[]) RETURNS void
     LANGUAGE plpgsql
+    SET search_path TO ''
     AS $$
 begin
   update commerce.bookings target
@@ -3863,6 +4049,7 @@ begin
   where source.document_type = 'booking'
     and target.legacy_sanity_id = source.legacy_sanity_id
     and (p_document_ids is null or source.legacy_sanity_id = any(p_document_ids));
+
   update commerce.slot_holds target
   set
     backend_owner = source.backend_owner,
@@ -3872,6 +4059,7 @@ begin
   where source.document_type = 'slotHold'
     and target.legacy_sanity_id = source.legacy_sanity_id
     and (p_document_ids is null or source.legacy_sanity_id = any(p_document_ids));
+
   update commerce.booking_slots target
   set
     backend_owner = source.backend_owner,
@@ -3881,6 +4069,7 @@ begin
   where source.document_type = 'bookingSlot'
     and target.legacy_sanity_id = source.legacy_sanity_id
     and (p_document_ids is null or source.legacy_sanity_id = any(p_document_ids));
+
   update commerce.payment_records target
   set
     backend_owner = source.backend_owner,
@@ -3890,6 +4079,7 @@ begin
   where source.document_type = 'paymentRecord'
     and target.legacy_sanity_id = source.legacy_sanity_id
     and (p_document_ids is null or source.legacy_sanity_id = any(p_document_ids));
+
   update commerce.coupons target
   set
     backend_owner = source.backend_owner,
@@ -3899,6 +4089,7 @@ begin
   where source.document_type = 'coupon'
     and target.legacy_sanity_id = source.legacy_sanity_id
     and (p_document_ids is null or source.legacy_sanity_id = any(p_document_ids));
+
   update commerce.coupon_redemptions target
   set
     backend_owner = source.backend_owner,
@@ -3907,6 +4098,7 @@ begin
   where source.document_type = 'couponRedemption'
     and target.legacy_sanity_id = source.legacy_sanity_id
     and (p_document_ids is null or source.legacy_sanity_id = any(p_document_ids));
+
   update commerce.recovery_cases target
   set
     backend_owner = source.backend_owner,
@@ -3915,24 +4107,28 @@ begin
   where source.document_type in ('paymentRecoveryCase', 'bookingRecoveryCase')
     and target.legacy_sanity_id = source.legacy_sanity_id
     and (p_document_ids is null or source.legacy_sanity_id = any(p_document_ids));
+
   update commerce.payment_start_claims target
   set backend_owner = source.backend_owner
   from migration.source_documents source
   where source.document_type = 'paymentStartClaim'
     and target.legacy_sanity_id = source.legacy_sanity_id
     and (p_document_ids is null or source.legacy_sanity_id = any(p_document_ids));
+
   update commerce.payment_proof_claims target
   set backend_owner = source.backend_owner
   from migration.source_documents source
   where source.document_type = 'paymentProofClaim'
     and target.legacy_sanity_id = source.legacy_sanity_id
     and (p_document_ids is null or source.legacy_sanity_id = any(p_document_ids));
+
   update commerce.payment_upgrade_locks target
   set backend_owner = source.backend_owner
   from migration.source_documents source
   where source.document_type = 'paymentUpgradeLock'
     and target.legacy_sanity_id = source.legacy_sanity_id
     and (p_document_ids is null or source.legacy_sanity_id = any(p_document_ids));
+
   update commerce.webhook_receipts target
   set backend_owner = source.backend_owner
   from migration.source_documents source
@@ -3943,6 +4139,7 @@ end;
 $$;
 CREATE FUNCTION migration.roo_apply_commerce_document_mutations_unbounded(p_command_id text, p_mutations jsonb, p_cutover_generation integer DEFAULT 0) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_command_id text := btrim(coalesce(p_command_id, ''));
@@ -3978,6 +4175,7 @@ begin
   if coalesce(p_cutover_generation, 0) < 0 then
     raise exception 'invalid cutover generation' using errcode = '22023';
   end if;
+
   v_legacy_request_hash := encode(
     extensions.digest(
       (p_mutations || jsonb_build_object('generation', p_cutover_generation))::text,
@@ -3990,9 +4188,11 @@ begin
     p_mutations,
     p_cutover_generation
   );
+
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended(v_command_id, 0)
   );
+
   select * into v_existing
   from migration.commerce_commands
   where command_id = v_command_id
@@ -4004,6 +4204,7 @@ begin
     end if;
     return v_existing.result;
   end if;
+
   select exists (
     select 1
     from jsonb_array_elements(p_mutations) item(value)
@@ -4012,11 +4213,13 @@ begin
         'slotHold', 'paymentStartClaim', 'paymentUpgradeLock'
       )
   ) into v_starts_new_commerce;
+
   if v_starts_new_commerce then
     perform migration.assert_commerce_start_fence(p_cutover_generation);
   else
     perform migration.assert_commerce_write_fence(p_cutover_generation);
   end if;
+
   for v_mutation in
     select value
     from jsonb_array_elements(p_mutations)
@@ -4048,10 +4251,12 @@ begin
       raise exception 'referral commerce mutations must patch an existing record'
         using errcode = '22023';
     end if;
+
     select * into v_current
     from migration.source_documents
     where legacy_sanity_id = v_id
     for update;
+
     if v_operation = 'create' and found and not v_current.tombstoned then
       raise exception 'document already exists: %', v_id using errcode = '23505';
     end if;
@@ -4083,6 +4288,7 @@ begin
       and v_current.source_revision is distinct from v_expected_revision then
       raise exception 'document revision conflict: %', v_id using errcode = 'PT409';
     end if;
+
     if v_operation = 'delete' then
       update migration.source_documents
       set
@@ -4098,6 +4304,7 @@ begin
       v_results := v_results || jsonb_build_array(jsonb_build_object('_id', v_id, 'deleted', true));
       continue;
     end if;
+
     v_payload := v_mutation->'document';
     if v_payload is null or nullif(btrim(coalesce(v_type, '')), '') is null then
       raise exception 'document mutation is missing document type' using errcode = '22023';
@@ -4106,6 +4313,7 @@ begin
       v_payload := v_current.payload
         || migration.referral_commerce_patch(v_payload);
     end if;
+
     if v_type = 'booking' then
       v_payload := commerce.normalize_booking_confirmation_source(v_current.payload, v_payload);
     end if;
@@ -4125,6 +4333,7 @@ begin
       );
     end if;
     v_hash := encode(extensions.digest(v_payload::text, 'sha256'), 'hex');
+
     insert into migration.source_documents (
       legacy_sanity_id, document_type, source_revision, source_hash, payload,
       source_created_at, source_updated_at, first_seen_at, last_seen_at,
@@ -4151,9 +4360,11 @@ begin
     v_changed_ids := array_append(v_changed_ids, v_id);
     v_results := v_results || jsonb_build_array(v_payload);
   end loop;
+
   select coalesce(array_agg(distinct changed_id order by changed_id), '{}'::text[])
   into v_changed_ids
   from unnest(v_changed_ids) changed_id;
+
   if cardinality(v_changed_ids) > 0 then
     perform migration.project_commerce_document_ids(v_changed_ids);
     perform migration.project_commerce_extensions(v_changed_ids);
@@ -4161,6 +4372,7 @@ begin
     perform migration.project_commerce_recovery_fields(v_changed_ids);
     perform migration.cleanup_commerce_document_ids(v_changed_ids);
   end if;
+
   select coalesce(jsonb_agg(source.payload order by source.legacy_sanity_id), '[]'::jsonb)
   into v_documents
   from migration.source_documents source
@@ -4201,17 +4413,22 @@ begin
     'command_id', v_command_id,
     'cutover_generation', p_cutover_generation
   );
+
   insert into migration.commerce_commands (
     command_id, request_hash, cutover_generation, operation, result, completed_at
   ) values (
     v_command_id, v_request_hash, p_cutover_generation,
     'document_mutation', v_result, now()
   );
+
+  
+
   return v_result;
 end;
 $_$;
 CREATE FUNCTION migration.shadow_filter_matches(p_payload jsonb, p_filter jsonb) RETURNS boolean
     LANGUAGE plpgsql STABLE
+    SET search_path TO ''
     AS $_$
 declare
   v_path text := btrim(coalesce(p_filter->>'path', ''));
@@ -4228,6 +4445,7 @@ begin
   v_actual := coalesce(p_payload #> string_to_array(v_path, '.'), 'null'::jsonb);
   v_actual_type := jsonb_typeof(v_actual);
   v_value_type := jsonb_typeof(v_value);
+
   if v_operator = 'eq' then
     return v_actual_type in ('null', 'string', 'number', 'boolean')
       and v_actual_type = v_value_type
@@ -4273,6 +4491,7 @@ end;
 $_$;
 CREATE FUNCTION migration.skip_unchanged_commerce_projection() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path TO ''
     AS $$
   begin
     if (to_jsonb(new) - array['updated_at', 'imported_at', 'sales_attribution']) =
@@ -4284,9 +4503,11 @@ CREATE FUNCTION migration.skip_unchanged_commerce_projection() RETURNS trigger
   $$;
 CREATE FUNCTION migration.suppress_retired_sanity_outbox_insert() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path TO ''
     AS $$ begin return null; end; $$;
 CREATE FUNCTION migration.sync_source_document_payload_revision() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 begin
   if coalesce(new.source_revision, '') <> '' and coalesce(new.payload->>'_rev', '') is distinct from new.source_revision then
@@ -4297,6 +4518,7 @@ end;
 $$;
 CREATE FUNCTION migration.try_boolean(p_value text) RETURNS boolean
     LANGUAGE plpgsql IMMUTABLE
+    SET search_path TO ''
     AS $$
 begin
   if p_value is null or btrim(p_value) = '' then
@@ -4313,6 +4535,7 @@ end;
 $$;
 CREATE FUNCTION migration.try_numeric(p_value text) RETURNS numeric
     LANGUAGE plpgsql IMMUTABLE
+    SET search_path TO ''
     AS $$
 begin
   if p_value is null or btrim(p_value) = '' then
@@ -4325,6 +4548,7 @@ end;
 $$;
 CREATE FUNCTION migration.try_timestamptz(p_value text) RETURNS timestamp with time zone
     LANGUAGE plpgsql STABLE
+    SET search_path TO ''
     AS $$
 begin
   if p_value is null or btrim(p_value) = '' then
@@ -4337,6 +4561,7 @@ end;
 $$;
 CREATE FUNCTION ops.referral_email_failure_rows() RETURNS TABLE(email text, "orderId" text, "bookingId" uuid, "emailDispatchId" uuid, "emailType" text, "recipientType" text, "emailStatus" text, "emailFailureReason" text, "emailAttempts" integer, "providerMessageId" text, "recoveryCaseId" uuid, verdict text, "nextAttemptUTC" timestamp with time zone, "nextAttemptIST" text, "leaseExpiresUTC" timestamp with time zone, "leaseExpiresIST" text, "sentUTC" timestamp with time zone, "sentIST" text, "createdUTC" timestamp with time zone, "createdIST" text, "updatedUTC" timestamp with time zone, "updatedIST" text)
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select
     dispatch.recipient_email,
@@ -4381,6 +4606,7 @@ CREATE FUNCTION ops.referral_email_failure_rows() RETURNS TABLE(email text, "ord
 $$;
 CREATE FUNCTION public.roo_account_by_user_id(p_user_id uuid) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select accounts.principal_account_json(mapping.principal_id, p_user_id)
   from accounts.principal_auth_users mapping
@@ -4388,6 +4614,7 @@ CREATE FUNCTION public.roo_account_by_user_id(p_user_id uuid) RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_ack_booking_paid_events(p_event_ids text[]) RETURNS integer
     LANGUAGE sql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
     with acknowledged as (
       update ops.booking_paid_events paid
@@ -4400,6 +4627,7 @@ CREATE FUNCTION public.roo_ack_booking_paid_events(p_event_ids text[]) RETURNS i
   $$;
 CREATE FUNCTION public.roo_activate_device(p_user_id uuid, p_entitlement_id uuid, p_device_fingerprint_hmac text, p_request_id text, p_device_label text DEFAULT NULL::text, p_app_version text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 begin
   perform accounts.require_active_principal_for_user(p_user_id);
@@ -4415,6 +4643,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_admin_creator_terms_history(p_creator_id uuid, p_limit integer DEFAULT 20) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v_result jsonb;
 begin
@@ -4438,6 +4667,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_admin_list_creator_terms(p_search text DEFAULT ''::text, p_limit integer DEFAULT 100, p_offset integer DEFAULT 0) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_search text := lower(btrim(coalesce(p_search, '')));
@@ -4452,6 +4682,7 @@ begin
   if coalesce(p_offset, -1) < 0 or p_offset > 1000000 then
     raise exception 'offset must be between 0 and 1000000' using errcode = '22023';
   end if;
+
   select coalesce(jsonb_agg(to_jsonb(rows) order by rows.referral_code), '[]'::jsonb)
   into v_result
   from (
@@ -4490,6 +4721,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_admin_update_creator_terms(p_command_id text, p_creator_id uuid, p_expected_version bigint, p_total_basis_points integer, p_commission_basis_points integer, p_discount_basis_points integer, p_bypass_referral_requirement boolean, p_reason text, p_cutover_generation integer DEFAULT 0) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_command_id text := btrim(coalesce(p_command_id, ''));
@@ -4527,6 +4759,7 @@ begin
   if coalesce(p_cutover_generation, -1) < 0 then
     raise exception 'invalid cutover generation' using errcode = '22023';
   end if;
+
   v_request_hash := encode(extensions.digest(jsonb_build_object(
     'creator_id', p_creator_id,
     'expected_version', p_expected_version,
@@ -4537,9 +4770,11 @@ begin
     'reason', v_reason,
     'cutover_generation', p_cutover_generation
   )::text, 'sha256'), 'hex');
+
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended('referral-terms:' || v_command_id, 0)
   );
+
   select * into v_existing
   from accounts.creator_terms_audit
   where command_id = v_command_id;
@@ -4554,6 +4789,7 @@ begin
       'replayed', true
     );
   end if;
+
   select starts_paused into v_starts_paused
   from migration.commerce_control
   where singleton
@@ -4564,6 +4800,7 @@ begin
   if v_starts_paused then
     raise exception 'creator terms writes are paused' using errcode = '55006';
   end if;
+
   select * into v_creator
   from accounts.creator_profiles
   where user_id = p_creator_id
@@ -4577,6 +4814,7 @@ begin
   if nullif(btrim(coalesce(v_creator.legacy_sanity_id, '')), '') is null then
     raise exception 'creator fallback identity is missing' using errcode = '55000';
   end if;
+
   select * into v_source
   from migration.source_documents
   where legacy_sanity_id = v_creator.legacy_sanity_id
@@ -4586,6 +4824,7 @@ begin
   if not found then
     raise exception 'creator fallback document is missing' using errcode = '55000';
   end if;
+
   v_old_terms := jsonb_build_object(
     'creator_id', v_creator.user_id,
     'total_basis_points', v_creator.total_basis_points,
@@ -4594,6 +4833,7 @@ begin
     'bypass_referral_requirement', v_creator.bypass_referral_requirement,
     'terms_version', v_creator.terms_version
   );
+
   v_apply_result := public.roo_apply_commerce_document_mutations(
     'referral-terms:' || v_command_id,
     jsonb_build_array(jsonb_build_object(
@@ -4608,14 +4848,17 @@ begin
     )),
     p_cutover_generation
   );
+
   update accounts.creator_profiles
   set terms_version = v_creator.terms_version + 1,
       updated_at = now()
   where user_id = p_creator_id
   returning * into v_updated;
+
   select * into v_source
   from migration.source_documents
   where legacy_sanity_id = v_creator.legacy_sanity_id;
+
   v_new_terms := jsonb_build_object(
     'creator_id', v_updated.user_id,
     'legacy_sanity_id', v_updated.legacy_sanity_id,
@@ -4626,6 +4869,7 @@ begin
     'terms_version', v_updated.terms_version,
     'mirror_event_key', v_apply_result->>'event_key'
   );
+
   insert into accounts.creator_terms_audit (
     command_id,
     creator_user_id,
@@ -4645,6 +4889,7 @@ begin
     v_new_terms,
     v_source.source_revision
   );
+
   return v_new_terms || jsonb_build_object(
     'command_id', v_command_id,
     'source_revision', v_source.source_revision,
@@ -4655,6 +4900,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_advance_commerce_generation(p_expected_generation integer, p_primary_backend text, p_starts_paused boolean, p_reason text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_previous migration.commerce_control%rowtype;
@@ -4691,6 +4937,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_apply_cms_publish_command(p_command_id text, p_request_hash text, p_actor text, p_mutations jsonb, p_assets jsonb DEFAULT '[]'::jsonb, p_asset_links jsonb DEFAULT '[]'::jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_current migration.source_documents%rowtype;
@@ -4728,6 +4975,7 @@ begin
     raise exception 'invalid CMS publish command input'
       using errcode = '22023';
   end if;
+
   v_mutation := p_mutations->0;
   v_operation := coalesce(v_mutation->>'operation', '');
   v_id := coalesce(v_mutation->>'id', v_mutation->'document'->>'_id', '');
@@ -4740,6 +4988,7 @@ begin
     raise exception 'invalid CMS document mutation'
       using errcode = '22023';
   end if;
+
   insert into migration.cms_publish_commands (
     command_id,
     request_hash,
@@ -4755,11 +5004,13 @@ begin
   )
   on conflict (command_id) do nothing;
   get diagnostics v_inserted = row_count;
+
   if v_inserted = 0 then
     select * into v_existing
     from migration.cms_publish_commands
     where command_id = p_command_id
     for update;
+
     if v_existing.request_hash is distinct from p_request_hash
        or v_existing.actor is distinct from p_actor
        or v_existing.operation is distinct from v_operation then
@@ -4772,6 +5023,7 @@ begin
     raise exception 'CMS command is already processing'
       using errcode = '55006';
   end if;
+
   select * into v_current from migration.source_documents where legacy_sanity_id=v_id for update;
   v_current_exists:=found;
   if p_actor like 'admin:%' and v_operation in ('replace','delete') and
@@ -4795,6 +5047,7 @@ begin
         using errcode = '22023';
     end if;
   end if;
+
   if v_type is null or v_type not in (
     'about',
     'benchmark',
@@ -4824,7 +5077,9 @@ begin
     raise exception 'unsupported CMS document type'
       using errcode = '22023';
   end if;
+
   if v_operation='replace' and v_current_exists and v_current.document_type<>v_type then raise exception 'CMS_TYPE_MISMATCH' using errcode='22023'; end if;
+
   v_singleton:=v_type=any(array['about','bookingSettings','contact','discordBanner','faqSettings','footer','hero','howItWorks','meetTheTeam','packagesSettings','privacyPolicy','proReviewsCarousel','referralBox','services','siteSettings','supportedGames','terms']);
   if v_type='bookingSettings' and v_id<>'6d8a3646-0ed2-44b5-ad45-c5c9d578126a' then raise exception 'CMS_SINGLETON_IDENTITY' using errcode='23514'; end if;
   if v_operation='create' and v_singleton and exists(select 1 from migration.source_documents where document_type=v_type and not tombstoned and legacy_sanity_id<>v_id) then raise exception 'CMS_SINGLETON_EXISTS' using errcode='23505'; end if;
@@ -4842,6 +5097,7 @@ begin
     if v_type='coupon' and exists(select 1 from migration.source_documents redemption where not redemption.tombstoned and redemption.document_type='couponRedemption' and redemption.payload->>'couponId'=v_id) then
       raise exception 'CMS_REFERENCED' using errcode='23503',detail=jsonb_build_object('reason','This coupon has redemption or reservation history. Keep it for accounting.')::text;
     end if;
+    -- CMS document types from the publish allowlist above, including legacy references.
     select jsonb_build_object('referencedBy',jsonb_agg(jsonb_build_object('_id',legacy_sanity_id,'_type',document_type,'title',payload->>'title'))) into v_result
     from (select source.legacy_sanity_id,source.document_type,source.payload from migration.source_documents source where not source.tombstoned and source.legacy_sanity_id<>v_id and source.document_type in ('about','benchmark','bookingSettings','contact','coupon','discordBanner','faqSection','faqSettings','footer','hero','howItWorks','meetTheTeam','package','packagesSettings','privacyPolicy','proReviewsCarousel','referralBox','review','services','siteSettings','supportedGames','terms','tool','upgradeLink') and exists(select 1 from migration.cms_nested_refs(source.payload) refs where refs.ref=v_id) order by source.legacy_sanity_id limit 20) referenced;
     if v_result->'referencedBy'<>'null'::jsonb then raise exception 'CMS_REFERENCED' using errcode='23503',detail=v_result::text; end if;
@@ -4888,6 +5144,7 @@ begin
     end if;
     perform public.roo_upsert_asset(v_asset);
   end loop;
+
   if v_operation<>'delete' then
     for v_ref in select * from migration.cms_nested_refs(v_document) where ref ~ '^(image|file)-' loop
       if not exists(select 1 from cms.assets where legacy_sanity_asset_id=v_ref.ref and migration_status='verified' and verified_at is not null and sha256 ~ '^[0-9a-f]{64}$' and ((v_ref.ref like 'image-%' and storage_bucket='site-content-public' and storage_path like 'images/%') or (v_ref.ref like 'file-%' and storage_bucket='optimization-builds-private' and storage_path like 'builds/%'))) then raise exception 'CMS_ASSET_UNVERIFIED' using errcode='23503',detail=jsonb_build_object('path',v_ref.field_path,'reference',v_ref.ref)::text; end if;
@@ -4906,11 +5163,13 @@ begin
   end if;
   v_mutated_ids := array[v_id];
   if p_actor like 'admin:%' and v_operation='delete' then v_results:=jsonb_build_array(jsonb_build_object('_id',v_id,'_rev',v_current.source_revision,'deleted',true)); end if;
+
   if v_operation <> 'delete' then
     delete from cms.document_assets target
     using cms.documents document
     where target.document_id = document.id
       and document.legacy_sanity_id = v_id;
+
     for v_link in
       select jsonb_build_object('document_legacy_id',v_id,'asset_legacy_id',ref,'field_path',field_path) from migration.cms_nested_refs(v_document) where ref ~ '^(image|file)-'
     loop
@@ -4921,6 +5180,7 @@ begin
         raise exception 'invalid CMS asset link input'
           using errcode = '22023';
       end if;
+
       insert into cms.document_assets (document_id, asset_id, field_path)
       select document.id, asset.id, v_link->>'field_path'
       from cms.documents document
@@ -4929,6 +5189,7 @@ begin
        and asset.migration_status = 'verified'
       where document.legacy_sanity_id = v_id
       on conflict do nothing;
+
       if not exists (
         select 1
         from cms.documents document
@@ -4943,6 +5204,7 @@ begin
       end if;
     end loop;
   end if;
+
   v_result := jsonb_build_object(
     'assets', jsonb_array_length(p_assets),
     'command_id', p_command_id,
@@ -4951,6 +5213,7 @@ begin
     'replayed', false,
     'results', v_results
   );
+
   update migration.cms_publish_commands
   set
     status = 'committed',
@@ -4958,15 +5221,18 @@ begin
     committed_at = now()
   where command_id = p_command_id
     and status = 'processing';
+
   if not found then
     raise exception 'CMS command receipt could not be committed'
       using errcode = '55000';
   end if;
+
   return v_result;
 end;
 $_$;
 CREATE FUNCTION public.roo_apply_commerce_document_mutations(p_command_id text, p_mutations jsonb, p_cutover_generation integer DEFAULT 0) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_mutation jsonb;
@@ -4994,6 +5260,7 @@ begin
   if coalesce(p_cutover_generation, -1) < 0 then
     raise exception 'invalid cutover generation' using errcode = '22023';
   end if;
+
   for v_mutation in
     select value from jsonb_array_elements(p_mutations)
   loop
@@ -5001,11 +5268,13 @@ begin
       raise exception 'commerce mutations must be JSON objects'
         using errcode = '22023';
     end if;
+
     v_operation := v_mutation->>'operation';
     v_document := v_mutation->'document';
     v_id := coalesce(v_mutation->>'id', v_document->>'_id', '');
     v_type := nullif(btrim(coalesce(v_document->>'_type', '')), '');
     v_expected_revision := nullif(v_mutation->>'expected_revision', '');
+
     if v_operation is null or v_operation not in ('create', 'create_if_missing', 'replace', 'delete') then
       raise exception 'unsupported document mutation operation'
         using errcode = '22023';
@@ -5021,6 +5290,7 @@ begin
       raise exception 'document mutation revision is too long'
         using errcode = '22023';
     end if;
+
     if v_operation <> 'delete' then
       if jsonb_typeof(v_document) <> 'object'
          or pg_catalog.octet_length(v_document::text) > 262144
@@ -5036,6 +5306,7 @@ begin
       end if;
     end if;
   end loop;
+
   return migration.roo_apply_commerce_document_mutations_unbounded(
     p_command_id,
     p_mutations,
@@ -5045,6 +5316,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_apply_credential_source_operation(p_operation_key text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_operation accounts.credential_operations%rowtype;
@@ -5061,16 +5333,19 @@ begin
   from accounts.credential_operations operation
   where operation.operation_key = p_operation_key
   for update;
+
   if not found then
     raise exception 'Credential operation was not found'
       using errcode = 'P0002';
   end if;
+
   if v_operation.source_backend <> 'supabase'
      or v_operation.source_recovery_blocked
      or v_operation.status not in ('auth_applied', 'mirrored') then
     raise exception 'Credential source operation is not ready'
       using errcode = '55000';
   end if;
+
   if v_operation.source_applied_at is not null then
     return jsonb_build_object(
       'status', 'source_applied',
@@ -5079,27 +5354,32 @@ begin
       'idempotent', true
     );
   end if;
+
   select *
   into v_source
   from migration.source_documents source
   where source.legacy_sanity_id = v_operation.source_document_id
     and not source.tombstoned
   for update;
+
   if not found then
     raise exception 'Credential source document was not found'
       using errcode = 'P0002';
   end if;
+
   if v_operation.source_preconditions is null
      or v_operation.source_preconditions = '{}'::jsonb
      or not (v_source.payload @> v_operation.source_preconditions) then
     raise exception 'Credential source precondition changed'
       using errcode = 'PT409';
   end if;
+
   v_set := v_operation.source_mutation->'set';
   select coalesce(array_agg(field), '{}'::text[])
   into v_unset
   from jsonb_array_elements_text(v_operation.source_mutation->'unset') field;
   v_document := (v_source.payload || v_set) - v_unset;
+
   v_results := public.roo_apply_document_mutations(
     jsonb_build_array(
       jsonb_build_object(
@@ -5111,10 +5391,12 @@ begin
     )
   );
   v_applied_revision := nullif(v_results->0->>'_rev', '');
+
   if v_applied_revision is null then
     raise exception 'Credential source mutation did not return a revision'
       using errcode = '55000';
   end if;
+
   update accounts.credential_operations operation
   set
     source_applied_revision = v_applied_revision,
@@ -5122,6 +5404,7 @@ begin
     last_error_code = null,
     updated_at = now()
   where operation.id = v_operation.id;
+
   return jsonb_build_object(
     'status', 'source_applied',
     'source_document_id', v_operation.source_document_id,
@@ -5132,6 +5415,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_apply_credential_source_operation_v2(p_operation_key text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_operation accounts.credential_operations%rowtype;
@@ -5150,10 +5434,12 @@ begin
   from accounts.credential_operations operation
   where operation.operation_key = p_operation_key
   for update;
+
   if not found then
     raise exception 'Credential operation was not found'
       using errcode = 'P0002';
   end if;
+
   if v_operation.source_recovery_blocked then
     return jsonb_build_object(
       'status', 'parked',
@@ -5167,6 +5453,7 @@ begin
       'parked_at', v_operation.source_recovery_blocked_at
     );
   end if;
+
   if v_operation.attempt_count >= 6 then
     update accounts.credential_operations operation
     set
@@ -5188,6 +5475,7 @@ begin
       updated_at = now()
     where operation.id = v_operation.id
     returning * into v_operation;
+
     return jsonb_build_object(
       'status', 'parked',
       'retry_status', 'parked',
@@ -5200,6 +5488,7 @@ begin
       'parked_at', v_operation.source_recovery_blocked_at
     );
   end if;
+
   if v_operation.next_retry_at is not null
      and v_operation.next_retry_at > now() then
     return jsonb_build_object(
@@ -5214,6 +5503,7 @@ begin
       'next_retry_at', v_operation.next_retry_at
     );
   end if;
+
   if v_operation.source_backend not in ('sanity','supabase')
      or v_operation.status not in ('auth_applied', 'mirrored') then
     return jsonb_build_object(
@@ -5224,6 +5514,7 @@ begin
       'error_code', 'CREDENTIAL_SOURCE_NOT_READY'
     );
   end if;
+
   if v_operation.source_applied_at is not null then
     return jsonb_build_object(
       'status', 'source_applied',
@@ -5232,12 +5523,14 @@ begin
       'idempotent', true
     );
   end if;
+
   select *
   into v_source
   from migration.source_documents source
   where source.legacy_sanity_id = v_operation.source_document_id
     and not source.tombstoned
   for update;
+
   if not found then
     v_retry := public.roo_record_credential_recovery_failure(
       p_operation_key,
@@ -5250,6 +5543,7 @@ begin
       'source_document_id', v_operation.source_document_id
     );
   end if;
+
   if v_operation.source_preconditions is null
      or v_operation.source_preconditions = '{}'::jsonb
      or not (v_source.payload @> v_operation.source_preconditions) then
@@ -5264,11 +5558,13 @@ begin
       'source_document_id', v_operation.source_document_id
     );
   end if;
+
   v_set := v_operation.source_mutation->'set';
   select coalesce(array_agg(field), '{}'::text[])
   into v_unset
   from jsonb_array_elements_text(v_operation.source_mutation->'unset') field;
   v_document := (v_source.payload || v_set) - v_unset;
+
   begin
     v_results := public.roo_apply_document_mutations(
       jsonb_build_array(
@@ -5292,11 +5588,14 @@ begin
       'source_document_id', v_operation.source_document_id
     );
   end;
+
   v_applied_revision := nullif(v_results->0->>'_rev', '');
+
   if v_applied_revision is null then
     raise exception 'Credential source mutation did not return a revision'
       using errcode = '55000';
   end if;
+
   update accounts.credential_operations operation
   set
     source_applied_revision = v_applied_revision,
@@ -5308,6 +5607,7 @@ begin
     next_retry_at = null,
     updated_at = now()
   where operation.id = v_operation.id;
+
   return jsonb_build_object(
     'status', 'source_applied',
     'source_document_id', v_operation.source_document_id,
@@ -5318,6 +5618,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_apply_document_mutations(p_mutations jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_mutation jsonb;
@@ -5345,6 +5646,7 @@ begin
     raise exception 'p_mutations must be a JSON array'
       using errcode = '22023';
   end if;
+
   for v_mutation in
     select value from jsonb_array_elements(p_mutations)
   loop
@@ -5355,39 +5657,47 @@ begin
       ''
     );
     v_expected_revision := nullif(v_mutation->>'expected_revision', '');
+
     if v_operation is null or v_operation not in ('create', 'create_if_missing', 'replace', 'delete') then
       raise exception 'unsupported document mutation operation'
         using errcode = '22023';
     end if;
+
     if v_id = ''
        or v_id !~ '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
        or position('..' in v_id) > 0 then
       raise exception 'document mutation is missing or has an invalid id'
         using errcode = '22023';
     end if;
+
     select *
     into v_current
     from migration.source_documents
     where legacy_sanity_id = v_id
     for update;
+
     if v_operation = 'create' and found then
       raise exception 'document already exists: %', v_id
         using errcode = '23505';
     end if;
+
     if v_operation = 'create_if_missing' and found then
       v_results := v_results || jsonb_build_array(v_current.payload);
       continue;
     end if;
+
     if v_operation in ('replace', 'delete') and not found then
       raise exception 'document not found: %', v_id
         using errcode = 'P0002';
     end if;
+
     if v_expected_revision is not null
        and found
        and v_current.source_revision is distinct from v_expected_revision then
       raise exception 'document revision conflict: %', v_id
         using errcode = 'PT409';
     end if;
+
     if v_operation = 'delete' then
       v_changed_ids := array_append(v_changed_ids, v_id);
       v_deleted_by_id := jsonb_set(
@@ -5406,8 +5716,10 @@ begin
       );
       continue;
     end if;
+
     v_payload := v_mutation->'document';
     v_type := nullif(btrim(coalesce(v_payload->>'_type', '')), '');
+
     if v_payload is null
        or v_type is null
        or char_length(v_type) > 128
@@ -5415,11 +5727,13 @@ begin
       raise exception 'document mutation is missing document type'
         using errcode = '22023';
     end if;
+
     if v_payload ? '_id'
        and coalesce(v_payload->>'_id', '') <> v_id then
       raise exception 'document mutation identity mismatch'
         using errcode = '22023';
     end if;
+
     v_now := clock_timestamp();
     v_revision := replace(gen_random_uuid()::text, '-', '');
     v_payload := v_payload || jsonb_build_object(
@@ -5428,13 +5742,16 @@ begin
       '_rev', v_revision,
       '_updatedAt', v_now
     );
+
     if not (v_payload ? '_createdAt') then
       v_payload := v_payload || jsonb_build_object(
         '_createdAt',
         coalesce(v_current.payload->'_createdAt', to_jsonb(v_now))
       );
     end if;
+
     v_hash := encode(extensions.digest(v_payload::text, 'sha256'), 'hex');
+
     insert into migration.source_documents (
       legacy_sanity_id,
       document_type,
@@ -5477,6 +5794,7 @@ begin
       backend_owner = 'supabase'
     where v_operation = 'replace';
     get diagnostics v_applied = row_count;
+
     if v_applied = 0 then
       if v_operation = 'create' then
         raise exception 'document already exists: %', v_id
@@ -5488,16 +5806,19 @@ begin
       v_results := v_results || jsonb_build_array(v_payload);
       continue;
     end if;
+
     perform cms.sync_document_from_source(v_payload, v_hash);
     v_changed_ids := array_append(v_changed_ids, v_id);
     v_results := v_results || jsonb_build_array(v_payload);
   end loop;
+
   v_changed_ids := array(
     select distinct changed_id
     from unnest(v_changed_ids) changed_id
     where nullif(btrim(changed_id), '') is not null
     order by changed_id
   );
+
   if cardinality(v_changed_ids) > 0 then
     select coalesce(
       jsonb_agg(
@@ -5513,6 +5834,7 @@ begin
     from migration.source_documents source
     where source.legacy_sanity_id = any(v_changed_ids)
       and not source.tombstoned;
+
     select coalesce(
       jsonb_agg(v_deleted_by_id->changed_id order by changed_id),
       '[]'::jsonb
@@ -5526,6 +5848,7 @@ begin
         where source.legacy_sanity_id = changed_id
           and not source.tombstoned
       );
+
     v_canonical_hash := encode(
       extensions.digest(
         jsonb_build_object(
@@ -5536,12 +5859,16 @@ begin
       ),
       'hex'
     );
+
+    
   end if;
+
   return v_results;
 end;
 $_$;
 CREATE FUNCTION public.roo_apply_referral_registration_mutations(p_mutations jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 begin
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('cms-reference-integrity', 0));
@@ -5551,6 +5878,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_asset_manifest() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select coalesce(
     jsonb_agg(
@@ -5574,6 +5902,7 @@ CREATE FUNCTION public.roo_asset_manifest() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_asset_manifest_for_refs(p_asset_ids text[] DEFAULT NULL::text[], p_source_urls text[] DEFAULT NULL::text[]) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select coalesce(jsonb_agg(jsonb_build_object(
     'legacy_sanity_asset_id', asset.legacy_sanity_asset_id,
@@ -5602,6 +5931,7 @@ CREATE FUNCTION public.roo_asset_manifest_for_refs(p_asset_ids text[] DEFAULT NU
 $$;
 CREATE FUNCTION public.roo_begin_reconcile_record_inspection(p_run_id uuid, p_payment_record_id text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v_now timestamptz; v_seq bigint;
 begin
@@ -5620,6 +5950,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_bootstrap_native_account(p_user_id uuid) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_user auth.users%rowtype;
@@ -5667,6 +5998,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_claim_booking_email_dispatch(p_booking_legacy_id text, p_dispatch_kind text, p_recipient_type text, p_lease_id text, p_lease_seconds integer DEFAULT 120) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_booking_id text := btrim(coalesce(p_booking_legacy_id, ''));
@@ -5683,6 +6015,7 @@ begin
     raise exception 'invalid email dispatch lease request'
       using errcode = '22023';
   end if;
+
   select dispatch.* into v_dispatch
   from commerce.email_dispatches dispatch
   join commerce.bookings booking on booking.id = dispatch.booking_id
@@ -5690,6 +6023,7 @@ begin
     and dispatch.dispatch_kind = v_kind
     and dispatch.recipient_type = v_recipient
   for update of dispatch;
+
   if not found then
     raise exception 'email dispatch ledger row not found'
       using errcode = 'P0002';
@@ -5725,6 +6059,7 @@ begin
       'idempotency_key', v_dispatch.idempotency_key
     );
   end if;
+
   if v_dispatch.lease_id is not null
     and v_dispatch.lease_id <> v_lease_id
     and v_dispatch.lease_expires_at > now() then
@@ -5749,6 +6084,7 @@ begin
       'next_attempt_at', v_dispatch.next_attempt_at
     );
   end if;
+
   update commerce.email_dispatches
   set
     status = 'sending',
@@ -5758,6 +6094,7 @@ begin
     last_error_code = null,
     updated_at = now()
   where id = v_dispatch.id;
+
   return jsonb_build_object(
     'claimed', true,
     'sent', false,
@@ -5770,6 +6107,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_claim_booking_paid_events(p_limit integer) RETURNS TABLE(event_id text, booking_id uuid, payment_record_ref text, provider text, value numeric, currency text, package_title text, attribution jsonb, created_at timestamp with time zone, claimed_until timestamp with time zone)
     LANGUAGE sql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
     with claimable as (
       select pending.event_id
@@ -5798,11 +6136,13 @@ CREATE FUNCTION public.roo_claim_booking_paid_events(p_limit integer) RETURNS TA
   $$;
 CREATE FUNCTION public.roo_claim_contact_retries(p_limit integer) RETURNS TABLE(id uuid, name text, email text, message text, attempts integer)
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   begin
     delete from ops.contact_messages as purged
     where purged.status in ('sent', 'spam')
       and purged.created_at < now() - interval '30 days';
+
     return query
     with due as (
       select candidate.id
@@ -5823,9 +6163,11 @@ CREATE FUNCTION public.roo_claim_contact_retries(p_limit integer) RETURNS TABLE(
   $$;
 CREATE FUNCTION public.roo_claim_document_mutation_mirror_events(p_lease_id uuid, p_limit integer DEFAULT 25, p_lease_seconds integer DEFAULT 120, p_preferred_document_ids text[] DEFAULT NULL::text[]) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$begin return '[]'::jsonb; end;$$;
 CREATE FUNCTION public.roo_claim_entitlement(p_user_id uuid, p_verified_email text, p_purchase_reference text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 begin
   perform accounts.require_active_principal_for_user(p_user_id);
@@ -5838,6 +6180,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_claim_referral_email_dispatch(p_idempotency_key text, p_lease_id uuid, p_lease_seconds integer DEFAULT 120) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_key text := btrim(coalesce(p_idempotency_key, ''));
@@ -5850,6 +6193,7 @@ begin
     raise exception 'invalid referral email lease request'
       using errcode = '22023';
   end if;
+
   select * into v_dispatch
   from accounts.referral_email_dispatches
   where idempotency_key = v_key
@@ -5894,6 +6238,7 @@ begin
       'idempotency_key', v_dispatch.idempotency_key
     );
   end if;
+
   v_source_error := accounts.referral_email_dispatch_source_error(
     v_dispatch.referral_id,
     v_dispatch.dispatch_kind,
@@ -5951,6 +6296,7 @@ begin
       'idempotency_key', v_dispatch.idempotency_key
     );
   end if;
+
   update accounts.referral_email_dispatches
   set status = 'sending',
       attempt_count = attempt_count + 1,
@@ -5960,6 +6306,7 @@ begin
       updated_at = now()
   where id = v_dispatch.id
   returning * into v_dispatch;
+
   return jsonb_build_object(
     'claimed', true,
     'sent', false,
@@ -5975,6 +6322,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_claim_referral_email_dispatches(p_lease_id uuid, p_limit integer DEFAULT 25, p_lease_seconds integer DEFAULT 120) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_rows jsonb;
@@ -5985,6 +6333,7 @@ begin
     raise exception 'invalid referral email batch lease request'
       using errcode = '22023';
   end if;
+
   with eligible as (
     select dispatch.id
     from accounts.referral_email_dispatches dispatch
@@ -6016,6 +6365,7 @@ begin
       updated_at = now()
   from source_invalid
   where dispatch.id = source_invalid.id;
+
   with eligible as (
     select dispatch.id
     from accounts.referral_email_dispatches dispatch
@@ -6045,6 +6395,7 @@ begin
       updated_at = now()
   from terminal
   where dispatch.id = terminal.id;
+
   with candidates as (
     select dispatch.id
     from accounts.referral_email_dispatches dispatch
@@ -6092,11 +6443,13 @@ begin
     '[]'::jsonb
   ) into v_rows
   from claimed;
+
   return v_rows;
 end;
 $$;
 CREATE FUNCTION public.roo_cleanup_commerce_metrics(p_before timestamp with time zone DEFAULT (now() - '14 days'::interval)) RETURNS integer
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_removed integer;
@@ -6109,6 +6462,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_cleanup_commerce_rate_limits(p_now timestamp with time zone DEFAULT now()) RETURNS integer
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_removed integer;
@@ -6121,6 +6475,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_cleanup_expired_supabase_holds(p_cutover_generation integer, p_limit integer DEFAULT 100, p_include_payment_holds boolean DEFAULT true) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_candidate record; v_claim_existed boolean; v_expired_holds integer := 0; v_removed_slot_claims integer := 0;
@@ -6145,6 +6500,7 @@ begin
   where r.state <> 'running' and r.finished_at <= v_now - interval '1 hour'
     and not exists (select 1 from commerce.reconcile_hold_cleanup_blocks b where b.run_id = r.run_id);
   select exists (select 1 from commerce.reconcile_cleanup_runs where state = 'running' and lease_expires_at > v_now) into v_has_active_run;
+
   for v_candidate in
     select hold.id hold_id, hold.phase hold_phase, hold.payment_record_id, source.legacy_sanity_id document_id, source.source_revision, source.payload
     from commerce.slot_holds hold join migration.source_documents source on source.legacy_sanity_id = hold.legacy_sanity_id
@@ -6195,6 +6551,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_cleanup_operational_shadow() RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_expired_holds integer := 0;
@@ -6214,6 +6571,7 @@ begin
     and hold.phase = 'active'
     and hold.expires_at <= now();
   get diagnostics v_expired_holds = row_count;
+
   update commerce.slot_holds hold
   set
     phase = case when hold.expires_at <= now() then 'expired' else 'released' end,
@@ -6230,6 +6588,7 @@ begin
         and not source.tombstoned
     );
   get diagnostics v_removed_source_holds = row_count;
+
   update commerce.booking_slots slot
   set
     status = 'released',
@@ -6247,6 +6606,7 @@ begin
         and not source.tombstoned
     );
   get diagnostics v_released_slots = row_count;
+
   update commerce.booking_slots slot
   set
     status = 'released',
@@ -6263,6 +6623,7 @@ begin
     );
   get diagnostics v_released_slots_additional = row_count;
   v_released_slots := v_released_slots + v_released_slots_additional;
+
   delete from commerce.slot_claims claim
   where claim.backend_owner = 'sanity'
     and (
@@ -6288,10 +6649,12 @@ begin
       )
     );
   get diagnostics v_removed_claims = row_count;
+
   delete from commerce.rate_limit_buckets bucket
   where bucket.backend_owner = 'sanity'
     and bucket.reset_at <= now();
   get diagnostics v_removed_rate_buckets = row_count;
+
   return jsonb_build_object(
     'expired_holds', v_expired_holds,
     'removed_source_holds', v_removed_source_holds,
@@ -6303,6 +6666,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_clear_reconcile_cleanup_block(p_run_id uuid, p_payment_record_id text, p_conclusive_provider_evidence boolean DEFAULT false) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v_now timestamptz; v_started_seq bigint; v_fenced_cleared integer := 0;
 begin
@@ -6330,14 +6694,17 @@ end;
 $$;
 CREATE FUNCTION public.roo_cms_document_revision(p_revision_id uuid) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$ select document from cms.document_revisions where id=p_revision_id; $$;
 CREATE FUNCTION public.roo_cms_document_revisions(p_document_id text, p_limit integer DEFAULT 50) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
  select coalesce(jsonb_agg(jsonb_build_object('revisionId',id,'createdAt',created_at,'actor',actor,'operation',operation) order by created_at desc,id),'[]'::jsonb) from (select * from cms.document_revisions where document_id=p_document_id order by created_at desc,id limit greatest(1,least(coalesce(p_limit,50),100))) r;
 $$;
 CREATE FUNCTION public.roo_cms_image_size_records(p_after text DEFAULT NULL::text, p_limit integer DEFAULT 100) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select coalesce(jsonb_agg(to_jsonb(image) order by image.id), '[]'::jsonb)
   from (
@@ -6372,6 +6739,7 @@ CREATE FUNCTION public.roo_cms_image_size_records(p_after text DEFAULT NULL::tex
 $$;
 CREATE FUNCTION public.roo_cms_publish_command_result(p_command_id text, p_request_hash text, p_actor text) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_command migration.cms_publish_commands%rowtype;
@@ -6383,6 +6751,7 @@ begin
     raise exception 'invalid CMS receipt lookup'
       using errcode = '22023';
   end if;
+
   select * into v_command
   from migration.cms_publish_commands
   where command_id = p_command_id;
@@ -6398,6 +6767,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_commerce_canonical_manifest() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select coalesce(jsonb_agg(jsonb_build_object(
     'id', legacy_sanity_id,
@@ -6409,6 +6779,7 @@ CREATE FUNCTION public.roo_commerce_canonical_manifest() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_commerce_canonical_manifest_for_types(p_document_types text[]) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 begin
   if p_document_types is null or exists (
@@ -6419,6 +6790,7 @@ begin
     raise exception 'manifest requested a type outside the commerce shadow scope'
       using errcode = '22023';
   end if;
+
   return (
     select coalesce(jsonb_agg(jsonb_build_object(
       'id', source.legacy_sanity_id,
@@ -6433,6 +6805,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_commerce_control() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select jsonb_build_object(
     'primary_backend', primary_backend,
@@ -6446,6 +6819,7 @@ CREATE FUNCTION public.roo_commerce_control() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_commerce_derived_count(p_kind text, p_value text) RETURNS bigint
     LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 begin
   if p_kind = 'referral_success' then
@@ -6472,6 +6846,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_commerce_typed_gap_summary() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   with active as (
     select * from migration.source_documents where not tombstoned
@@ -6682,6 +7057,7 @@ CREATE FUNCTION public.roo_commerce_typed_gap_summary() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_complete_booking_email_dispatch(p_idempotency_key text, p_lease_id text, p_success boolean, p_provider_message_id text DEFAULT NULL::text, p_error_code text DEFAULT NULL::text, p_sent_at timestamp with time zone DEFAULT now(), p_next_attempt_at timestamp with time zone DEFAULT NULL::timestamp with time zone) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_key text := btrim(coalesce(p_idempotency_key, ''));
@@ -6693,6 +7069,7 @@ begin
     raise exception 'invalid email dispatch completion'
       using errcode = '22023';
   end if;
+
   select * into v_dispatch
   from commerce.email_dispatches
   where idempotency_key = v_key
@@ -6741,6 +7118,7 @@ begin
     raise exception 'email dispatch lease conflict'
       using errcode = 'PT409';
   end if;
+
   v_status := case
     when coalesce(p_success, false) then 'sent'
     when lower(btrim(coalesce(p_error_code, ''))) = 'email_delivery_unknown' then 'historical_unknown'
@@ -6773,6 +7151,7 @@ begin
     updated_at = now()
   where id = v_dispatch.id
   returning * into v_dispatch;
+
   return jsonb_build_object(
     'completed', true,
     'sent', v_dispatch.status = 'sent',
@@ -6787,6 +7166,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_complete_cms_upload(p_upload_id uuid, p_result jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v cms.uploads%rowtype;a cms.assets%rowtype;v_asset_id text:=coalesce(p_result#>>'{asset,_ref}',p_result->>'assetId',p_result->>'asset_id');
 begin
@@ -6805,6 +7185,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_complete_contact_message(p_id uuid, p_sent boolean, p_provider_message_id text, p_error_code text) RETURNS text
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   declare
     v_row ops.contact_messages%rowtype;
@@ -6814,13 +7195,17 @@ CREATE FUNCTION public.roo_complete_contact_message(p_id uuid, p_sent boolean, p
     from ops.contact_messages
     where id = p_id
     for update;
+
     if not found then
       raise exception 'contact message not found' using errcode = 'P0002';
     end if;
+
     if v_row.status not in ('pending', 'failed') then
       return v_row.status;
     end if;
+
     v_attempts := v_row.attempts + 1;
+
     if coalesce(p_sent, false) then
       update ops.contact_messages
       set status = 'sent',
@@ -6833,6 +7218,7 @@ CREATE FUNCTION public.roo_complete_contact_message(p_id uuid, p_sent boolean, p
       where id = p_id;
       return 'sent';
     end if;
+
     update ops.contact_messages
     set status = case when v_attempts >= 5 then 'dead' else 'failed' end,
       attempts = v_attempts,
@@ -6843,11 +7229,13 @@ CREATE FUNCTION public.roo_complete_contact_message(p_id uuid, p_sent boolean, p
       end,
       lease_until = null
     where id = p_id;
+
     return case when v_attempts >= 5 then 'dead' else 'failed' end;
   end;
   $$;
 CREATE FUNCTION public.roo_complete_credential_migration(p_user_id uuid) RETURNS void
     LANGUAGE sql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   update accounts.credential_migrations
   set
@@ -6862,6 +7250,7 @@ CREATE FUNCTION public.roo_complete_credential_migration(p_user_id uuid) RETURNS
 $$;
 CREATE FUNCTION public.roo_complete_credential_operation(p_operation_key text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_principal_id uuid;
@@ -6872,28 +7261,34 @@ begin
   into v_principal_id
   from accounts.credential_operations operation
   where operation.operation_key = p_operation_key;
+
   if not found then
     raise exception 'Credential operation was not found'
       using errcode = 'P0002';
   end if;
+
   select principal.session_version
   into v_version
   from accounts.principals principal
   where principal.id = v_principal_id
   for update;
+
   if not found then
     raise exception 'Credential principal was not found'
       using errcode = 'P0002';
   end if;
+
   select *
   into v_operation
   from accounts.credential_operations operation
   where operation.operation_key = p_operation_key
   for update;
+
   if v_operation.principal_id is distinct from v_principal_id then
     raise exception 'Credential operation principal changed'
       using errcode = 'PT409';
   end if;
+
   if v_operation.status = 'mirrored' then
     return jsonb_build_object(
       'status', 'mirrored',
@@ -6901,23 +7296,28 @@ begin
       'idempotent', true
     );
   end if;
+
   if v_operation.status <> 'auth_applied' then
     raise exception 'Credential operation is not ready to complete'
       using errcode = '55000';
   end if;
+
   if v_operation.sessions_revoked_at is null then
     raise exception 'Credential sessions have not been revoked'
       using errcode = '55000';
   end if;
+
   if v_operation.source_recovery_blocked then
     raise exception 'Credential source operation requires audited repair'
       using errcode = '55000';
   end if;
+
   if v_operation.source_backend is not null
      and v_operation.source_applied_at is null then
     raise exception 'Credential source operation is not complete'
       using errcode = '55000';
   end if;
+
   update accounts.credential_operations operation
   set
     status = 'mirrored',
@@ -6926,6 +7326,7 @@ begin
     mirrored_at = coalesce(operation.mirrored_at, now()),
     updated_at = now()
   where operation.id = v_operation.id;
+
   return jsonb_build_object(
     'status', 'mirrored',
     'session_version', v_version,
@@ -6935,6 +7336,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_complete_credential_operation_v2(p_operation_key text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_principal_id uuid;
@@ -6946,28 +7348,34 @@ begin
   into v_principal_id
   from accounts.credential_operations operation
   where operation.operation_key = p_operation_key;
+
   if not found then
     raise exception 'Credential operation was not found'
       using errcode = 'P0002';
   end if;
+
   select principal.session_version
   into v_version
   from accounts.principals principal
   where principal.id = v_principal_id
   for update;
+
   if not found then
     raise exception 'Credential principal was not found'
       using errcode = 'P0002';
   end if;
+
   select *
   into v_operation
   from accounts.credential_operations operation
   where operation.operation_key = p_operation_key
   for update;
+
   if v_operation.principal_id is distinct from v_principal_id then
     raise exception 'Credential operation principal changed'
       using errcode = '55000';
   end if;
+
   if v_operation.status = 'mirrored' then
     return jsonb_build_object(
       'status', 'mirrored',
@@ -6975,14 +7383,17 @@ begin
       'idempotent', true
     );
   end if;
+
   if v_operation.status <> 'auth_applied' then
     raise exception 'Credential operation is not ready to complete'
       using errcode = '55000';
   end if;
+
   if v_operation.sessions_revoked_at is null then
     raise exception 'Credential sessions have not been revoked'
       using errcode = '55000';
   end if;
+
   if v_operation.source_recovery_blocked then
     return jsonb_build_object(
       'status', 'parked',
@@ -6994,11 +7405,13 @@ begin
       'last_error', v_operation.last_error
     );
   end if;
+
   if v_operation.source_backend is not null
      and v_operation.source_applied_at is null then
     raise exception 'Credential source operation is not complete'
       using errcode = '55000';
   end if;
+
   update accounts.credential_operations operation
   set
     status = 'mirrored',
@@ -7010,6 +7423,7 @@ begin
     mirrored_at = coalesce(operation.mirrored_at, now()),
     updated_at = now()
   where operation.id = v_operation.id;
+
   return jsonb_build_object(
     'status', 'mirrored',
     'session_version', v_version,
@@ -7019,6 +7433,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_complete_discord_role_assignment(p_user_id uuid, p_generation bigint, p_applied_role text, p_status text, p_error text DEFAULT NULL::text, p_joined boolean DEFAULT false) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v_principal_id uuid; v_row accounts.discord_role_assignments%rowtype;
 begin
@@ -7049,9 +7464,11 @@ end;
 $$;
 CREATE FUNCTION public.roo_complete_document_mutation_mirror_event(p_event_key uuid, p_lease_id uuid, p_success boolean, p_error_code text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$begin return jsonb_build_object('event_key',p_event_key,'status','retired','idempotent',true); end;$$;
 CREATE FUNCTION public.roo_complete_incremental_commerce_sync(p_stream_name text, p_lease_id text, p_run_id uuid, p_cursor_value text, p_source_updated_at timestamp with time zone, p_counters jsonb DEFAULT '{}'::jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_stream_name text := btrim(coalesce(p_stream_name, ''));
@@ -7069,6 +7486,7 @@ begin
     raise exception 'active sync run not found'
       using errcode = 'P0002';
   end if;
+
   update migration.sync_cursors cursor
   set
     cursor_value = p_cursor_value,
@@ -7084,6 +7502,7 @@ begin
     raise exception 'commerce sync lease conflict'
       using errcode = 'PT409';
   end if;
+
   return jsonb_build_object(
     'completed', true,
     'run_id', p_run_id,
@@ -7093,6 +7512,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_complete_reconcile_cleanup_run(p_run_id uuid) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v_now timestamptz; v_state text; v_lease timestamptz; v_remaining integer := 0; v_fenced_seq bigint;
 begin
@@ -7117,6 +7537,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_complete_referral_email_dispatch(p_idempotency_key text, p_lease_id uuid, p_success boolean, p_provider_message_id text DEFAULT NULL::text, p_error_code text DEFAULT NULL::text, p_retry_delay_seconds integer DEFAULT 300) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_key text := btrim(coalesce(p_idempotency_key, ''));
@@ -7132,6 +7553,7 @@ begin
     raise exception 'invalid referral email completion request'
       using errcode = '22023';
   end if;
+
   select * into v_dispatch
   from accounts.referral_email_dispatches
   where idempotency_key = v_key
@@ -7162,6 +7584,7 @@ begin
     raise exception 'referral email dispatch lease conflict'
       using errcode = 'PT409';
   end if;
+
   v_error_code := left(
     regexp_replace(
       coalesce(nullif(btrim(p_error_code), ''), 'email_send_failed'),
@@ -7178,6 +7601,7 @@ begin
       then 'dead_letter'
     else 'retry'
   end;
+
   update accounts.referral_email_dispatches
   set status = v_status,
       provider_message_id = case
@@ -7205,6 +7629,7 @@ begin
       updated_at = now()
   where id = v_dispatch.id
   returning * into v_dispatch;
+
   return jsonb_build_object(
     'completed', true,
     'sent', v_dispatch.status = 'sent',
@@ -7217,6 +7642,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_consume_quote_rate_limit_and_get_pricing(p_bucket_key_hmac text, p_window_started_at timestamp with time zone, p_reset_at timestamp with time zone, p_max integer, p_package_titles text[], p_referral_id text, p_referral_code text, p_coupon_code text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_limit jsonb;
@@ -7235,6 +7661,7 @@ begin
   then
     raise exception 'invalid quote pricing command' using errcode = '22023';
   end if;
+
   v_limit := public.roo_consume_rate_limit(
     p_bucket_key_hmac,
     p_window_started_at,
@@ -7244,6 +7671,7 @@ begin
   if coalesce((v_limit->>'allowed')::boolean, false) is not true then
     return jsonb_build_object('rateLimit', v_limit);
   end if;
+
   select jsonb_build_object(
     '_id', source.legacy_sanity_id,
     'title', source.payload->'title',
@@ -7255,6 +7683,7 @@ begin
     and source.payload->>'title' = any(p_package_titles)
   order by array_position(p_package_titles, source.payload->>'title')
   limit 1;
+
   if btrim(coalesce(p_referral_id, '')) <> '' then
     select jsonb_build_object(
       '_id', source.legacy_sanity_id,
@@ -7283,6 +7712,7 @@ begin
     order by source.legacy_sanity_id
     limit 1;
   end if;
+
   if btrim(coalesce(p_coupon_code, '')) <> '' then
     select jsonb_build_object(
       '_id', source.legacy_sanity_id,
@@ -7305,6 +7735,7 @@ begin
     order by source.legacy_sanity_id
     limit 1;
   end if;
+
   return jsonb_build_object(
     'rateLimit', v_limit,
     'package', v_package,
@@ -7315,6 +7746,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_consume_rate_limit(p_bucket_key_hmac text, p_window_started_at timestamp with time zone, p_reset_at timestamp with time zone, p_max integer) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_count integer;
@@ -7347,6 +7779,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_consume_reauth_grant(p_token_hash text, p_user_id uuid, p_purpose text, p_provider text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v_grant accounts.reauth_grants%rowtype;
 begin
@@ -7366,6 +7799,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_create_cms_upload(p_upload jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v cms.uploads%rowtype; v_id uuid:=(p_upload->>'uploadId')::uuid;v_actor text:=coalesce(p_upload->>'actor','admin:key');v_kind text:=p_upload->>'kind';v_mime text:=p_upload->>'mimeType';v_expiry timestamptz:=(p_upload->>'expiresAt')::timestamptz;
 begin
@@ -7379,6 +7813,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_create_oauth_intent(p_intent jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_flow text := pg_catalog.lower(pg_catalog.btrim(p_intent->>'flow'));
@@ -7427,6 +7862,7 @@ begin
     raise exception 'OAuth reauthentication purpose is invalid'
       using errcode = '22023';
   end if;
+
   if v_target_user_id is not null then
     select mapping.principal_id into v_principal_id
     from accounts.principal_auth_users mapping
@@ -7441,6 +7877,7 @@ begin
       )
     );
   end if;
+
   if v_action = 'reclaim' then
     select * into v_recovery_source
     from accounts.oauth_intents source_intent
@@ -7458,6 +7895,7 @@ begin
       raise exception 'Identity recovery source was not found' using errcode = '42501';
     end if;
   end if;
+
   if v_action in ('link', 'reclaim') then
     if v_reauth_hash !~ '^[0-9a-f]{64}$' then
       raise exception 'Recent authentication is required' using errcode = '42501';
@@ -7477,6 +7915,7 @@ begin
       raise exception 'Recent authentication is required' using errcode = '42501';
     end if;
   end if;
+
   if v_target_user_id is not null then
     update accounts.oauth_intents intent
     set
@@ -7488,6 +7927,7 @@ begin
       and intent.action = v_action
       and intent.status = 'pending';
   end if;
+
   insert into accounts.oauth_intents (
     token_hash,
     flow,
@@ -7515,6 +7955,7 @@ begin
     v_reauth_purpose,
     v_recovery_for_intent_id
   ) returning id into v_id;
+
   if v_reauth_grant_id is not null then
     update accounts.reauth_grants grant_row
     set
@@ -7526,6 +7967,7 @@ begin
       raise exception 'Recent authentication is already in use' using errcode = '42501';
     end if;
   end if;
+
   return pg_catalog.jsonb_build_object(
     'id', v_id,
     'expires_at', v_expires_at
@@ -7534,6 +7976,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_create_reauth_grant(p_user_id uuid, p_token_hash text, p_purpose text, p_provider text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_principal_id uuid;
@@ -7567,6 +8010,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_creator_registration_conflicts(p_email text, p_referral_code text, p_user_id uuid DEFAULT NULL::uuid, p_legacy_sanity_ids text[] DEFAULT '{}'::text[]) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_email text := lower(btrim(coalesce(p_email, '')));
@@ -7589,6 +8033,7 @@ begin
     from accounts.principal_auth_users mapping
     where mapping.user_id = p_user_id;
   end if;
+
   return jsonb_build_object(
     'email_reserved', v_email <> '' and exists (
       select 1
@@ -7643,12 +8088,15 @@ end;
 $_$;
 CREATE FUNCTION public.roo_document_mutation_mirror_backlog() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$select jsonb_build_object('pending',0,'actionable',0,'processing',0,'retry',0,'dead_letters',0,'superseded',0,'overdue',0,'expired_leases',0,'oldest_created_at',null,'oldest_age_seconds',0,'checkpoint',null,'ready',true,'retired',true);$$;
 CREATE FUNCTION public.roo_document_mutation_mirror_status_for_ids(p_document_ids text[]) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$begin return jsonb_build_object('pending',0,'actionable',0,'processing',0,'retry',0,'dead_letters',0,'superseded',0,'overdue',0,'expired_leases',0,'oldest_created_at',null,'oldest_age_seconds',0,'checkpoint',null,'ready',true,'retired',true); end;$$;
 CREATE FUNCTION public.roo_enqueue_referral_email_mutation(p_mutations jsonb, p_referral_id text, p_dispatch_kind text, p_recipient_email text, p_recipient_hash text, p_token_hash text, p_delivery_payload jsonb, p_expires_at timestamp with time zone) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_referral_id text := btrim(coalesce(p_referral_id, ''));
@@ -7713,6 +8161,7 @@ begin
     raise exception 'referral email mutation does not match its dispatch'
       using errcode = '22023';
   end if;
+
   v_idempotency_key := 'referral-email-' || encode(
     extensions.digest(
       v_kind || ':' || v_referral_id || ':' || v_token_hash || ':' || v_recipient_hash,
@@ -7723,6 +8172,7 @@ begin
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended('referral-email:' || v_kind || ':' || v_referral_id, 0)
   );
+
   select * into v_dispatch
   from accounts.referral_email_dispatches
   where idempotency_key = v_idempotency_key
@@ -7754,6 +8204,7 @@ begin
       'token_hash', v_dispatch.token_hash
     );
   end if;
+
   select * into v_dispatch
   from accounts.referral_email_dispatches
   where referral_id = v_referral_id
@@ -7799,6 +8250,7 @@ begin
         updated_at = now()
     where id = v_dispatch.id;
   end if;
+
   perform public.roo_apply_document_mutations(p_mutations);
   v_source_error := accounts.referral_email_dispatch_source_error(
     v_referral_id,
@@ -7833,6 +8285,7 @@ begin
     p_expires_at
   )
   returning * into v_dispatch;
+
   return jsonb_build_object(
     'dispatch_id', v_dispatch.id,
     'idempotency_key', v_dispatch.idempotency_key,
@@ -7844,6 +8297,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_entitlement_status(p_user_id uuid) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 begin
   perform accounts.require_active_principal_for_user(p_user_id);
@@ -7852,6 +8306,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_expired_cms_uploads(p_limit integer DEFAULT 20) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
  select coalesce(jsonb_agg(migration.cms_upload_json(u) order by expires_at,upload_id),'[]'::jsonb) from (
  select * from cms.uploads where staging_cleaned_at is null and expires_at<now()-interval '1 day' and staging_bucket='cms-upload-staging' and staging_path='uploads/'||upload_id::text order by expires_at,upload_id limit greatest(1,least(coalesce(p_limit,20),20))
@@ -7859,6 +8314,7 @@ CREATE FUNCTION public.roo_expired_cms_uploads(p_limit integer DEFAULT 20) RETUR
 $$;
 CREATE FUNCTION public.roo_fail_oauth_intent(p_intent_id uuid, p_token_hash text, p_failure_code text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_intent accounts.oauth_intents%rowtype;
@@ -7867,11 +8323,13 @@ begin
   if v_failure_code !~ '^[a-z0-9_]{1,80}$' then
     raise exception 'OAuth failure code is invalid' using errcode = '22023';
   end if;
+
   select * into v_intent
   from accounts.oauth_intents intent
   where intent.id = p_intent_id
     and intent.token_hash = pg_catalog.lower(pg_catalog.btrim(p_token_hash))
   for update;
+
   if not found then
     raise exception 'OAuth intent was not found' using errcode = 'P0002';
   end if;
@@ -7885,6 +8343,7 @@ begin
   if v_intent.status <> 'pending' then
     raise exception 'OAuth intent is no longer active' using errcode = '22023';
   end if;
+
   update accounts.oauth_intents intent
   set
     status = 'failed',
@@ -7892,6 +8351,7 @@ begin
     completed_at = pg_catalog.now(),
     updated_at = pg_catalog.now()
   where intent.id = v_intent.id;
+
   return pg_catalog.jsonb_build_object(
     'id', v_intent.id,
     'failed', true,
@@ -7902,6 +8362,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_fail_reconcile_cleanup_run(p_run_id uuid) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v_now timestamptz; v_fenced_seq bigint;
 begin
@@ -7916,6 +8377,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_fetch_commerce_availability() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select jsonb_build_object(
     'bookings', coalesce((
@@ -7985,6 +8447,7 @@ CREATE FUNCTION public.roo_fetch_commerce_availability() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_fetch_owner_review_dodo_documents(p_run_id uuid, p_now timestamp with time zone DEFAULT NULL::timestamp with time zone, p_limit integer DEFAULT 20) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v_now timestamptz; v_limit integer := greatest(1, least(coalesce(p_limit, 20), 100)); v_due_cutoff timestamptz; v_result jsonb := '[]'::jsonb;
 begin
@@ -8034,6 +8497,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_fetch_public_content_documents(p_document_types text[] DEFAULT NULL::text[], p_ids text[] DEFAULT NULL::text[], p_filters jsonb DEFAULT '[]'::jsonb, p_limit integer DEFAULT 500) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select jsonb_build_object(
     'revision', public.roo_read_public_content_revision(),
@@ -8042,6 +8506,7 @@ CREATE FUNCTION public.roo_fetch_public_content_documents(p_document_types text[
 $$;
 CREATE FUNCTION public.roo_fetch_recovery_payment_documents(p_backend text, p_statuses text[], p_refunded_status text, p_booked_status text, p_abandoned_status text, p_now timestamp with time zone, p_limit integer DEFAULT 50, p_dodo_enabled boolean DEFAULT true, p_run_id uuid DEFAULT NULL::uuid) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v_now timestamptz; v_result jsonb := '[]'::jsonb; v_limit integer := greatest(1, least(coalesce(p_limit, 50), 100));
 begin
@@ -8096,6 +8561,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_fetch_shadow_documents(p_document_types text[] DEFAULT NULL::text[]) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select coalesce(jsonb_agg(payload order by legacy_sanity_id), '[]'::jsonb)
   from migration.source_documents
@@ -8107,6 +8573,7 @@ CREATE FUNCTION public.roo_fetch_shadow_documents(p_document_types text[] DEFAUL
 $$;
 CREATE FUNCTION public.roo_fetch_shadow_documents_targeted(p_document_types text[] DEFAULT NULL::text[], p_ids text[] DEFAULT NULL::text[], p_filters jsonb DEFAULT '[]'::jsonb, p_limit integer DEFAULT 500) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 begin
   if p_ids is not null then
@@ -8128,6 +8595,7 @@ begin
       ) selected
     );
   end if;
+
   if p_document_types = array['booking']::text[]
     and jsonb_typeof(p_filters) = 'array'
     and jsonb_array_length(p_filters) = 1
@@ -8147,6 +8615,7 @@ begin
       ) selected
     );
   end if;
+
   return (
     select coalesce(jsonb_agg(selected.payload order by selected.legacy_sanity_id), '[]'::jsonb)
     from (
@@ -8167,6 +8636,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_finalize_imported_account_metadata(p_user_id uuid, p_source_revision text, p_source_hash text, p_email_verified boolean DEFAULT false) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_email text;
@@ -8177,20 +8647,24 @@ begin
     raise exception 'account source hash is invalid'
       using errcode = '22023';
   end if;
+
   select primary_email, principal_id
   into v_email, v_principal_id
   from public.profiles
   where user_id = p_user_id;
+
   if not found then
     raise exception 'account profile not found'
       using errcode = 'P0002';
   end if;
+
   update accounts.account_roles
   set
     source_revision = p_source_revision,
     source_hash = p_source_hash,
     backend_owner = 'sanity'
   where user_id = p_user_id;
+
   update accounts.login_aliases
   set
     source_revision = p_source_revision,
@@ -8198,6 +8672,7 @@ begin
     backend_owner = 'sanity',
     updated_at = now()
   where user_id = p_user_id;
+
   update accounts.credential_migrations
   set
     source_revision = p_source_revision,
@@ -8205,18 +8680,25 @@ begin
     backend_owner = 'sanity',
     updated_at = now()
   where user_id = p_user_id;
+
   update accounts.creator_profiles
   set
     backend_owner = 'sanity',
     updated_at = now()
   where user_id = p_user_id;
+
   update accounts.tourney_accounts
   set
     backend_owner = 'sanity',
     updated_at = now()
   where user_id = p_user_id;
+
   if v_email is not null then
+    -- Derived after the profile updates above so a tourney account established by
+    -- roo_import_account_v2 resolves to the 'tourney' domain rather than the
+    -- column default 'referral'.
     v_domain := accounts.principal_domain(v_principal_id);
+
     insert into accounts.identity_links (
       user_id,
       provider,
@@ -8261,6 +8743,7 @@ begin
       source_hash = excluded.source_hash,
       backend_owner = 'sanity';
   end if;
+
   return jsonb_build_object(
     'user_id', p_user_id,
     'email_linked', v_email is not null,
@@ -8271,6 +8754,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_finalize_oauth_intent(p_token_hash text, p_user_id uuid, p_provider text, p_guild_id text DEFAULT NULL::text, p_reauth_token_hash text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_result jsonb;
@@ -8287,6 +8771,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_finalize_oauth_intent_identity_impl(p_token_hash text, p_user_id uuid, p_provider text, p_guild_id text DEFAULT NULL::text, p_reauth_token_hash text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_intent accounts.oauth_intents%rowtype;
@@ -8323,6 +8808,7 @@ begin
      and v_intent.action <> 'reauth' then
     raise exception 'OAuth target user changed' using errcode = '42501';
   end if;
+
   select identity.provider_id into v_provider_subject
   from auth.identities identity
   where identity.user_id = p_user_id and identity.provider = v_provider
@@ -8335,6 +8821,7 @@ begin
       where identity.user_id = p_user_id and identity.provider = v_provider) <> 1 then
     raise exception 'OAuth identity is ambiguous' using errcode = '23505';
   end if;
+
   v_principal_id := accounts.ensure_principal_for_user(
     p_user_id,
     case when v_intent.action = 'signup' then 'signup' else 'link' end
@@ -8343,6 +8830,7 @@ begin
     raise exception 'OAuth principal changed' using errcode = '42501';
   end if;
   perform public.roo_reconcile_auth_identity_links(p_user_id);
+
   if v_intent.action = 'link' and v_intent.reauth_grant_id is not null then
     update accounts.reauth_grants set used_at = now()
     where id = v_intent.reauth_grant_id
@@ -8362,6 +8850,7 @@ begin
         then v_provider else null end
     );
   end if;
+
   update accounts.oauth_intents set
     claimed_user_id = p_user_id,
     principal_id = v_principal_id,
@@ -8382,6 +8871,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_finalize_oauth_intent_v2(p_token_hash text, p_user_id uuid, p_provider text, p_reauth_token_hash text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_result jsonb;
@@ -8404,14 +8894,17 @@ end;
 $$;
 CREATE FUNCTION public.roo_find_verified_cms_asset(p_kind text, p_sha1 text, p_sha256 text) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
  select coalesce(jsonb_agg(to_jsonb(a)),'[]'::jsonb) from (select * from cms.assets where p_kind in ('image','file') and p_sha1 ~ '^[0-9a-f]{40}$' and p_sha256 ~ '^[0-9a-f]{64}$' and legacy_sanity_asset_id like p_kind||'-'||p_sha1||'-%' and sha256=p_sha256 and migration_status='verified' and verified_at is not null order by legacy_sanity_asset_id limit 20) a;
 $_$;
 CREATE FUNCTION public.roo_get_cms_upload(p_upload_id uuid) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$ select migration.cms_upload_json(u) from cms.uploads u where upload_id=p_upload_id; $$;
 CREATE FUNCTION public.roo_get_credential_operation(p_operation_key text) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select jsonb_build_object(
     'operation_key', operation.operation_key,
@@ -8439,6 +8932,7 @@ CREATE FUNCTION public.roo_get_credential_operation(p_operation_key text) RETURN
 $$;
 CREATE FUNCTION public.roo_get_credential_operation_v2(p_operation_key text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 begin
  perform migration.release_credential_mirror_wait(p_operation_key);
@@ -8475,6 +8969,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_grant_account_role(p_user_id uuid, p_role text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v_principal_id uuid;
 begin
@@ -8486,6 +8981,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_import_account(p_account jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_user_id uuid := (p_account->>'user_id')::uuid;
@@ -8501,6 +8997,7 @@ begin
     raise exception 'account import requires user_id and primary_email'
       using errcode = '22023';
   end if;
+
   insert into public.profiles (
     user_id,
     primary_email,
@@ -8533,6 +9030,7 @@ begin
     source_hash = excluded.source_hash,
     source_backend = 'sanity',
     updated_at = now();
+
   for v_role in
     select value from jsonb_array_elements(coalesce(p_account->'roles', '[]'::jsonb))
   loop
@@ -8550,6 +9048,7 @@ begin
     )
     on conflict (user_id, role) do nothing;
   end loop;
+
   for v_alias in
     select value from jsonb_array_elements(coalesce(p_account->'aliases', '[]'::jsonb))
   loop
@@ -8558,10 +9057,12 @@ begin
     from accounts.login_aliases
     where alias_type = v_alias->>'type'
       and normalized_value = lower(btrim(v_alias->>'value'));
+
     if v_existing_user_id is not null and v_existing_user_id <> v_user_id then
       raise exception 'account alias is already assigned'
         using errcode = '23505';
     end if;
+
     insert into accounts.login_aliases (
       user_id,
       alias_type,
@@ -8587,6 +9088,7 @@ begin
       ),
       updated_at = now();
   end loop;
+
   if v_credential is not null and jsonb_typeof(v_credential) = 'object' then
     insert into accounts.credential_migrations (
       user_id,
@@ -8630,6 +9132,7 @@ begin
       ),
       updated_at = now();
   end if;
+
   if v_creator is not null and jsonb_typeof(v_creator) = 'object' then
     insert into accounts.creator_profiles (
       user_id,
@@ -8685,6 +9188,7 @@ begin
       source_hash = excluded.source_hash,
       updated_at = now();
   end if;
+
   if v_tourney is not null and jsonb_typeof(v_tourney) = 'object' then
     insert into accounts.tourney_accounts (
       user_id,
@@ -8722,11 +9226,13 @@ begin
       legacy_payload = excluded.legacy_payload,
       updated_at = now();
   end if;
+
   return jsonb_build_object('user_id', v_user_id, 'imported', true);
 end;
 $$;
 CREATE FUNCTION public.roo_import_account_v2(p_account jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v_result jsonb; v_user_id uuid := (p_account->>'user_id')::uuid; v_active boolean;
 begin
@@ -8744,6 +9250,8 @@ end;
 $$;
 CREATE FUNCTION public.roo_import_and_project_commerce_shadow_batch(p_documents jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    SET statement_timeout TO '20s'
     AS $$
 declare
   v_import jsonb;
@@ -8759,6 +9267,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_import_commerce_shadow_batch(p_documents jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_item jsonb;
@@ -8769,6 +9278,7 @@ begin
     raise exception 'p_documents must be a JSON array'
       using errcode = '22023';
   end if;
+
   for v_item in select value from jsonb_array_elements(p_documents)
   loop
     v_payload := v_item->'payload';
@@ -8779,11 +9289,13 @@ begin
         coalesce(v_type, '') using errcode = '22023';
     end if;
   end loop;
+
   return public.roo_import_shadow_batch(p_documents);
 end;
 $$;
 CREATE FUNCTION public.roo_import_shadow_batch(p_documents jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_item jsonb;
@@ -8799,6 +9311,7 @@ begin
     raise exception 'p_documents must be a JSON array'
       using errcode = '22023';
   end if;
+
   for v_item in
     select value from jsonb_array_elements(p_documents)
   loop
@@ -8806,6 +9319,7 @@ begin
     v_id := coalesce(v_item->>'legacy_sanity_id', v_payload->>'_id');
     v_type := coalesce(v_item->>'document_type', v_payload->>'_type');
     v_hash := v_item->>'source_hash';
+
     if v_id is null or v_type is null or v_payload is null then
       raise exception 'shadow document is missing id, type, or payload'
         using errcode = '22023';
@@ -8818,6 +9332,7 @@ begin
       raise exception 'shadow document hash is invalid for %', v_id
         using errcode = '22023';
     end if;
+
     insert into migration.source_documents (
       legacy_sanity_id,
       document_type,
@@ -8887,6 +9402,7 @@ begin
         )
       );
     get diagnostics v_applied = row_count;
+
     if v_applied = 1 then
       perform cms.sync_document_from_source(v_payload, v_hash);
       v_imported := v_imported + 1;
@@ -8894,6 +9410,7 @@ begin
       v_skipped_stale := v_skipped_stale + 1;
     end if;
   end loop;
+
   return jsonb_build_object(
     'imported', v_imported,
     'skipped_stale', v_skipped_stale
@@ -8902,6 +9419,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_import_tourney_player_account(p_account jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_user_id uuid := (p_account->>'user_id')::uuid;
@@ -8922,10 +9440,15 @@ begin
     raise exception 'tourney player account is invalid'
       using errcode = '22023';
   end if;
+
+  -- Only the generated eight-hex-digit suffix is stripped. A username without one
+  -- yields itself, so the alias insert below collapses into the same row rather
+  -- than duplicating it.
   v_base_username := lower(btrim(regexp_replace(v_username, '-[0-9a-f]{8}$', '')));
   if v_base_username = '' or char_length(v_base_username) > 254 then
     v_base_username := null;
   end if;
+
   insert into public.profiles (
     user_id,
     primary_email,
@@ -8954,12 +9477,14 @@ begin
     legacy_sanity_id = excluded.legacy_sanity_id,
     source_hash = excluded.source_hash,
     updated_at = now();
+
   insert into accounts.account_roles (
     user_id, role, source_backend, legacy_sanity_id, source_hash, backend_owner
   )
   values (v_user_id, 'tourney_player', 'sanity', v_player_id, v_source_hash, 'sanity')
   on conflict (user_id, role) do update
   set source_hash = excluded.source_hash, backend_owner = 'sanity';
+
   insert into accounts.login_aliases (
     user_id,
     alias_type,
@@ -8980,6 +9505,11 @@ begin
     backend_owner = 'sanity',
     updated_at = now()
   where accounts.login_aliases.user_id = excluded.user_id;
+
+  -- Claimed separately from the pair above so a collision cannot abort the import:
+  -- the `where` clause on that ON CONFLICT leaves a row owned by another user
+  -- unchanged, and a zero-row update there would be indistinguishable from success.
+  -- Here the base alias is genuinely optional, so skipping it must be silent.
   if v_base_username is not null and v_base_username <> v_username then
     insert into accounts.login_aliases (
       user_id,
@@ -9003,6 +9533,7 @@ begin
       updated_at = now()
     where accounts.login_aliases.user_id = excluded.user_id;
   end if;
+
   insert into accounts.credential_migrations (
     user_id,
     legacy_sanity_id,
@@ -9033,6 +9564,7 @@ begin
     backend_owner = 'sanity',
     imported_at = coalesce(accounts.credential_migrations.imported_at, now()),
     updated_at = now();
+
   insert into accounts.tourney_accounts (
     user_id,
     username,
@@ -9067,11 +9599,13 @@ begin
     legacy_payload = excluded.legacy_payload,
     backend_owner = 'sanity',
     updated_at = now();
+
   return jsonb_build_object('user_id', v_user_id, 'imported', true);
 end;
 $_$;
 CREATE FUNCTION public.roo_import_tourney_player_account_v2(p_account jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_result jsonb;
@@ -9093,6 +9627,7 @@ begin
   if v_version < 1 then
     raise exception 'tourney player account version is invalid' using errcode = '22023';
   end if;
+
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended('tourney-player-import:' || v_player_id, 0)
   );
@@ -9103,6 +9638,7 @@ begin
   order by (account.user_id = v_user_id) desc
   limit 1
   for update;
+
   if found then
     if v_existing.credential_version !~ '^[0-9]+$' then
       raise exception 'stored tourney player account version is invalid' using errcode = '22023';
@@ -9124,6 +9660,7 @@ begin
       );
     end if;
   end if;
+
   v_result := public.roo_import_tourney_player_account(p_account);
   update accounts.tourney_accounts account
   set lifecycle_status = v_status,
@@ -9141,6 +9678,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_link_domain_discord_identity(p_principal_id uuid, p_domain text, p_provider_subject text, p_provider_email text DEFAULT NULL::text, p_metadata jsonb DEFAULT '{}'::jsonb) RETURNS jsonb
     LANGUAGE sql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select public.roo_link_domain_social_identity(
     p_principal_id, p_domain, 'discord', p_provider_subject,
@@ -9149,6 +9687,7 @@ CREATE FUNCTION public.roo_link_domain_discord_identity(p_principal_id uuid, p_d
 $$;
 CREATE FUNCTION public.roo_link_domain_social_identity(p_principal_id uuid, p_domain text, p_provider text, p_provider_subject text, p_provider_email text DEFAULT NULL::text, p_metadata jsonb DEFAULT '{}'::jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_domain text := lower(btrim(coalesce(p_domain, '')));
@@ -9167,6 +9706,7 @@ begin
               or v_subject ~ '[[:space:]]')) then
     raise exception 'Social link request is invalid' using errcode = '22023';
   end if;
+
   if v_domain = 'tourney' then
     select tourney.user_id into v_user_id
     from accounts.tourney_accounts tourney
@@ -9182,6 +9722,11 @@ begin
     raise exception 'Account was not found in the % domain', v_domain
       using errcode = 'P0002';
   end if;
+
+  -- Scoped to this provider. A principal holding a Discord link in this domain
+  -- must still be able to add a Google one; only a second account of the SAME
+  -- provider is refused, which is what identity_links_one_social_provider_per_*
+  -- enforces at the index level.
   if exists (
     select 1 from accounts.identity_links link
     where link.principal_id = p_principal_id
@@ -9199,6 +9744,7 @@ begin
       'provider', v_provider
     );
   end if;
+
   insert into accounts.identity_links (
     user_id, principal_id, provider, provider_subject, provider_email,
     email_verified, linked_at, last_seen_at, metadata, backend_owner, domain
@@ -9216,6 +9762,7 @@ begin
     backend_owner = excluded.backend_owner
   where accounts.identity_links.principal_id = excluded.principal_id;
   get diagnostics v_linked = row_count;
+
   if v_linked = 0 then
     return jsonb_build_object(
       'linked', false,
@@ -9227,6 +9774,7 @@ begin
       'provider', v_provider
     );
   end if;
+
   return jsonb_build_object(
     'linked', true,
     'principal_id', p_principal_id,
@@ -9239,6 +9787,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_link_tourney_discord_identity(p_principal_id uuid, p_provider_subject text, p_provider_email text DEFAULT NULL::text, p_metadata jsonb DEFAULT '{}'::jsonb) RETURNS jsonb
     LANGUAGE sql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select public.roo_link_domain_social_identity(
     p_principal_id, 'tourney', 'discord', p_provider_subject,
@@ -9247,6 +9796,7 @@ CREATE FUNCTION public.roo_link_tourney_discord_identity(p_principal_id uuid, p_
 $$;
 CREATE FUNCTION public.roo_list_credential_recovery(p_limit integer DEFAULT 10) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_result jsonb;
@@ -9275,6 +9825,7 @@ begin
       null
     );
   end loop;
+
   select coalesce(
     jsonb_agg(
       jsonb_build_object(
@@ -9312,11 +9863,13 @@ begin
   ) operation
   left join accounts.creator_profiles creator
     on creator.principal_id = operation.principal_id;
+
   return v_result;
 end;
 $$;
 CREATE FUNCTION public.roo_list_credential_recovery_v2(p_limit integer DEFAULT 10) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_result jsonb;
@@ -9344,6 +9897,7 @@ begin
   where operation.status in ('prepared', 'auth_applied')
     and not operation.source_recovery_blocked
     and operation.attempt_count >= 6;
+
   for v_operation_key in
     select operation.operation_key
     from accounts.principals principal
@@ -9375,6 +9929,7 @@ begin
       null
     );
   end loop;
+
   select coalesce(
     jsonb_agg(
       jsonb_build_object(
@@ -9423,11 +9978,13 @@ begin
   ) operation
   left join accounts.creator_profiles creator
     on creator.principal_id = operation.principal_id;
+
   return v_result;
 end;
 $$;
 CREATE FUNCTION public.roo_list_email_dispatch_recovery_bookings(p_dispatch_kind text, p_now timestamp with time zone DEFAULT now(), p_limit integer DEFAULT 20) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select coalesce(jsonb_agg(candidate.legacy_sanity_id order by candidate.updated_at), '[]'::jsonb)
   from (
@@ -9482,6 +10039,7 @@ CREATE FUNCTION public.roo_list_email_dispatch_recovery_bookings(p_dispatch_kind
 $$;
 CREATE FUNCTION public.roo_mark_cms_upload_staging_cleaned(p_upload_id uuid) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v cms.uploads%rowtype;
 begin
@@ -9492,6 +10050,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_mark_credential_operation(p_operation_key text, p_status text, p_error_code text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_principal_id uuid;
@@ -9502,32 +10061,39 @@ begin
     raise exception 'Credential status is invalid'
       using errcode = '22023';
   end if;
+
   select operation.principal_id
   into v_principal_id
   from accounts.credential_operations operation
   where operation.operation_key = p_operation_key;
+
   if not found then
     raise exception 'Credential operation was not found'
       using errcode = 'P0002';
   end if;
+
   select principal.session_version
   into v_version
   from accounts.principals principal
   where principal.id = v_principal_id
   for update;
+
   if not found then
     raise exception 'Credential principal was not found'
       using errcode = 'P0002';
   end if;
+
   select *
   into v_row
   from accounts.credential_operations operation
   where operation.operation_key = p_operation_key
   for update;
+
   if v_row.principal_id is distinct from v_principal_id then
     raise exception 'Credential operation principal changed'
       using errcode = 'PT409';
   end if;
+
   if v_row.status = 'mirrored' then
     return jsonb_build_object(
       'id', v_row.id,
@@ -9536,6 +10102,7 @@ begin
       'idempotent', true
     );
   end if;
+
   if v_row.status = 'auth_applied' and p_status = 'auth_applied' then
     if v_row.sessions_revoked_at is null then
       update accounts.principals principal
@@ -9545,16 +10112,19 @@ begin
       where principal.id = v_principal_id
         and principal.status = 'active'
       returning principal.session_version into v_version;
+
       if v_version is null then
         raise exception 'Active principal was not found'
           using errcode = 'P0002';
       end if;
+
       delete from auth.sessions session
       where session.user_id in (
         select mapping.user_id
         from accounts.principal_auth_users mapping
         where mapping.principal_id = v_principal_id
       );
+
       update accounts.credential_operations operation
       set
         sessions_revoked_at = now(),
@@ -9570,12 +10140,14 @@ begin
       'idempotent', true
     );
   end if;
+
   if p_status = 'mirrored'
      or (p_status = 'failed' and v_row.status <> 'prepared')
      or v_row.status not in ('prepared', 'auth_applied') then
     raise exception 'Credential status transition is invalid'
       using errcode = '55000';
   end if;
+
   update accounts.credential_operations operation
   set
     status = p_status,
@@ -9589,6 +10161,7 @@ begin
     updated_at = now()
   where operation.id = v_row.id
   returning * into v_row;
+
   if p_status = 'auth_applied' then
     update accounts.principals principal
     set
@@ -9597,24 +10170,29 @@ begin
     where principal.id = v_principal_id
       and principal.status = 'active'
     returning principal.session_version into v_version;
+
     if v_version is null then
       raise exception 'Active principal was not found'
         using errcode = 'P0002';
     end if;
+
     delete from auth.sessions session
     where session.user_id in (
       select mapping.user_id
       from accounts.principal_auth_users mapping
       where mapping.principal_id = v_principal_id
     );
+
     update accounts.credential_operations operation
     set
       sessions_revoked_at = now(),
       updated_at = now()
     where operation.id = v_row.id
     returning * into v_row;
+
     perform public.roo_complete_credential_migration(v_row.user_id);
   end if;
+
   return jsonb_build_object(
     'id', v_row.id,
     'status', v_row.status,
@@ -9625,6 +10203,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_mark_credential_operation_v2(p_operation_key text, p_status text, p_error_code text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_principal_id uuid;
@@ -9635,32 +10214,39 @@ begin
     raise exception 'Credential status is invalid'
       using errcode = '22023';
   end if;
+
   select operation.principal_id
   into v_principal_id
   from accounts.credential_operations operation
   where operation.operation_key = p_operation_key;
+
   if not found then
     raise exception 'Credential operation was not found'
       using errcode = 'P0002';
   end if;
+
   select principal.session_version
   into v_version
   from accounts.principals principal
   where principal.id = v_principal_id
   for update;
+
   if not found then
     raise exception 'Credential principal was not found'
       using errcode = 'P0002';
   end if;
+
   select *
   into v_row
   from accounts.credential_operations operation
   where operation.operation_key = p_operation_key
   for update;
+
   if v_row.principal_id is distinct from v_principal_id then
     raise exception 'Credential operation principal changed'
       using errcode = '55000';
   end if;
+
   if v_row.status = 'mirrored' then
     return jsonb_build_object(
       'id', v_row.id,
@@ -9669,6 +10255,7 @@ begin
       'idempotent', true
     );
   end if;
+
   if v_row.status = 'auth_applied' and p_status = 'auth_applied' then
     if v_row.sessions_revoked_at is null then
       update accounts.principals principal
@@ -9678,16 +10265,19 @@ begin
       where principal.id = v_principal_id
         and principal.status = 'active'
       returning principal.session_version into v_version;
+
       if v_version is null then
         raise exception 'Active principal was not found'
           using errcode = 'P0002';
       end if;
+
       delete from auth.sessions session
       where session.user_id in (
         select mapping.user_id
         from accounts.principal_auth_users mapping
         where mapping.principal_id = v_principal_id
       );
+
       update accounts.credential_operations operation
       set
         sessions_revoked_at = now(),
@@ -9703,12 +10293,14 @@ begin
       'idempotent', true
     );
   end if;
+
   if p_status = 'mirrored'
      or (p_status = 'failed' and v_row.status <> 'prepared')
      or v_row.status not in ('prepared', 'auth_applied') then
     raise exception 'Credential status transition is invalid'
       using errcode = '55000';
   end if;
+
   update accounts.credential_operations operation
   set
     status = p_status,
@@ -9737,6 +10329,7 @@ begin
     updated_at = now()
   where operation.id = v_row.id
   returning * into v_row;
+
   if p_status = 'auth_applied' then
     update accounts.principals principal
     set
@@ -9745,24 +10338,29 @@ begin
     where principal.id = v_principal_id
       and principal.status = 'active'
     returning principal.session_version into v_version;
+
     if v_version is null then
       raise exception 'Active principal was not found'
         using errcode = 'P0002';
     end if;
+
     delete from auth.sessions session
     where session.user_id in (
       select mapping.user_id
       from accounts.principal_auth_users mapping
       where mapping.principal_id = v_principal_id
     );
+
     update accounts.credential_operations operation
     set
       sessions_revoked_at = now(),
       updated_at = now()
     where operation.id = v_row.id
     returning * into v_row;
+
     perform public.roo_complete_credential_migration(v_row.user_id);
   end if;
+
   return jsonb_build_object(
     'id', v_row.id,
     'status', v_row.status,
@@ -9773,6 +10371,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_mark_credential_source_applied(p_operation_key text, p_source_revision text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_operation accounts.credential_operations%rowtype;
@@ -9781,26 +10380,31 @@ begin
     raise exception 'Credential source revision is invalid'
       using errcode = '22023';
   end if;
+
   select *
   into v_operation
   from accounts.credential_operations operation
   where operation.operation_key = p_operation_key
   for update;
+
   if not found then
     raise exception 'Credential operation was not found'
       using errcode = 'P0002';
   end if;
+
   if v_operation.source_backend <> 'sanity'
      or v_operation.source_recovery_blocked
      or v_operation.status not in ('auth_applied', 'mirrored') then
     raise exception 'Credential source operation is not ready'
       using errcode = '55000';
   end if;
+
   if v_operation.source_applied_at is not null
      and v_operation.source_applied_revision is distinct from p_source_revision then
     raise exception 'Credential source revision conflicts'
       using errcode = 'PT409';
   end if;
+
   update accounts.credential_operations operation
   set
     source_applied_revision = coalesce(
@@ -9811,6 +10415,7 @@ begin
     last_error_code = null,
     updated_at = now()
   where operation.id = v_operation.id;
+
   return jsonb_build_object(
     'status', 'source_applied',
     'source_document_id', v_operation.source_document_id,
@@ -9824,6 +10429,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_mark_credential_source_applied_v2(p_operation_key text, p_source_revision text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_operation accounts.credential_operations%rowtype;
@@ -9833,15 +10439,18 @@ begin
     raise exception 'Credential source revision is invalid'
       using errcode = '22023';
   end if;
+
   select *
   into v_operation
   from accounts.credential_operations operation
   where operation.operation_key = p_operation_key
   for update;
+
   if not found then
     raise exception 'Credential operation was not found'
       using errcode = 'P0002';
   end if;
+
   if v_operation.source_recovery_blocked then
     return jsonb_build_object(
       'status', 'parked',
@@ -9854,6 +10463,7 @@ begin
       'parked_at', v_operation.source_recovery_blocked_at
     );
   end if;
+
   if v_operation.next_retry_at is not null
      and v_operation.next_retry_at > now() then
     return jsonb_build_object(
@@ -9867,6 +10477,7 @@ begin
       'next_retry_at', v_operation.next_retry_at
     );
   end if;
+
   if v_operation.source_backend <> 'sanity'
      or v_operation.status not in ('auth_applied', 'mirrored') then
     return jsonb_build_object(
@@ -9877,6 +10488,7 @@ begin
       'error_code', 'CREDENTIAL_SOURCE_NOT_READY'
     );
   end if;
+
   if v_operation.source_applied_at is not null
      and v_operation.source_applied_revision is distinct from p_source_revision then
     v_retry := public.roo_record_credential_recovery_failure(
@@ -9888,6 +10500,7 @@ begin
     );
     return v_retry;
   end if;
+
   update accounts.credential_operations operation
   set
     source_applied_revision = coalesce(
@@ -9902,6 +10515,7 @@ begin
     next_retry_at = null,
     updated_at = now()
   where operation.id = v_operation.id;
+
   return jsonb_build_object(
     'status', 'source_applied',
     'source_document_id', v_operation.source_document_id,
@@ -9915,6 +10529,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_merge_account_principals(p_primary_grant_hash text, p_secondary_grant_hash text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_primary accounts.reauth_grants%rowtype;
@@ -9963,6 +10578,7 @@ begin
   ) then
     raise exception 'Account domains or providers conflict' using errcode = '23505';
   end if;
+
   delete from accounts.account_roles secondary_role
   where secondary_role.principal_id = v_secondary.principal_id
     and exists (
@@ -10009,6 +10625,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_migration_history() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select coalesce(jsonb_agg(jsonb_build_object(
     'version', history.version,
@@ -10018,6 +10635,7 @@ CREATE FUNCTION public.roo_migration_history() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_prepare_credential_operation(p_operation_key text, p_user_id uuid, p_password_hash text, p_source_revision text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare v_principal_id uuid; v_row accounts.credential_operations%rowtype;
 begin
@@ -10040,6 +10658,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_prepare_credential_operation_v2(p_operation_key text, p_user_id uuid, p_password_hash text, p_source_backend text, p_source_document_id text, p_source_expected_revision text, p_source_preconditions jsonb, p_source_mutation jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_principal_id uuid;
@@ -10072,6 +10691,7 @@ begin
   into v_principal_id
   from accounts.principal_auth_users mapping
   where mapping.user_id = p_user_id;
+
   if v_principal_id is null
      or p_password_hash !~ '^[$]2[aby][$][0-9]{2}[$]'
      or nullif(btrim(p_operation_key), '') is null
@@ -10108,7 +10728,9 @@ begin
     raise exception 'Credential source operation is invalid'
       using errcode = '22023';
   end if;
+
   perform (v_set->>'passwordChangedAt')::timestamptz;
+
   perform 1
   from accounts.principals principal
   where principal.id = v_principal_id
@@ -10118,11 +10740,13 @@ begin
     raise exception 'Active principal was not found'
       using errcode = 'P0002';
   end if;
+
   select *
   into v_existing
   from accounts.credential_operations operation
   where operation.operation_key = p_operation_key
   for update;
+
   if found then
     if v_existing.user_id is distinct from p_user_id
        or v_existing.principal_id is distinct from v_principal_id
@@ -10148,6 +10772,7 @@ begin
       'idempotent', true
     );
   end if;
+
   if exists (
     select 1
     from accounts.credential_operations operation
@@ -10157,6 +10782,7 @@ begin
     raise exception 'Another credential operation is in progress'
       using errcode = '55006';
   end if;
+
   insert into accounts.credential_operations (
     operation_key,
     user_id,
@@ -10192,10 +10818,12 @@ begin
     and accounts.credential_operations.source_preconditions = excluded.source_preconditions
     and accounts.credential_operations.source_mutation = excluded.source_mutation
   returning * into v_row;
+
   if v_row.id is null then
     raise exception 'Credential operation conflicts'
       using errcode = '23505';
   end if;
+
   return jsonb_build_object(
     'id', v_row.id,
     'status', v_row.status,
@@ -10211,6 +10839,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_project_operational_shadow() RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_counts jsonb;
@@ -10251,6 +10880,7 @@ begin
     source_updated_at = excluded.source_updated_at,
     imported_at = now(),
     updated_at = now();
+
   insert into commerce.bookings (
     id,
     legacy_sanity_id,
@@ -10380,6 +11010,7 @@ begin
     imported_at = now(),
     updated_at = now(),
     backend_owner = 'sanity';
+
   insert into commerce.coupons (
     id,
     legacy_sanity_id,
@@ -10469,6 +11100,7 @@ begin
     imported_at = now(),
     updated_at = now(),
     backend_owner = 'sanity';
+
   with payment_sources as (
     select
       source.*,
@@ -10643,6 +11275,7 @@ begin
     imported_at = now(),
     updated_at = now(),
     backend_owner = 'sanity';
+
   update commerce.bookings booking
   set
     payment_record_id = payment.id,
@@ -10653,7 +11286,9 @@ begin
   where source.document_type = 'booking'
     and not source.tombstoned
     and booking.legacy_sanity_id = source.legacy_sanity_id;
+
   delete from commerce.payment_events where backend_owner = 'sanity';
+
   insert into commerce.payment_events (
     id,
     payment_record_id,
@@ -10701,6 +11336,7 @@ begin
   ) event(payload)
   where source.document_type = 'paymentRecord'
     and not source.tombstoned;
+
   insert into commerce.payment_start_claims (
     id,
     legacy_sanity_id,
@@ -10745,6 +11381,7 @@ begin
     source_revision = excluded.source_revision,
     source_hash = excluded.source_hash,
     backend_owner = 'sanity';
+
   insert into commerce.payment_proof_claims (
     id,
     legacy_sanity_id,
@@ -10802,6 +11439,7 @@ begin
     source_revision = excluded.source_revision,
     source_hash = excluded.source_hash,
     backend_owner = 'sanity';
+
   insert into commerce.payment_upgrade_locks (
     id,
     legacy_sanity_id,
@@ -10845,6 +11483,7 @@ begin
     source_revision = excluded.source_revision,
     source_hash = excluded.source_hash,
     backend_owner = 'sanity';
+
   insert into commerce.webhook_receipts (
     id,
     legacy_sanity_id,
@@ -10913,6 +11552,7 @@ begin
     source_revision = excluded.source_revision,
     source_hash = excluded.source_hash,
     backend_owner = 'sanity';
+
   insert into commerce.coupon_redemptions (
     id,
     legacy_sanity_id,
@@ -10981,6 +11621,7 @@ begin
     payload = excluded.payload,
     updated_at = now(),
     backend_owner = 'sanity';
+
   update commerce.payment_records payment
   set
     coupon_redemption_id = redemption.id,
@@ -10991,6 +11632,7 @@ begin
   where source.document_type = 'paymentRecord'
     and not source.tombstoned
     and payment.legacy_sanity_id = source.legacy_sanity_id;
+
   insert into commerce.recovery_cases (
     id,
     legacy_sanity_id,
@@ -11083,6 +11725,7 @@ begin
     resolved_at = excluded.resolved_at,
     updated_at = now(),
     backend_owner = 'sanity';
+
   insert into commerce.slot_holds (
     id,
     legacy_sanity_id,
@@ -11173,6 +11816,7 @@ begin
     imported_at = now(),
     updated_at = now(),
     backend_owner = 'sanity';
+
   insert into commerce.booking_slots (
     id,
     legacy_sanity_id,
@@ -11238,6 +11882,7 @@ begin
     imported_at = now(),
     updated_at = now(),
     backend_owner = 'sanity';
+
   insert into commerce.booking_slots (
     id,
     legacy_sanity_id,
@@ -11287,7 +11932,9 @@ begin
     imported_at = now(),
     updated_at = now(),
     backend_owner = 'sanity';
+
   delete from commerce.slot_claims where backend_owner = 'sanity';
+
   insert into commerce.slot_claims (
     start_time_utc,
     claim_type,
@@ -11319,6 +11966,7 @@ begin
         and claim.legacy_sanity_id = slot.legacy_sanity_id
         and claim.backend_owner = 'supabase'
     );
+
   insert into commerce.slot_claims (
     start_time_utc,
     claim_type,
@@ -11345,6 +11993,7 @@ begin
     and (hold.phase = 'payment' or (hold.phase = 'active'
     and hold.expires_at > now()))
   on conflict (start_time_utc) do nothing;
+
   insert into commerce.rate_limit_buckets (
     bucket_key_hmac,
     window_started_at,
@@ -11384,6 +12033,7 @@ begin
     source_revision = excluded.source_revision,
     source_hash = excluded.source_hash,
     backend_owner = 'sanity';
+
   update migration.source_documents
   set operational_imported = true
   where document_type in (
@@ -11403,6 +12053,7 @@ begin
     'refRateLimitBucket'
   )
     and not tombstoned;
+
   select jsonb_build_object(
     'booking_settings', (select count(*) from commerce.booking_settings),
     'bookings', (select count(*) from commerce.bookings where backend_owner = 'sanity'),
@@ -11419,12 +12070,14 @@ begin
     'recovery_cases', (select count(*) from commerce.recovery_cases where backend_owner = 'sanity'),
     'rate_limit_buckets', (select count(*) from commerce.rate_limit_buckets where backend_owner = 'sanity')
   ) into v_counts;
+
   perform migration.restore_commerce_owners(null);
   return v_counts;
 end;
 $_$;
 CREATE FUNCTION public.roo_project_referral_account_shadow(p_legacy_sanity_ids text[] DEFAULT NULL::text[]) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_profiles integer := 0;
@@ -11460,6 +12113,7 @@ begin
       or source.legacy_sanity_id = any(p_legacy_sanity_ids)
     );
   get diagnostics v_profiles = row_count;
+
   update accounts.creator_profiles creator set
     referral_code = coalesce(
       nullif(lower(btrim(source.payload#>>'{slug,current}')), ''), creator.referral_code
@@ -11557,6 +12211,7 @@ begin
       or source.legacy_sanity_id = any(p_legacy_sanity_ids)
     );
   get diagnostics v_creators = row_count;
+
   update accounts.login_aliases alias set
     verified = true,
     source_revision = source.source_revision,
@@ -11590,6 +12245,7 @@ begin
       or source.legacy_sanity_id = any(p_legacy_sanity_ids)
     );
   get diagnostics v_aliases = row_count;
+
   update accounts.identity_links identity set
     email_verified = true,
     last_seen_at = now(),
@@ -11616,6 +12272,7 @@ begin
       or source.legacy_sanity_id = any(p_legacy_sanity_ids)
     );
   get diagnostics v_identities = row_count;
+
   return jsonb_build_object(
     'profiles', v_profiles,
     'creator_profiles', v_creators,
@@ -11626,6 +12283,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_read_oauth_intent(p_intent_id uuid, p_token_hash text) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select jsonb_build_object(
     'id', intent.id,
@@ -11645,6 +12303,7 @@ CREATE FUNCTION public.roo_read_oauth_intent(p_intent_id uuid, p_token_hash text
 $$;
 CREATE FUNCTION public.roo_read_public_content_revision() RETURNS bigint
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select count(*)
   from migration.cms_publish_commands
@@ -11652,6 +12311,7 @@ CREATE FUNCTION public.roo_read_public_content_revision() RETURNS bigint
 $$;
 CREATE FUNCTION public.roo_read_reauth_grant(p_token_hash text, p_user_id uuid, p_purpose text) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select pg_catalog.jsonb_build_object(
     'id', grant_row.id,
@@ -11672,6 +12332,7 @@ CREATE FUNCTION public.roo_read_reauth_grant(p_token_hash text, p_user_id uuid, 
 $$;
 CREATE FUNCTION public.roo_reclaim_referral_orphan_identity(p_token_hash text, p_orphan_user_id uuid, p_provider text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_intent accounts.oauth_intents%rowtype;
@@ -11695,6 +12356,7 @@ begin
      or p_orphan_user_id is null then
     raise exception 'Identity recovery input is invalid' using errcode = '22023';
   end if;
+
   select * into v_intent
   from accounts.oauth_intents intent
   where intent.token_hash = pg_catalog.lower(pg_catalog.btrim(p_token_hash))
@@ -11710,6 +12372,7 @@ begin
      or v_intent.recovery_for_intent_id is null then
     raise exception 'Identity recovery intent is not active' using errcode = '42501';
   end if;
+
   select * into v_grant
   from accounts.reauth_grants grant_row
   where grant_row.id = v_intent.reauth_grant_id
@@ -11724,12 +12387,14 @@ begin
   if not found then
     raise exception 'Recent authentication expired' using errcode = '42501';
   end if;
+
   select mapping.principal_id, principal.status
   into v_target_principal_id, v_target_status
   from accounts.principal_auth_users mapping
   join accounts.principals principal on principal.id = mapping.principal_id
   where mapping.user_id = v_intent.target_user_id
   for update of mapping, principal;
+
   perform 1
   from auth.users auth_user
   where auth_user.id = v_intent.target_user_id
@@ -11743,6 +12408,7 @@ begin
   where role.principal_id = v_target_principal_id
     and role.role = 'creator'
   for update;
+
   if v_target_principal_id is null
      or v_target_principal_id <> v_intent.principal_id
      or v_target_status <> 'active'
@@ -11760,10 +12426,12 @@ begin
      ) then
     raise exception 'Active creator target was not found' using errcode = '42501';
   end if;
+
   perform 1
   from auth.users auth_user
   where auth_user.id = p_orphan_user_id
   for update;
+
   select * into v_identity
   from auth.identities identity
   where identity.user_id = p_orphan_user_id
@@ -11773,20 +12441,25 @@ begin
     identity.id desc
   limit 1
   for update;
+
   if found then
     v_provider_subject := v_identity.provider_id;
   end if;
+
   select pg_catalog.count(*)::integer into v_owner_identity_count
   from auth.identities identity
   where identity.user_id = p_orphan_user_id;
+
   select mapping.principal_id into v_source_principal_id
   from accounts.principal_auth_users mapping
   where mapping.user_id = p_orphan_user_id
   for update;
+
   if v_source_principal_id is not null then
     select pg_catalog.count(*)::integer into v_source_mapping_count
     from accounts.principal_auth_users mapping
     where mapping.principal_id = v_source_principal_id;
+
     perform 1
     from accounts.principals principal
     where principal.id = v_source_principal_id
@@ -11800,6 +12473,7 @@ begin
     where tourney_account.principal_id = v_source_principal_id
     for update;
   end if;
+
   if v_provider_subject is not null then
     perform pg_catalog.pg_advisory_xact_lock(
       pg_catalog.hashtextextended(
@@ -11808,6 +12482,7 @@ begin
       )
     );
   end if;
+
   if p_orphan_user_id = v_intent.target_user_id
      and v_provider_subject is not null then
     perform public.roo_reconcile_auth_identity_links(v_intent.target_user_id);
@@ -11853,6 +12528,7 @@ begin
       'reason', 'already_linked'
     );
   end if;
+
   if v_provider_subject is null then
     v_block_reason := 'provider_identity_missing';
     v_block_outcome := 'blocked_not_orphan';
@@ -11908,6 +12584,7 @@ begin
     v_block_outcome := 'blocked_conflict';
     v_public_reason := 'conflict';
   end if;
+
   if v_block_reason is not null then
     update accounts.reauth_grants
     set used_at = pg_catalog.now()
@@ -11954,6 +12631,7 @@ begin
       'reason', v_public_reason
     );
   end if;
+
   update auth.identities identity
   set
     user_id = v_intent.target_user_id,
@@ -11966,6 +12644,7 @@ begin
   if v_moved_count <> 1 then
     raise exception 'Orphan identity move lost its row guard' using errcode = 'PT409';
   end if;
+
   update accounts.identity_links projected
   set
     user_id = v_intent.target_user_id,
@@ -11979,7 +12658,9 @@ begin
     and projected.provider_subject = v_provider_subject
     and projected.user_id = p_orphan_user_id
     and projected.principal_id = v_source_principal_id;
+
   perform public.roo_reconcile_auth_identity_links(v_intent.target_user_id);
+
   select coalesce(
     pg_catalog.jsonb_agg(provider_row.provider order by provider_row.provider),
     '[]'::jsonb
@@ -11989,6 +12670,7 @@ begin
     from auth.identities identity
     where identity.user_id = v_intent.target_user_id
   ) provider_row;
+
   update auth.users auth_user
   set
     raw_app_meta_data = pg_catalog.jsonb_set(
@@ -11999,6 +12681,7 @@ begin
     ),
     updated_at = pg_catalog.now()
   where auth_user.id = v_intent.target_user_id;
+
   update auth.users auth_user
   set
     raw_app_meta_data = pg_catalog.jsonb_set(
@@ -12009,11 +12692,14 @@ begin
     ),
     updated_at = pg_catalog.now()
   where auth_user.id = p_orphan_user_id;
+
   delete from auth.sessions session
   where session.user_id = p_orphan_user_id;
+
   update accounts.reauth_grants
   set used_at = pg_catalog.now()
   where id = v_grant.id and used_at is null;
+
   update accounts.oauth_intents
   set
     claimed_user_id = p_orphan_user_id,
@@ -12022,6 +12708,7 @@ begin
     completed_at = pg_catalog.now(),
     updated_at = pg_catalog.now()
   where id = v_intent.id;
+
   insert into accounts.orphan_identity_reclaim_audit (
     oauth_intent_id,
     original_link_intent_id,
@@ -12051,6 +12738,7 @@ begin
       'source_mapping_count', v_source_mapping_count
     )
   );
+
   return pg_catalog.jsonb_build_object(
     'reclaimed', true,
     'alreadyLinked', false,
@@ -12064,6 +12752,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_reconcile_account_security(p_guild_id text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare v_user record; v_reconciled integer := 0; v_failed integer := 0; v_expired integer := 0; v_purged integer := 0;
 begin
@@ -12094,6 +12783,8 @@ end;
 $_$;
 CREATE FUNCTION public.roo_reconcile_and_project_commerce_shadow_sources_since(p_source_ids text[], p_document_types text[], p_snapshot_started_at timestamp with time zone) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    SET statement_timeout TO '20s'
     AS $$
 declare
   v_reconciliation jsonb;
@@ -12113,11 +12804,13 @@ end;
 $$;
 CREATE FUNCTION public.roo_reconcile_auth_identity_links(p_user_id uuid) RETURNS jsonb
     LANGUAGE sql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select public.roo_reconcile_auth_identity_links(p_user_id, null::text);
 $$;
 CREATE FUNCTION public.roo_reconcile_auth_identity_links(p_user_id uuid, p_domain text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_principal_id uuid;
@@ -12133,6 +12826,7 @@ begin
   if v_domain not in ('referral', 'tourney') then
     raise exception 'Identity link domain is invalid' using errcode = '22023';
   end if;
+
   if exists (
     select 1
     from auth.identities identity
@@ -12160,6 +12854,7 @@ begin
     raise exception 'Principal has conflicting provider identities'
       using errcode = '23505';
   end if;
+
   delete from accounts.identity_links projected
   where projected.principal_id = v_principal_id
     and projected.domain = v_domain
@@ -12170,6 +12865,7 @@ begin
         and identity.provider = projected.provider
         and identity.provider_id = projected.provider_subject
     );
+
   with desired as (
     select
       identity.user_id,
@@ -12231,7 +12927,9 @@ begin
       backend_owner = 'supabase'
   )
   select count(*) into v_count from desired;
+
   v_real_email := accounts.real_verified_email(v_principal_id);
+
   update public.profiles profile set
     primary_email = case when mapping.is_primary then v_real_email end,
     updated_at = now()
@@ -12259,6 +12957,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_reconcile_commerce_shadow_sources_since(p_source_ids text[], p_document_types text[], p_snapshot_started_at timestamp with time zone) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_tombstoned integer := 0;
@@ -12281,6 +12980,7 @@ begin
     raise exception 'reconciliation requested a type outside the safe commerce scope'
       using errcode = '22023';
   end if;
+
   select count(*)
   into v_preserved_concurrent
   from migration.source_documents source
@@ -12291,6 +12991,7 @@ begin
       coalesce(source.source_updated_at, '-infinity'::timestamptz),
       source.last_seen_at
     ) > p_snapshot_started_at;
+
   update migration.source_documents source
   set
     tombstoned = true,
@@ -12304,12 +13005,14 @@ begin
       source.last_seen_at
     ) <= p_snapshot_started_at;
   get diagnostics v_tombstoned = row_count;
+
   delete from cms.documents document
   using migration.source_documents source
   where document.legacy_sanity_id = source.legacy_sanity_id
     and source.document_type = any(p_document_types)
     and source.tombstoned;
   get diagnostics v_removed_cms = row_count;
+
   return jsonb_build_object(
     'tombstoned', v_tombstoned,
     'preserved_concurrent', v_preserved_concurrent,
@@ -12319,6 +13022,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_record_cms_image_sizes(p_asset_id text, p_sizes jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_width integer;
@@ -12326,6 +13030,7 @@ declare
   v_document migration.source_documents%rowtype;
 begin
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('cms-reference-integrity', 0));
+
   select asset.width
   into v_width
   from cms.assets asset
@@ -12336,6 +13041,7 @@ begin
   if not found then
     raise exception 'CMS_IMAGE_SIZES_ASSET_NOT_VERIFIED' using errcode = '22023';
   end if;
+
   if p_sizes is null
      or jsonb_typeof(p_sizes) <> 'array'
      or jsonb_array_length(p_sizes) > 5
@@ -12352,6 +13058,7 @@ begin
      or v_sizes[cardinality(v_sizes)] > least(coalesce(v_width, 0), 1280) then
     raise exception 'CMS_IMAGE_SIZES_INVALID' using errcode = '22023';
   end if;
+
   select *
   into v_document
   from migration.source_documents
@@ -12366,6 +13073,7 @@ begin
   if jsonb_typeof(v_document.payload #> '{metadata,sizes}') = 'array' then
     return jsonb_build_object('recorded', false, 'sizes', v_document.payload #> '{metadata,sizes}');
   end if;
+
   perform public.roo_apply_document_mutations(jsonb_build_array(jsonb_build_object(
     'operation', 'replace',
     'id', p_asset_id,
@@ -12377,6 +13085,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_record_cms_upload_failure(p_upload_id uuid, p_error_code text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare v cms.uploads%rowtype;
 begin
@@ -12389,6 +13098,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_record_commerce_metric(p_route text, p_backend text, p_cutover_generation integer, p_duration_ms integer, p_status_code integer, p_response_bytes integer DEFAULT 0) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 begin
   insert into migration.commerce_request_metrics (
@@ -12405,6 +13115,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_record_contact_message(p_name text, p_email text, p_message text, p_client_hash text, p_status text) RETURNS uuid
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   declare
     v_id uuid;
@@ -12412,6 +13123,7 @@ CREATE FUNCTION public.roo_record_contact_message(p_name text, p_email text, p_m
     if p_status is null or p_status not in ('pending', 'spam') then
       raise exception 'contact message status is invalid' using errcode = '22023';
     end if;
+
     insert into ops.contact_messages (name, email, message, client_hash, status, next_attempt_at)
     values (
       p_name,
@@ -12422,11 +13134,13 @@ CREATE FUNCTION public.roo_record_contact_message(p_name text, p_email text, p_m
       case when p_status = 'pending' then now() + interval '10 minutes' end
     )
     returning id into v_id;
+
     return v_id;
   end;
   $$;
 CREATE FUNCTION public.roo_record_credential_recovery_error(p_operation_key text, p_expected_status text, p_error_code text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_row accounts.credential_operations%rowtype;
@@ -12436,15 +13150,18 @@ begin
     raise exception 'Credential recovery error input is invalid'
       using errcode = '22023';
   end if;
+
   select *
   into v_row
   from accounts.credential_operations operation
   where operation.operation_key = p_operation_key
   for update;
+
   if not found then
     raise exception 'Credential operation was not found'
       using errcode = 'P0002';
   end if;
+
   if v_row.status = 'mirrored' then
     return jsonb_build_object(
       'id', v_row.id,
@@ -12452,10 +13169,12 @@ begin
       'idempotent', true
     );
   end if;
+
   if v_row.status is distinct from p_expected_status then
     raise exception 'Credential operation status changed'
       using errcode = 'PT409';
   end if;
+
   update accounts.credential_operations operation
   set
     attempt_count = operation.attempt_count + 1,
@@ -12463,6 +13182,7 @@ begin
     updated_at = now()
   where operation.id = v_row.id
   returning * into v_row;
+
   return jsonb_build_object(
     'id', v_row.id,
     'status', v_row.status,
@@ -12472,6 +13192,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_record_credential_recovery_failure(p_operation_key text, p_expected_status text, p_error_code text, p_error_message text DEFAULT NULL::text, p_error_class text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_row accounts.credential_operations%rowtype;
@@ -12492,6 +13213,7 @@ begin
     raise exception 'Credential recovery failure input is invalid'
       using errcode = '22023';
   end if;
+
   v_error_class := coalesce(
     p_error_class,
     case
@@ -12533,15 +13255,18 @@ begin
     ),
     512
   );
+
   select *
   into v_row
   from accounts.credential_operations operation
   where operation.operation_key = p_operation_key
   for update;
+
   if not found then
     raise exception 'Credential operation was not found'
       using errcode = 'P0002';
   end if;
+
   if v_row.status in ('mirrored', 'failed') then
     return jsonb_build_object(
       'status', v_row.status,
@@ -12553,6 +13278,7 @@ begin
       'last_error', v_row.last_error
     );
   end if;
+
   if v_row.source_recovery_blocked then
     return jsonb_build_object(
       'status', 'parked',
@@ -12566,6 +13292,7 @@ begin
       'parked_at', v_row.source_recovery_blocked_at
     );
   end if;
+
   if v_row.status is distinct from p_expected_status then
     return jsonb_build_object(
       'status', v_row.status,
@@ -12575,6 +13302,7 @@ begin
       'attempt_count', v_row.attempt_count
     );
   end if;
+
   if v_row.next_retry_at is not null and v_row.next_retry_at > now() then
     return jsonb_build_object(
       'status', 'backoff',
@@ -12588,6 +13316,7 @@ begin
       'next_retry_at', v_row.next_retry_at
     );
   end if;
+
   v_attempt_count := least(v_row.attempt_count + 1, 6);
   v_consecutive_error_count := case
     when v_row.last_error_code = v_error_code
@@ -12607,6 +13336,7 @@ begin
       interval '1 minute' * power(2, least(v_attempt_count - 1, 6))
     )
   end;
+
   update accounts.credential_operations operation
   set
     attempt_count = v_attempt_count,
@@ -12623,6 +13353,7 @@ begin
     updated_at = now()
   where operation.id = v_row.id
   returning * into v_row;
+
   return jsonb_build_object(
     'status', case when v_park then 'parked' else 'backoff' end,
     'retry_status', case when v_park then 'parked' else 'backoff' end,
@@ -12640,6 +13371,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_record_reconciliation_checkpoint(p_counters jsonb DEFAULT '{}'::jsonb, p_parity jsonb DEFAULT '{}'::jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v_run_id uuid; v_cursor text := to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
 begin
@@ -12664,6 +13396,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_referral_accounting_loss_candidates() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   with historical as materialized (
     select
@@ -12807,6 +13540,7 @@ CREATE FUNCTION public.roo_referral_accounting_loss_candidates() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_referral_earnings_summary(p_referral_legacy_id text, p_referral_code text) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
   with terms as (
     select booking.package_title, booking.booking_payload,
@@ -12851,6 +13585,7 @@ CREATE FUNCTION public.roo_referral_earnings_summary(p_referral_legacy_id text, 
 $_$;
 CREATE FUNCTION public.roo_referral_email_readiness() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   with metrics as (
     select
@@ -12913,6 +13648,7 @@ CREATE FUNCTION public.roo_referral_email_readiness() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_referral_mirror_domain_state(p_referral_ids text[] DEFAULT NULL::text[]) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_ids text[];
@@ -12944,6 +13680,7 @@ begin
         using errcode = '54000';
     end if;
   end if;
+
   select coalesce(jsonb_agg(jsonb_build_object(
     'referral_id', source.legacy_sanity_id,
     'source_revision', source.source_revision,
@@ -12972,11 +13709,13 @@ begin
   where source.document_type = 'referral'
     and not source.tombstoned
     and source.legacy_sanity_id = any(v_ids);
+
   return v_result;
 end;
 $_$;
 CREATE FUNCTION public.roo_referral_recovery_snapshot(p_referral_id text, p_domain text, p_sequence_no bigint) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_referral_id text := btrim(coalesce(p_referral_id, ''));
@@ -12993,6 +13732,7 @@ begin
     raise exception 'invalid referral recovery snapshot request'
       using errcode = '22023';
   end if;
+
   if v_domain = 'global' then
     select
       item.value,
@@ -13020,10 +13760,12 @@ begin
       and item.value->>'_type' = 'referral'
     limit 1;
   end if;
+
   if v_document is null then
     raise exception 'referral recovery snapshot not found'
       using errcode = 'P0002';
   end if;
+
   v_accounting := migration.referral_accounting_patch(v_document);
   return jsonb_build_object(
     'referral_id', v_referral_id,
@@ -13047,6 +13789,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_refresh_discord_role_assignment(p_user_id uuid, p_guild_id text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_principal_id uuid;
@@ -13070,6 +13813,7 @@ begin
   where identity_link.principal_id = v_principal_id
     and identity_link.provider = 'discord'
   limit 1;
+
   if v_tourney.user_id is null then
     return jsonb_build_object('queued', false, 'reason', 'tourney_not_linked');
   end if;
@@ -13079,6 +13823,7 @@ begin
     when v_tourney.role in ('tourney_owner', 'tourney_caster') then 'host'
     else 'none'
   end;
+
   if v_discord_user_id is null then
     update accounts.discord_role_assignments assignment set
       user_id = v_tourney.user_id,
@@ -13218,6 +13963,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_refresh_operational_shadow() RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_projection jsonb;
@@ -13240,6 +13986,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_refuse_cms_upload(p_upload_id uuid, p_error_code text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare v cms.uploads%rowtype;
 begin
@@ -13252,6 +13999,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_register_verified_cms_asset(p_asset jsonb, p_asset_document jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare a cms.assets%rowtype; v_id text:=p_asset->>'legacy_sanity_asset_id';v_sha1 text:=p_asset_document->>'sha1hash';v_kind text; v_extension text:=p_asset_document->>'extension';v_result jsonb;
 begin
@@ -13287,6 +14035,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_requeue_referral_email_dispatch(p_referral_id text, p_dispatch_kind text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_referral_id text := btrim(coalesce(p_referral_id, ''));
@@ -13301,12 +14050,14 @@ begin
     raise exception 'invalid referral email requeue request'
       using errcode = '22023';
   end if;
+
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended(
       'referral-email:' || v_kind || ':' || v_referral_id,
       0
     )
   );
+
   select * into v_dispatch
   from accounts.referral_email_dispatches dispatch
   where dispatch.referral_id = v_referral_id
@@ -13314,10 +14065,12 @@ begin
   order by dispatch.created_at desc, dispatch.id desc
   limit 1
   for update;
+
   if not found then
     raise exception 'referral email dispatch not found'
       using errcode = 'P0002';
   end if;
+
   if v_dispatch.status = 'resolved' then
     return jsonb_build_object(
       'dispatch_id', v_dispatch.id,
@@ -13330,6 +14083,7 @@ begin
       'recovery_blocked_reason', 'dispatch_resolved'
     );
   end if;
+
   if v_dispatch.status <> 'dead_letter' then
     return jsonb_build_object(
       'dispatch_id', v_dispatch.id,
@@ -13342,6 +14096,7 @@ begin
       'recovery_blocked_reason', null
     );
   end if;
+
   v_source_error := accounts.referral_email_dispatch_source_error(
     v_dispatch.referral_id,
     v_dispatch.dispatch_kind,
@@ -13360,6 +14115,7 @@ begin
     ) <> v_dispatch.token_hash then 'delivery_token_invalid'
     else null
   end;
+
   if v_source_error is not null then
     update accounts.referral_email_dispatches
     set last_error_code = 'source_state_changed',
@@ -13367,6 +14123,7 @@ begin
         updated_at = now()
     where id = v_dispatch.id;
   end if;
+
   if v_blocked_reason is not null then
     return jsonb_build_object(
       'dispatch_id', v_dispatch.id,
@@ -13379,6 +14136,7 @@ begin
       'recovery_blocked_reason', v_blocked_reason
     );
   end if;
+
   insert into accounts.referral_email_dispatch_actions (
     dispatch_id,
     action,
@@ -13392,6 +14150,7 @@ begin
     v_dispatch.attempt_count,
     'service_role_recovery'
   );
+
   update accounts.referral_email_dispatches dispatch
   set
     status = 'retry',
@@ -13404,6 +14163,7 @@ begin
     updated_at = now()
   where dispatch.id = v_dispatch.id
   returning * into v_dispatch;
+
   return jsonb_build_object(
     'dispatch_id', v_dispatch.id,
     'idempotency_key', v_dispatch.idempotency_key,
@@ -13418,6 +14178,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_resolve_account_alias(p_identifier text) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select accounts.principal_account_json(alias.principal_id, alias.user_id)
     || jsonb_build_object('legacy_sanity_id', creator.legacy_sanity_id)
@@ -13431,6 +14192,7 @@ CREATE FUNCTION public.roo_resolve_account_alias(p_identifier text) RETURNS json
 $$;
 CREATE FUNCTION public.roo_resolve_referral_email_dispatch(p_idempotency_key text, p_resolution_code text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_key text := btrim(coalesce(p_idempotency_key, ''));
@@ -13450,13 +14212,16 @@ begin
     raise exception 'invalid referral email resolution request'
       using errcode = '22023';
   end if;
+
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended('referral-email-resolution:' || v_key, 0)
   );
+
   select * into v_dispatch
   from accounts.referral_email_dispatches
   where idempotency_key = v_key
   for update;
+
   if not found then
     raise exception 'referral email dispatch not found'
       using errcode = 'P0002';
@@ -13474,6 +14239,7 @@ begin
     raise exception 'only a dead-letter referral email dispatch can be resolved'
       using errcode = '55000';
   end if;
+
   insert into accounts.referral_email_dispatch_actions (
     dispatch_id,
     action,
@@ -13489,6 +14255,7 @@ begin
     'service_role_resolution',
     v_resolution_code
   );
+
   update accounts.referral_email_dispatches
   set status = 'resolved',
       resolved_at = now(),
@@ -13499,10 +14266,12 @@ begin
   where id = v_dispatch.id
     and status = 'dead_letter'
   returning * into v_dispatch;
+
   if not found then
     raise exception 'referral email dispatch resolution conflict'
       using errcode = 'PT409';
   end if;
+
   return jsonb_build_object(
     'dispatch_id', v_dispatch.id,
     'status', v_dispatch.status,
@@ -13514,6 +14283,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_resolve_tourney_account_alias(p_identifier text) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_needle text := lower(btrim(coalesce(p_identifier, '')));
@@ -13524,6 +14294,7 @@ begin
   if v_needle = '' or length(v_needle) > 254 then
     return null;
   end if;
+
   select accounts.principal_account_json(alias.principal_id, alias.user_id)
       || jsonb_build_object('legacy_sanity_id', tourney.legacy_sanity_id)
     into v_result
@@ -13539,9 +14310,18 @@ begin
   if v_result is not null then
     return v_result;
   end if;
+
+  -- The roster table is created by the application (ensureTourneyPlayerSchema),
+  -- not by a migration, so tolerate its absence instead of failing the lookup.
   if to_regclass('tourney.tourney_players') is null then
     return null;
   end if;
+
+  -- Withdrawn, denied and removed registrations are excluded so a departed
+  -- player's name cannot shadow a live one. Any failure reading the roster
+  -- degrades to "the display name did not resolve" rather than propagating: this
+  -- runs inside sign-in, where an exception would take out username and email
+  -- sign-in too.
   begin
     select count(*), min(player.id)
       into v_matches, v_player_id
@@ -13551,20 +14331,27 @@ begin
   exception when others then
     return null;
   end;
+
   if v_matches <> 1 or v_player_id is null then
     return null;
   end if;
+
+  -- legacy_sanity_id carries the roster row id through the account import, so it
+  -- is the mapping that does not depend on principal_id having been backfilled
+  -- onto the player row.
   select accounts.principal_account_json(tourney.principal_id, tourney.user_id)
       || jsonb_build_object('legacy_sanity_id', tourney.legacy_sanity_id)
     into v_result
   from accounts.tourney_accounts tourney
   where tourney.legacy_sanity_id = v_player_id
   limit 1;
+
   return v_result;
 end;
 $$;
 CREATE FUNCTION public.roo_resume_prepared_credential_operation(p_operation_key text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v_operation accounts.credential_operations%rowtype; v_principal uuid; v_auth_hash text; v_checkpoint jsonb;
 begin
@@ -13585,6 +14372,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_revoke_device(p_entitlement_id uuid, p_request_id text, p_reason text, p_actor_user_id uuid DEFAULT NULL::uuid) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 begin
   if p_actor_user_id is not null then
@@ -13600,6 +14388,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_rotate_principal_sessions(p_principal_id uuid) RETURNS bigint
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v_version bigint;
 begin
@@ -13617,6 +14406,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_set_commerce_starts_paused(p_expected_generation integer, p_paused boolean, p_reason text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_previous migration.commerce_control%rowtype;
@@ -13649,6 +14439,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_shadow_summary() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select jsonb_build_object(
     'source_documents', (select count(*) from migration.source_documents where not tombstoned),
@@ -13665,6 +14456,7 @@ CREATE FUNCTION public.roo_shadow_summary() RETURNS jsonb
 $$;
 CREATE FUNCTION public.roo_start_reconcile_cleanup_run(p_lease_seconds integer DEFAULT 180) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare v_now timestamptz; v_lease timestamptz; v_run_id uuid;
 begin
@@ -13678,6 +14470,8 @@ end;
 $$;
 CREATE FUNCTION public.roo_tombstone_and_project_commerce_shadow_ids(p_ids text[], p_deleted_at timestamp with time zone DEFAULT now()) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    SET statement_timeout TO '20s'
     AS $$
 declare
   v_tombstones jsonb;
@@ -13702,6 +14496,7 @@ begin
     raise exception 'commerce tombstones contain an invalid source id or type'
       using errcode = '22023';
   end if;
+
   v_tombstones := public.roo_tombstone_shadow_ids(
     p_ids,
     coalesce(p_deleted_at, now())
@@ -13715,6 +14510,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_tombstone_shadow_ids(p_ids text[], p_deleted_at timestamp with time zone DEFAULT now()) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $$
 declare
   v_deleted_at timestamptz := coalesce(p_deleted_at, now());
@@ -13728,6 +14524,7 @@ begin
     raise exception 'p_ids is required'
       using errcode = '22023';
   end if;
+
   with normalized_ids as (
     select distinct btrim(value) as legacy_sanity_id
     from unnest(p_ids) as item(value)
@@ -13773,6 +14570,7 @@ begin
   from placeholders
   on conflict (legacy_sanity_id) do nothing;
   get diagnostics v_inserted = row_count;
+
   update migration.source_documents source
   set
     tombstoned = true,
@@ -13788,12 +14586,14 @@ begin
       or source.tombstoned_at < v_deleted_at
     );
   get diagnostics v_tombstoned = row_count;
+
   delete from cms.documents document
   using migration.source_documents source
   where document.legacy_sanity_id = source.legacy_sanity_id
     and source.tombstoned
     and source.legacy_sanity_id = any(p_ids);
   get diagnostics v_removed_cms = row_count;
+
   update public.profiles profile
   set status = 'disabled', updated_at = now()
   from migration.source_documents source
@@ -13802,6 +14602,7 @@ begin
     and source.tombstoned
     and source.legacy_sanity_id = any(p_ids);
   get diagnostics v_disabled_profiles = row_count;
+
   update accounts.creator_profiles creator
   set active = false, backend_owner = 'sanity', updated_at = now()
   from migration.source_documents source
@@ -13810,6 +14611,7 @@ begin
     and source.tombstoned
     and source.legacy_sanity_id = any(p_ids);
   get diagnostics v_disabled_creators = row_count;
+
   return jsonb_build_object(
     'tombstoned', v_inserted + v_tombstoned,
     'inserted_tombstones', v_inserted,
@@ -13821,6 +14623,7 @@ end;
 $$;
 CREATE FUNCTION public.roo_upgrade_booking_chain(p_root_legacy_id text, p_after_id text DEFAULT NULL::text, p_limit integer DEFAULT 250) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select coalesce(jsonb_agg(
     booking.booking_payload || jsonb_build_object(
@@ -13846,6 +14649,7 @@ CREATE FUNCTION public.roo_upgrade_booking_chain(p_root_legacy_id text, p_after_
 $$;
 CREATE FUNCTION public.roo_upsert_asset(p_asset jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_id text := btrim(p_asset->>'legacy_sanity_asset_id');
@@ -13875,6 +14679,7 @@ begin
     raise exception 'asset size is invalid'
       using errcode = '22023';
   end if;
+
   insert into cms.assets (
     legacy_sanity_asset_id,
     source_url,
@@ -13929,6 +14734,7 @@ begin
     verified_at = now(),
     updated_at = now()
   returning id into v_asset_id;
+
   return jsonb_build_object(
     'asset_id', v_asset_id,
     'legacy_sanity_asset_id', v_id,
@@ -13939,6 +14745,7 @@ end;
 $_$;
 CREATE FUNCTION public.roo_upsert_native_creator_account(p_account jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
     AS $_$
 declare
   v_user_id uuid := (p_account->>'user_id')::uuid;
@@ -13990,6 +14797,7 @@ begin
   end if;
   v_account_active := v_registration_status = 'active';
   v_email_verified := v_account_active;
+
   insert into public.profiles (
     user_id,
     primary_email,
@@ -14026,6 +14834,7 @@ begin
     source_hash = excluded.source_hash,
     source_backend = 'supabase',
     updated_at = now();
+
   insert into accounts.account_roles (
     user_id,
     role,
@@ -14050,6 +14859,7 @@ begin
     source_revision = excluded.source_revision,
     source_hash = excluded.source_hash,
     backend_owner = 'supabase';
+
   insert into accounts.login_aliases (
     user_id,
     alias_type,
@@ -14092,6 +14902,7 @@ begin
     backend_owner = 'supabase',
     updated_at = now()
   where accounts.login_aliases.user_id = excluded.user_id;
+
   insert into accounts.credential_migrations (
     user_id,
     legacy_sanity_id,
@@ -14131,6 +14942,7 @@ begin
     upgraded_at = coalesce(accounts.credential_migrations.upgraded_at, now()),
     failure_reason = null,
     updated_at = now();
+
   insert into accounts.creator_profiles (
     user_id,
     referral_code,
@@ -14171,10 +14983,14 @@ begin
     source_hash = excluded.source_hash,
     backend_owner = 'supabase',
     updated_at = now();
+
+  -- Resolved after accounts.creator_profiles is written above, so a brand-new
+  -- creator resolves to 'referral' rather than relying on the column default.
   select accounts.principal_domain(profile.principal_id)
   into v_domain
   from public.profiles profile
   where profile.user_id = v_user_id;
+
   insert into accounts.identity_links (
     user_id,
     provider,
@@ -14214,11 +15030,13 @@ begin
     source_revision = excluded.source_revision,
     source_hash = excluded.source_hash,
     backend_owner = 'supabase';
+
   return jsonb_build_object('user_id', v_user_id, 'upserted', true);
 end;
 $_$;
 CREATE FUNCTION public.roo_validate_referral_session(p_creator_legacy_id text, p_session_version bigint DEFAULT 1) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
     AS $$
   select accounts.principal_account_json(creator.principal_id, creator.user_id)
   from accounts.creator_profiles creator
