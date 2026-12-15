@@ -2937,7 +2937,6 @@ try {
       newBookings,
       preSync,
       postSync,
-      projection,
       summaries,
       rebuilt,
       idControl,
