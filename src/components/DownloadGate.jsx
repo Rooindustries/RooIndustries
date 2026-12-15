@@ -24,10 +24,29 @@ const formatEta = (seconds) => {
   return `${Math.floor(total / 60)}m ${total % 60}s left`;
 };
 
-const combineSignals = (controllerSignal, timeoutMs) =>
-  typeof AbortSignal !== "undefined" && typeof AbortSignal.any === "function"
-    ? AbortSignal.any([controllerSignal, requestDeadline(timeoutMs)])
-    : controllerSignal;
+const createTimedSignal = (controllerSignal, timeoutMs) => {
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.any === "function") {
+    return {
+      signal: AbortSignal.any([controllerSignal, requestDeadline(timeoutMs)]),
+      cleanup: () => {},
+    };
+  }
+  const combined = new AbortController();
+  const abort = () => combined.abort();
+  if (controllerSignal.aborted) {
+    combined.abort();
+    return { signal: combined.signal, cleanup: () => {} };
+  }
+  controllerSignal.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(abort, timeoutMs);
+  return {
+    signal: combined.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      controllerSignal.removeEventListener("abort", abort);
+    },
+  };
+};
 
 export default function DownloadGate() {
   const { slug } = useParams();
@@ -93,28 +112,33 @@ export default function DownloadGate() {
       return null;
     }
 
-    const response = await fetch("/api/downloads/validate", {
-      method: "POST",
-      signal: combineSignals(requestSignal, 15000),
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        slug,
-        orderId: trimmedOrderId,
-        email: trimmedEmail,
-      }),
-    });
-    const data = await response.json();
+    const timed = createTimedSignal(requestSignal, 15000);
+    try {
+      const response = await fetch("/api/downloads/validate", {
+        method: "POST",
+        signal: timed.signal,
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          slug,
+          orderId: trimmedOrderId,
+          email: trimmedEmail,
+        }),
+      });
+      const data = await response.json();
 
-    if (!response.ok || !data.ok || !data.downloadUrl) {
-      setError(
-        data?.error ||
-          "Could not verify this order. Check the Order ID and booking email."
-      );
-      return null;
+      if (!response.ok || !data.ok || !data.downloadUrl) {
+        setError(
+          data?.error ||
+            "Could not verify this order. Check the Order ID and booking email."
+        );
+        return null;
+      }
+      return data;
+    } finally {
+      timed.cleanup();
     }
-    return data;
   };
 
   async function handleSubmit(event) {
@@ -247,16 +271,22 @@ export default function DownloadGate() {
       const data = await validateOrder(reqController.signal);
       if (generationRef.current !== gen || !data) return;
 
-      const fileResponse = await fetch(data.downloadUrl, {
-        method: "GET",
-        credentials: "same-origin",
-        cache: "no-store",
-        signal: combineSignals(reqController.signal, 20000),
-        headers: {
-          Accept: "application/json",
-          "X-Roo-Download-Mode": "turbo",
-        },
-      });
+      const fileTimed = createTimedSignal(reqController.signal, 20000);
+      let fileResponse;
+      try {
+        fileResponse = await fetch(data.downloadUrl, {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          signal: fileTimed.signal,
+          headers: {
+            Accept: "application/json",
+            "X-Roo-Download-Mode": "turbo",
+          },
+        });
+      } finally {
+        fileTimed.cleanup();
+      }
       if (generationRef.current !== gen) return;
 
       if (fileResponse.status === 409) {

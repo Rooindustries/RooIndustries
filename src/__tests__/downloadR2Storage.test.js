@@ -72,6 +72,7 @@ const createMemoryR2Bucket = (initialObjects = {}) => {
       return {
         key,
         size: entry.bytes.length,
+        etag: entry.etag,
         httpEtag: entry.httpEtag,
         httpMetadata: entry.httpMetadata,
         customMetadata: entry.customMetadata,
@@ -80,13 +81,19 @@ const createMemoryR2Bucket = (initialObjects = {}) => {
     async put(key, value, options = {}) {
       const existing = store.get(key);
       if (options?.onlyIf?.etagDoesNotMatch === "*" && existing) return null;
-      if (options?.onlyIf?.etagMatches && (!existing || existing.httpEtag !== options.onlyIf.etagMatches)) {
-        return null;
+      if (options?.onlyIf?.etagMatches !== undefined) {
+        if (/^"|"$/.test(String(options.onlyIf.etagMatches))) {
+          throw new Error("onlyIf.etagMatches must be unquoted raw etag");
+        }
+        if (!existing || existing.etag !== options.onlyIf.etagMatches) {
+          return null;
+        }
       }
       const bytes = Buffer.isBuffer(value) ? value : Buffer.from(String(value));
-      const httpEtag = `"put-${++etagCounter}"`;
-      store.set(key, { bytes, httpEtag, httpMetadata: options.httpMetadata || {}, customMetadata: options.customMetadata || {} });
-      return { key, size: bytes.length, httpEtag };
+      const etag = `put-${++etagCounter}`;
+      const httpEtag = `"${etag}"`;
+      store.set(key, { bytes, etag, httpEtag, httpMetadata: options.httpMetadata || {}, customMetadata: options.customMetadata || {} });
+      return { key, size: bytes.length, etag, httpEtag };
     },
     async delete(key) {
       store.delete(key);
@@ -110,6 +117,7 @@ const createMemoryR2Bucket = (initialObjects = {}) => {
       return {
         key,
         size: entry.bytes.length,
+        etag: entry.etag,
         httpEtag: entry.httpEtag,
         httpMetadata: entry.httpMetadata,
         customMetadata: entry.customMetadata,
@@ -140,14 +148,16 @@ const createMemoryR2Bucket = (initialObjects = {}) => {
               return stored.bytes;
             }),
           );
-          const httpEtag = `"${createHash("md5").update(full).digest("hex")}-${sorted.length}"`;
+          const etag = `${createHash("md5").update(full).digest("hex")}-${sorted.length}`;
+          const httpEtag = `"${etag}"`;
           store.set(key, {
             bytes: full,
+            etag,
             httpEtag,
             httpMetadata: session.options.httpMetadata,
             customMetadata: session.options.customMetadata,
           });
-          return { key, size: full.length, httpEtag };
+          return { key, size: full.length, etag, httpEtag };
         },
         async abort() {
           session.aborted = true;
@@ -395,13 +405,16 @@ describe("private R2 Cloudflare Worker", () => {
     const workerEnv = makeWorkerEnv(bucket);
 
     let bodyRead = false;
-    const unauthStream = new ReadableStream({
-      pull(controller) {
-        bodyRead = true;
-        controller.enqueue(new Uint8Array(1024));
-        controller.close();
+    const unauthStream = new ReadableStream(
+      {
+        pull(controller) {
+          bodyRead = true;
+          controller.enqueue(new Uint8Array(1024));
+          controller.close();
+        },
       },
-    });
+      { highWaterMark: 0 },
+    );
     const unauthReq = new Request(`${origin}/_upload/part?key=downloads%2Futilities.zip&uploadId=u1&partNumber=1`, {
       method: "PUT",
       headers: { "X-Roo-Upload-Exp": String(Math.floor(Date.now() / 1000) + 60), "X-Roo-Upload-Sig": "bad", "X-Roo-Content-Sha256": "a".repeat(64) },
@@ -439,10 +452,16 @@ describe("private R2 Cloudflare Worker", () => {
     );
     const done = await handleRequest(signUpload("POST", "/_upload/complete", {}, completeBody), workerEnv);
     expect(done.status).toBe(200);
+    const donePayload = await done.json();
     expect(bucket.store.has(literalKey)).toBe(true);
     expect(bucket.store.has("downloads/literal name/utilities.zip")).toBe(false);
     const releasedLock = JSON.parse(bucket.store.get(`_locks/${literalKey}`).bytes.toString());
-    expect(releasedLock).toEqual({ released: true, expiresAt: 0 });
+    expect(releasedLock).toMatchObject({ released: true, expiresAt: 0, completedUploadId: uploadId });
+
+    const retryComplete = await handleRequest(signUpload("POST", "/_upload/complete", {}, completeBody), workerEnv);
+    expect(retryComplete.status).toBe(200);
+    await expect(retryComplete.json()).resolves.toEqual(donePayload);
+
     const postReleaseConflict = await handleRequest(signUpload("POST", "/_upload/start", {}, startBody), workerEnv);
     expect(postReleaseConflict.status).toBe(412);
   });

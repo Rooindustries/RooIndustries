@@ -35,6 +35,7 @@ const createMemoryR2 = () => {
       return {
         key,
         size: entry.bytes.length,
+        etag: entry.etag,
         httpEtag: entry.httpEtag,
         httpMetadata: entry.httpMetadata,
         customMetadata: entry.customMetadata,
@@ -43,18 +44,25 @@ const createMemoryR2 = () => {
     async put(key, value, options = {}) {
       const existing = store.get(key);
       if (options?.onlyIf?.etagDoesNotMatch === "*" && existing) return null;
-      if (options?.onlyIf?.etagMatches && (!existing || existing.httpEtag !== options.onlyIf.etagMatches)) {
-        return null;
+      if (options?.onlyIf?.etagMatches !== undefined) {
+        if (/^"|"$/.test(String(options.onlyIf.etagMatches))) {
+          throw new Error("onlyIf.etagMatches must be unquoted raw etag");
+        }
+        if (!existing || existing.etag !== options.onlyIf.etagMatches) {
+          return null;
+        }
       }
       const bytes = Buffer.isBuffer(value) ? value : Buffer.from(String(value));
-      const httpEtag = `"put-${++counter}"`;
+      const etag = `put-${++counter}`;
+      const httpEtag = `"${etag}"`;
       store.set(key, {
         bytes,
+        etag,
         httpEtag,
         httpMetadata: options.httpMetadata || {},
         customMetadata: options.customMetadata || {},
       });
-      return { key, size: bytes.length, httpEtag };
+      return { key, size: bytes.length, etag, httpEtag };
     },
     async delete(key) {
       store.delete(key);
@@ -65,6 +73,7 @@ const createMemoryR2 = () => {
       return {
         key,
         size: entry.bytes.length,
+        etag: entry.etag,
         httpEtag: entry.httpEtag,
         httpMetadata: entry.httpMetadata,
         customMetadata: entry.customMetadata,
@@ -101,14 +110,16 @@ const createMemoryR2 = () => {
               return stored.bytes;
             }),
           );
-          const httpEtag = `"${createHash("md5").update(full).digest("hex")}-${sorted.length}"`;
+          const etag = `${createHash("md5").update(full).digest("hex")}-${sorted.length}`;
+          const httpEtag = `"${etag}"`;
           store.set(key, {
             bytes: full,
+            etag,
             httpEtag,
             httpMetadata: session.options.httpMetadata,
             customMetadata: session.options.customMetadata,
           });
-          return { key, size: full.length, httpEtag };
+          return { key, size: full.length, etag, httpEtag };
         },
         async abort() {
           session.aborted = true;
@@ -163,6 +174,13 @@ beforeEach(async () => {
       DOWNLOAD_SIGNING_SECRET: downloadSecret,
       DOWNLOAD_UPLOAD_SECRET: uploadSecret,
     });
+    if (req.method === "POST" && reqUrl.pathname === "/_upload/complete" && state.dropCompleteOnce) {
+      state.dropCompleteOnce = false;
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": "512" });
+      res.write('{"ok":tr');
+      res.destroy();
+      return;
+    }
     const responseHeaders = {};
     workerRes.headers.forEach((value, key) => {
       responseHeaders[key] = value;
@@ -226,7 +244,8 @@ test("uploads a multi-part ZIP, verifies HEAD metadata, refuses overwrite withou
     code: 1,
     stderr: expect.stringContaining("--overwrite"),
   });
-  await expect(run("--apply", "--overwrite")).resolves.toMatchObject({ mode: "uploaded" });
+  state.dropCompleteOnce = true;
+  await expect(run("--apply", "--overwrite")).resolves.toMatchObject({ mode: "uploaded", sha256: digest(bytes) });
 }, 25_000);
 
 test("retries a failing part and aborts multipart session cleanly without leaking secrets", async () => {

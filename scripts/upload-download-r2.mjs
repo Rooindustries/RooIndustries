@@ -102,6 +102,7 @@ const createWorkerClient = ({ origin, endpoint, downloadSecret, uploadSecret }) 
     const timeoutSignal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
     const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
     let response;
+    let text;
     try {
       response = await fetch(url, {
         method,
@@ -116,6 +117,7 @@ const createWorkerClient = ({ origin, endpoint, downloadSecret, uploadSecret }) 
         },
         body: bodyBuffer,
       });
+      text = await response.text();
     } catch {
       if (signal?.aborted) throw Object.assign(new Error("Upload canceled."), { code: "R2_ABORTED" });
       throw Object.assign(
@@ -123,7 +125,6 @@ const createWorkerClient = ({ origin, endpoint, downloadSecret, uploadSecret }) 
         { code: timeoutSignal.aborted ? "R2_TIMEOUT" : "R2_NETWORK_ERROR" },
       );
     }
-    const text = await response.text();
     let json = null;
     if (text && text.trim().startsWith("{")) {
       try {
@@ -256,7 +257,17 @@ const uploadParts = async ({ client, file, artifact, key, uploadId, concurrency,
   return uploadedParts;
 };
 
-const completeWithReconciliation = async ({ client, download, artifact, uploadId, parts, priorEtag, signal }) => {
+const completeWithReconciliation = async ({
+  client,
+  download,
+  artifact,
+  uploadId,
+  parts,
+  priorEtag,
+  priorSha256,
+  signal,
+}) => {
+  let sawAmbiguousFailure = false;
   for (let attempt = 0; ; attempt++) {
     try {
       const done = await client.sendUpload({
@@ -266,21 +277,32 @@ const completeWithReconciliation = async ({ client, download, artifact, uploadId
         body: JSON.stringify({ key: download.blobPath, uploadId, parts }),
         signal,
       });
-      return normalizeEtag(done?.etag || "");
+      const completedEtag = normalizeEtag(done?.etag || "");
+      if (!completedEtag) throw new OperatorError("Missing completed R2 ETag.");
+      return completedEtag;
     } catch (error) {
-      if (!isTransientR2Error(error, signal)) throw error;
-      const remote = await client.headDownload(download.blobPath, { allowMissing: true, signal }).catch(() => null);
-      if (remote) {
-        const remoteEtag = normalizeEtag(remote.headers.get("etag"));
-        if (remoteEtag && remoteEtag !== priorEtag) {
-          try {
-            return assertR2DownloadHeaders({ ...download, ...artifact, blobEtag: "" }, remote.headers);
-          } catch {
-            if (attempt === 3) throw error;
+      const transient = isTransientR2Error(error, signal);
+      const ambiguousConflict =
+        sawAmbiguousFailure && !signal?.aborted && (error?.status === 409 || error?.status === 412);
+      if (transient) sawAmbiguousFailure = true;
+      if (!transient && !ambiguousConflict) throw error;
+      if (attempt === 3 || ambiguousConflict) {
+        const remote = await client
+          .headDownload(download.blobPath, { allowMissing: true, signal })
+          .catch(() => null);
+        if (remote) {
+          const remoteEtag = normalizeEtag(remote.headers.get("etag"));
+          const remoteChanged = !priorEtag || remoteEtag !== priorEtag || priorSha256 !== artifact.sha256;
+          if (remoteEtag && remoteChanged) {
+            try {
+              return assertR2DownloadHeaders({ ...download, ...artifact, blobEtag: "" }, remote.headers);
+            } catch {
+              throw error;
+            }
           }
         }
+        if (attempt === 3) throw error;
       }
-      if (attempt === 3) throw error;
       await delay(250 * 2 ** attempt, undefined, signal ? { signal } : undefined);
     }
   }
@@ -325,6 +347,7 @@ const main = async () => {
   if (apply) {
     if (existing && !overwrite) throw new OperatorError("Object exists. Use --verify-only or --overwrite.");
     const priorEtag = normalizeEtag(existing?.headers.get("etag") || "");
+    const priorSha256 = String(existing?.headers.get("x-amz-meta-sha256") || "").toLowerCase();
     const controller = new AbortController();
     const stop = () => controller.abort();
     process.on("SIGINT", stop);
@@ -363,6 +386,7 @@ const main = async () => {
         uploadId,
         parts,
         priorEtag,
+        priorSha256,
         signal: controller.signal,
       });
     } catch (error) {

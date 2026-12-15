@@ -264,7 +264,7 @@ const readLock = async (bucket, key) => {
   } catch {
     data = null;
   }
-  return { etag: object.httpEtag, data };
+  return { etag: object.etag, data };
 };
 
 const acquireLock = async (bucket, key, record) => {
@@ -273,13 +273,13 @@ const acquireLock = async (bucket, key, record) => {
   const created = await bucket.put(lockKey, body, {
     onlyIf: { etagDoesNotMatch: "*" },
   });
-  if (created) return { ok: true, etag: created.httpEtag };
+  if (created) return { ok: true, etag: created.etag };
   const existing = await readLock(bucket, key);
   if (!existing) {
     const retryCreate = await bucket.put(lockKey, body, {
       onlyIf: { etagDoesNotMatch: "*" },
     });
-    return retryCreate ? { ok: true, etag: retryCreate.httpEtag } : { ok: false };
+    return retryCreate ? { ok: true, etag: retryCreate.etag } : { ok: false };
   }
   if (existing.data && Number(existing.data.expiresAt) > Date.now()) {
     return { ok: false };
@@ -287,20 +287,21 @@ const acquireLock = async (bucket, key, record) => {
   const replaced = await bucket.put(lockKey, body, {
     onlyIf: { etagMatches: existing.etag },
   });
-  return replaced ? { ok: true, etag: replaced.httpEtag } : { ok: false };
+  return replaced ? { ok: true, etag: replaced.etag } : { ok: false };
 };
 
-const releaseLock = async (bucket, key, match, knownEtag = "") => {
+const releaseLock = async (bucket, key, match, { knownEtag = "", completedObject = null } = {}) => {
   const existing = await readLock(bucket, key);
   if (!existing?.data) return;
   if (match.lockToken && existing.data.lockToken !== match.lockToken) return;
   if (match.uploadId && existing.data.uploadId !== match.uploadId) return;
   const targetEtag = knownEtag || existing.etag;
-  await bucket.put(
-    lockPathFor(key),
-    JSON.stringify({ released: true, expiresAt: 0 }),
-    { onlyIf: { etagMatches: targetEtag } },
-  );
+  const tombstone = completedObject
+    ? { released: true, expiresAt: 0, completedUploadId: match.uploadId, completedObject }
+    : { released: true, expiresAt: 0 };
+  await bucket.put(lockPathFor(key), JSON.stringify(tombstone), {
+    onlyIf: { etagMatches: targetEtag },
+  });
 };
 
 const handleUploadRoute = async (request, url, env) => {
@@ -443,8 +444,18 @@ const handleUploadRoute = async (request, url, env) => {
       return jsonResponse(400, { ok: false, error: "Invalid completion payload." }, request, env);
     }
     const lock = await readLock(bucket, key);
+    if (
+      lock?.data?.released === true &&
+      lock.data.completedUploadId === uploadId &&
+      lock.data.completedObject
+    ) {
+      return jsonResponse(200, { ok: true, ...lock.data.completedObject }, request, env);
+    }
     if (!lock?.data || lock.data.uploadId !== uploadId || Number(lock.data.expiresAt) <= Date.now()) {
       return jsonResponse(409, { ok: false, error: "Upload lock missing or expired." }, request, env);
+    }
+    if (lock.data.completing === true) {
+      return jsonResponse(409, { ok: false, error: "Upload completion already in progress." }, request, env);
     }
     const fenced = await bucket.put(
       lockPathFor(key),
@@ -456,33 +467,24 @@ const handleUploadRoute = async (request, url, env) => {
     }
     const existing = await bucket.head(key);
     if (lock.data.ifNoneMatch && existing) {
-      await releaseLock(bucket, key, { uploadId }, fenced.httpEtag);
+      await releaseLock(bucket, key, { uploadId }, { knownEtag: fenced.etag });
       return jsonResponse(412, { ok: false, error: "Object already exists." }, request, env);
     }
     if (lock.data.ifMatch && (!existing || existing.httpEtag !== lock.data.ifMatch)) {
-      await releaseLock(bucket, key, { uploadId }, fenced.httpEtag);
+      await releaseLock(bucket, key, { uploadId }, { knownEtag: fenced.etag });
       return jsonResponse(412, { ok: false, error: "Existing ETag mismatch." }, request, env);
     }
     const upload = bucket.resumeMultipartUpload(key, uploadId);
     const object = await upload.complete(
       parts.map((part) => ({ partNumber: part.partNumber, etag: part.etag })),
     );
+    const completedObject = { key: object.key, size: object.size, etag: object.httpEtag };
     try {
-      await releaseLock(bucket, key, { uploadId }, fenced.httpEtag);
+      await releaseLock(bucket, key, { uploadId }, { knownEtag: fenced.etag, completedObject });
     } catch {
-      return jsonResponse(
-        200,
-        { ok: true, key: object.key, size: object.size, etag: object.httpEtag },
-        request,
-        env,
-      );
+      return jsonResponse(200, { ok: true, ...completedObject }, request, env);
     }
-    return jsonResponse(
-      200,
-      { ok: true, key: object.key, size: object.size, etag: object.httpEtag },
-      request,
-      env,
-    );
+    return jsonResponse(200, { ok: true, ...completedObject }, request, env);
   }
 
   if (url.pathname === "/_upload/abort" && request.method === "POST") {
