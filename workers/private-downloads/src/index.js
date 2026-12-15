@@ -455,7 +455,12 @@ const handleUploadRoute = async (request, url, env) => {
       return jsonResponse(409, { ok: false, error: "Upload lock missing or expired." }, request, env);
     }
     if (lock.data.completing === true) {
-      return jsonResponse(409, { ok: false, error: "Upload completion already in progress." }, request, env);
+      return jsonResponse(
+        409,
+        { ok: false, inProgress: true, error: "Upload completion already in progress." },
+        request,
+        env,
+      );
     }
     const fenced = await bucket.put(
       lockPathFor(key),
@@ -465,7 +470,21 @@ const handleUploadRoute = async (request, url, env) => {
     if (!fenced) {
       return jsonResponse(409, { ok: false, error: "Upload lock changed during completion." }, request, env);
     }
-    const existing = await bucket.head(key);
+    let existing;
+    try {
+      existing = await bucket.head(key);
+    } catch (error) {
+      try {
+        await bucket.put(
+          lockPathFor(key),
+          JSON.stringify({ ...lock.data, completing: false, expiresAt: Date.now() + LOCK_TTL_MS }),
+          { onlyIf: { etagMatches: fenced.etag } },
+        );
+      } catch {
+        return statusResponse(503, request, env);
+      }
+      throw error;
+    }
     if (lock.data.ifNoneMatch && existing) {
       await releaseLock(bucket, key, { uploadId }, { knownEtag: fenced.etag });
       return jsonResponse(412, { ok: false, error: "Object already exists." }, request, env);

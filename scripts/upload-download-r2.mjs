@@ -22,6 +22,7 @@ import { contentDisposition, normalizeEtag } from "../src/server/downloads/downl
 
 const PART_BYTES = 16 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 120_000;
+const COMPLETE_RECONCILE_MS = 30_000;
 const UPLOAD_SIG_TTL_SECONDS = 180;
 const usage = "Usage: node scripts/upload-download-r2.mjs <slug> [local-zip-path] " +
   "--env <private-file> [--apply] [--overwrite] [--verify-only] [--concurrency <1-4>]";
@@ -136,7 +137,11 @@ const createWorkerClient = ({ origin, endpoint, downloadSecret, uploadSecret }) 
     if (!response.ok) {
       throw Object.assign(
         new Error(json?.error || `R2 upload HTTP ${response.status}.`),
-        { code: `R2_HTTP_${response.status}`, status: response.status },
+        {
+          code: `R2_HTTP_${response.status}`,
+          status: response.status,
+          inProgress: json?.inProgress === true,
+        },
       );
     }
     return json;
@@ -266,7 +271,9 @@ const completeWithReconciliation = async ({
   priorEtag,
   priorSha256,
   signal,
+  state,
 }) => {
+  const deadline = Date.now() + COMPLETE_RECONCILE_MS;
   let sawAmbiguousFailure = false;
   for (let attempt = 0; ; attempt++) {
     try {
@@ -282,11 +289,14 @@ const completeWithReconciliation = async ({
       return completedEtag;
     } catch (error) {
       const transient = isTransientR2Error(error, signal);
+      const inProgress = !signal?.aborted && error?.status === 409 && error?.inProgress === true;
       const ambiguousConflict =
         sawAmbiguousFailure && !signal?.aborted && (error?.status === 409 || error?.status === 412);
-      if (transient) sawAmbiguousFailure = true;
-      if (!transient && !ambiguousConflict) throw error;
-      if (attempt === 3 || ambiguousConflict) {
+      if (transient || inProgress) sawAmbiguousFailure = true;
+      if (!transient && !inProgress && !ambiguousConflict) throw error;
+
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0 || (ambiguousConflict && !inProgress)) {
         const remote = await client
           .headDownload(download.blobPath, { allowMissing: true, signal })
           .catch(() => null);
@@ -297,13 +307,16 @@ const completeWithReconciliation = async ({
             try {
               return assertR2DownloadHeaders({ ...download, ...artifact, blobEtag: "" }, remote.headers);
             } catch {
+              state.completionUncertain = sawAmbiguousFailure;
               throw error;
             }
           }
         }
-        if (attempt === 3) throw error;
+        state.completionUncertain = sawAmbiguousFailure;
+        throw error;
       }
-      await delay(250 * 2 ** attempt, undefined, signal ? { signal } : undefined);
+      const waitMs = Math.min(remainingMs, Math.min(5_000, 500 * 2 ** attempt));
+      await delay(waitMs, undefined, signal ? { signal } : undefined);
     }
   }
 };
@@ -353,6 +366,7 @@ const main = async () => {
     process.on("SIGINT", stop);
     process.on("SIGTERM", stop);
     let uploadId = "";
+    const uploadState = { completionUncertain: false };
     try {
       const start = await client.sendUpload({
         method: "POST",
@@ -388,9 +402,10 @@ const main = async () => {
         priorEtag,
         priorSha256,
         signal: controller.signal,
+        state: uploadState,
       });
     } catch (error) {
-      if (uploadId) {
+      if (uploadId && !uploadState.completionUncertain) {
         try {
           await retry(() =>
             client.sendUpload({

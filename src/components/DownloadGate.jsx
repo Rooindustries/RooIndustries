@@ -272,9 +272,9 @@ export default function DownloadGate() {
       if (generationRef.current !== gen || !data) return;
 
       const fileTimed = createTimedSignal(reqController.signal, 20000);
-      let fileResponse;
+      let handoff;
       try {
-        fileResponse = await fetch(data.downloadUrl, {
+        const fileResponse = await fetch(data.downloadUrl, {
           method: "GET",
           credentials: "same-origin",
           cache: "no-store",
@@ -284,28 +284,28 @@ export default function DownloadGate() {
             "X-Roo-Download-Mode": "turbo",
           },
         });
+        if (generationRef.current !== gen) return;
+
+        if (fileResponse.status === 409) {
+          setSuccess("Verified. Your download is starting.");
+          window.location.assign(data.downloadUrl);
+          return;
+        }
+
+        if (!fileResponse.ok) {
+          const contentType = fileResponse.headers.get("content-type") || "";
+          const message = contentType.includes("application/json")
+            ? (await fileResponse.json())?.error
+            : await fileResponse.text();
+          if (generationRef.current !== gen) return;
+          setError(message || "Download file is not available.");
+          return;
+        }
+
+        handoff = await fileResponse.json();
       } finally {
         fileTimed.cleanup();
       }
-      if (generationRef.current !== gen) return;
-
-      if (fileResponse.status === 409) {
-        setSuccess("Verified. Your download is starting.");
-        window.location.assign(data.downloadUrl);
-        return;
-      }
-
-      if (!fileResponse.ok) {
-        const contentType = fileResponse.headers.get("content-type") || "";
-        const message = contentType.includes("application/json")
-          ? (await fileResponse.json())?.error
-          : await fileResponse.text();
-        if (generationRef.current !== gen) return;
-        setError(message || "Download file is not available.");
-        return;
-      }
-
-      const handoff = await fileResponse.json();
       if (generationRef.current !== gen) return;
       if (!handoff?.ok || !handoff?.url) {
         setError("Download file is not available.");

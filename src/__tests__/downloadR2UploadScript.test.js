@@ -177,8 +177,8 @@ beforeEach(async () => {
     if (req.method === "POST" && reqUrl.pathname === "/_upload/complete" && state.dropCompleteOnce) {
       state.dropCompleteOnce = false;
       res.writeHead(200, { "Content-Type": "application/json", "Content-Length": "512" });
-      res.write('{"ok":tr');
-      res.destroy();
+      res.flushHeaders();
+      res.write('{"ok":tr', () => res.destroy());
       return;
     }
     const responseHeaders = {};
