@@ -3,7 +3,7 @@ import { logSafeError } from "../safeErrorLog.js";
 import envValue from "../supabase/envValue.cjs";
 import {
   hasMatchingDownloadBasename as canRedirectToSignedBlobDownload,
-  isCloudFrontPath,
+  isR2Path,
   normalizeCdnOrigin,
 } from "./downloadCatalog.js";
 import {
@@ -36,17 +36,8 @@ export const r2SigningSecret = (env = process.env) => {
   return secret.length >= 32 && /^\S+$/.test(secret) ? secret : "";
 };
 
-export const signR2DownloadPath = ({ origin, pathname, secret, expires }) => {
-  if (!Number.isSafeInteger(expires) || expires <= 0) {
-    throw unavailableDownloadError("DOWNLOAD_R2_SIGNED_URL_INVALID");
-  }
-  const encodedPath = encodeObjectKey(pathname);
-  const signature = createHmac("sha256", secret)
-    .update(`${pathname}\n${expires}`)
-    .digest("base64url");
-  const url = new URL(
-    `${origin}/${encodedPath}?exp=${expires}&sig=${encodeURIComponent(signature)}`,
-  );
+const verifyBuiltSignedUrl = (href, origin, pathname, checks) => {
+  const url = new URL(href);
   let decodedPath = "";
   try {
     decodedPath = decodeURIComponent(url.pathname);
@@ -60,12 +51,58 @@ export const signR2DownloadPath = ({ origin, pathname, secret, expires }) => {
     url.password ||
     url.hash ||
     decodedPath !== `/${pathname}` ||
-    url.searchParams.get("exp") !== String(expires) ||
-    url.searchParams.get("sig") !== signature
+    checks.some(([key, expected]) => url.searchParams.get(key) !== expected)
   ) {
     throw unavailableDownloadError("DOWNLOAD_R2_SIGNED_URL_INVALID");
   }
   return url.href;
+};
+
+export const signR2HeadPath = ({ origin, pathname, secret, expires }) => {
+  if (!Number.isSafeInteger(expires) || expires <= 0) {
+    throw unavailableDownloadError("DOWNLOAD_R2_SIGNED_URL_INVALID");
+  }
+  const encodedPath = encodeObjectKey(pathname);
+  const signature = createHmac("sha256", secret)
+    .update(`HEAD\n${pathname}\n${expires}`)
+    .digest("base64url");
+  return verifyBuiltSignedUrl(
+    `${origin}/${encodedPath}?m=head&exp=${expires}&sig=${encodeURIComponent(signature)}`,
+    origin,
+    pathname,
+    [
+      ["m", "head"],
+      ["exp", String(expires)],
+      ["sig", signature],
+    ],
+  );
+};
+
+export const signR2DownloadPath = ({ origin, pathname, etag, secret, expires }) => {
+  const version = normalizeEtag(etag);
+  if (
+    !Number.isSafeInteger(expires) ||
+    expires <= 0 ||
+    !version ||
+    version.length > 256 ||
+    /[\x00-\x1f\x7f\s]/.test(version)
+  ) {
+    throw unavailableDownloadError("DOWNLOAD_R2_SIGNED_URL_INVALID");
+  }
+  const encodedPath = encodeObjectKey(pathname);
+  const signature = createHmac("sha256", secret)
+    .update(`GET\n${pathname}\n${version}\n${expires}`)
+    .digest("base64url");
+  return verifyBuiltSignedUrl(
+    `${origin}/${encodedPath}?v=${encodeURIComponent(version)}&exp=${expires}&sig=${encodeURIComponent(signature)}`,
+    origin,
+    pathname,
+    [
+      ["v", version],
+      ["exp", String(expires)],
+      ["sig", signature],
+    ],
+  );
 };
 
 export const assertR2DownloadHeaders = (download, headers) =>
@@ -99,7 +136,7 @@ export const verifyR2DownloadMetadata = async (download, options = {}) => {
     signal: callerSignal,
   } = options;
   const pathname = download?.blobPath;
-  if (!isCloudFrontPath(pathname) || !canRedirectToSignedBlobDownload(download)) {
+  if (!isR2Path(pathname) || !canRedirectToSignedBlobDownload(download)) {
     throw unavailableDownloadError("DOWNLOAD_R2_PATH_INVALID", 404);
   }
   const sizeBytes = Number(download.sizeBytes);
@@ -118,7 +155,7 @@ export const verifyR2DownloadMetadata = async (download, options = {}) => {
   if (!secret) throw unavailableDownloadError("DOWNLOAD_R2_SIGNING_SECRET_INVALID");
 
   const headExpires = Math.floor(nowMs / 1000) + HEAD_SIGNATURE_TTL_SECONDS;
-  const signedHref = signR2DownloadPath({ origin, pathname, secret, expires: headExpires });
+  const signedHref = signR2HeadPath({ origin, pathname, secret, expires: headExpires });
   const headOrigin = resolveHeadTarget(origin, env);
   const headUrl = headOrigin === origin
     ? signedHref
@@ -150,12 +187,12 @@ export const verifyR2DownloadMetadata = async (download, options = {}) => {
 
 export const createSignedR2DownloadUrl = async (download, options = {}) => {
   const { env = process.env, nowMs = Date.now() } = options;
-  const { origin, pathname } = await verifyR2DownloadMetadata(download, options);
+  const { origin, pathname, etag } = await verifyR2DownloadMetadata(download, options);
   const secret = r2SigningSecret(env);
   if (!secret) throw unavailableDownloadError("DOWNLOAD_R2_SIGNING_SECRET_INVALID");
   const ttl = signedDownloadTtlSeconds(readOutsideEnvValue(env, "DOWNLOAD_SIGNED_URL_TTL_SECONDS"));
   const expires = Math.floor(nowMs / 1000) + ttl;
-  return signR2DownloadPath({ origin, pathname, secret, expires });
+  return signR2DownloadPath({ origin, pathname, etag, secret, expires });
 };
 
 export const isR2DownloadAvailable = async (download, env = process.env) => {

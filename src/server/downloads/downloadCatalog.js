@@ -112,6 +112,9 @@ export const isCloudFrontPath = (key) =>
   !key.endsWith("/") &&
   !/[\x00-\x1f\x7f]|%(?:2e|2f|5c)/i.test(key);
 
+export const isR2Path = (key) =>
+  isCloudFrontPath(key) && !/^_(?:upload|locks)(?:\/|$)/i.test(key);
+
 const normalizeExpectedSize = (entry = {}) => {
   const raw = entry.sizeBytes ?? entry.size;
   if (raw === undefined || raw === null || raw === "") return 0;
@@ -162,7 +165,7 @@ export const normalizeCatalogEntry = (entry = {}, { requireIntegrity = true } = 
     (entry.cdnOrigin !== undefined && !cdnOrigin) ||
     (storageBackend === "cloudfront" &&
       (!isS3Bucket(entry.storageBucket) || !isCloudFrontPath(entry.blobPath ?? blobPath))) ||
-    (storageBackend === "r2" && !isCloudFrontPath(entry.blobPath ?? blobPath)) ||
+    (storageBackend === "r2" && !isR2Path(entry.blobPath ?? blobPath)) ||
     (storageBackend === "supabase" && !storageBucket)
   ) {
     return null;

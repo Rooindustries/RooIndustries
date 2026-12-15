@@ -2,7 +2,9 @@ const DEFAULT_ALLOWED_ORIGINS = ["https://www.rooindustries.com"];
 const MAX_DOWNLOAD_TTL_SECONDS = 7 * 24 * 60 * 60 + 300;
 const MAX_UPLOAD_TTL_SECONDS = 300;
 const MAX_UPLOAD_PART_BYTES = 64 * 1024 * 1024;
+const LOCK_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_CONTENT_TYPE = "application/zip";
+const RESERVED_PREFIX = /^_(?:upload|locks)(?:\/|$)/i;
 const encoder = new TextEncoder();
 
 const keyCache = new Map();
@@ -47,6 +49,21 @@ const sha256Hex = async (buffer) => {
     .join("");
 };
 
+const normalizeEtag = (value) =>
+  String(value || "").trim().replace(/^W\//, "").replace(/^"|"$/g, "");
+
+const isStrongEtag = (value) => {
+  const trimmed = String(value || "").trim();
+  return Boolean(trimmed) && !trimmed.startsWith("W/") && normalizeEtag(trimmed).length > 0;
+};
+
+const ifRangeMatches = (ifRange, httpEtag) => {
+  const trimmed = String(ifRange || "").trim();
+  if (!trimmed) return true;
+  if (!isStrongEtag(trimmed) || !isStrongEtag(httpEtag)) return false;
+  return trimmed === String(httpEtag || "").trim();
+};
+
 const parseAllowedOrigins = (env) => {
   const raw = String(env?.ALLOWED_ORIGINS || "").trim();
   if (!raw) return DEFAULT_ALLOWED_ORIGINS;
@@ -64,8 +81,7 @@ const parseAllowedOrigins = (env) => {
 const applyCorsHeaders = (headers, request, env) => {
   const origin = request.headers.get("Origin");
   if (!origin) return false;
-  const allowed = parseAllowedOrigins(env);
-  if (!allowed.includes(origin)) return false;
+  if (!parseAllowedOrigins(env).includes(origin)) return false;
   headers.set("Access-Control-Allow-Origin", origin);
   headers.set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
   headers.set("Access-Control-Allow-Headers", "Range, If-Range");
@@ -100,7 +116,18 @@ const jsonResponse = (status, payload, request, env) => {
   return new Response(JSON.stringify(payload), { status, headers });
 };
 
-const decodeObjectKey = (pathname) => {
+export const validateObjectKey = (value) => {
+  if (typeof value !== "string" || !value || !value.isWellFormed()) return null;
+  if (value.startsWith("/") || value.endsWith("/") || RESERVED_PREFIX.test(value)) {
+    return null;
+  }
+  if (/[\x00-\x1f\x7f\\]|%(?:2e|2f|5c)/i.test(value)) return null;
+  const segments = value.split("/");
+  if (segments.some((part) => !part || part === "." || part === "..")) return null;
+  return value;
+};
+
+const decodePathKey = (pathname) => {
   const raw = String(pathname || "");
   if (!raw.startsWith("/") || raw.endsWith("/") || /%(?:2e|2f|5c)/i.test(raw)) {
     return null;
@@ -110,25 +137,13 @@ const decodeObjectKey = (pathname) => {
   const decoded = [];
   for (const segment of segments) {
     if (!segment) return null;
-    let part;
     try {
-      part = decodeURIComponent(segment);
+      decoded.push(decodeURIComponent(segment));
     } catch {
       return null;
     }
-    if (
-      !part ||
-      part === "." ||
-      part === ".." ||
-      part.includes("/") ||
-      part.includes("\\") ||
-      /[\x00-\x1f\x7f]/.test(part)
-    ) {
-      return null;
-    }
-    decoded.push(part);
   }
-  return decoded.join("/");
+  return validateObjectKey(decoded.join("/"));
 };
 
 const parseRangeHeader = (headerValue) => {
@@ -177,7 +192,7 @@ const canonicalUploadQuery = (searchParams) =>
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
     .join("&");
 
-const verifyUploadRequest = async (request, url, env, bodySha256) => {
+const verifyUploadHeaders = async (request, url, env) => {
   const secret = String(env?.DOWNLOAD_UPLOAD_SECRET || "");
   if (secret.length < 32) return { ok: false, status: 404 };
   const expRaw = String(request.headers.get("X-Roo-Upload-Exp") || "");
@@ -185,7 +200,7 @@ const verifyUploadRequest = async (request, url, env, bodySha256) => {
   const suppliedDigest = String(
     request.headers.get("X-Roo-Content-Sha256") || "",
   ).toLowerCase();
-  if (!/^\d{1,12}$/.test(expRaw) || suppliedDigest !== bodySha256) {
+  if (!/^\d{1,12}$/.test(expRaw) || !/^[a-f0-9]{64}$/.test(suppliedDigest)) {
     return { ok: false, status: 403 };
   }
   const exp = Number(expRaw);
@@ -198,29 +213,109 @@ const verifyUploadRequest = async (request, url, env, bodySha256) => {
     url.pathname,
     canonicalUploadQuery(url.searchParams),
     expRaw,
-    bodySha256,
+    suppliedDigest,
   ].join("\n");
   const valid = await verifyHmac(secret, message, sig);
-  return valid ? { ok: true } : { ok: false, status: 403 };
+  return valid ? { ok: true, suppliedDigest } : { ok: false, status: 403 };
+};
+
+const readBoundedBody = async (request, maxBytes) => {
+  const rawLength = request.headers.get("Content-Length");
+  if (rawLength !== null) {
+    if (!/^\d+$/.test(rawLength.trim())) return { invalidLength: true };
+    if (Number(rawLength) > maxBytes) return { tooLarge: true };
+  }
+  if (!request.body || typeof request.body.getReader !== "function") {
+    const buffer = await request.arrayBuffer();
+    if (buffer.byteLength > maxBytes) return { tooLarge: true };
+    return { buffer: new Uint8Array(buffer) };
+  }
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value || value.byteLength === 0) continue;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      return { tooLarge: true };
+    }
+    chunks.push(value);
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { buffer: combined };
+};
+
+const lockPathFor = (key) => `_locks/${key}`;
+
+const readLock = async (bucket, key) => {
+  const object = await bucket.get(lockPathFor(key));
+  if (!object) return null;
+  let data = null;
+  try {
+    data = JSON.parse(await new Response(object.body).text());
+  } catch {
+    data = null;
+  }
+  return { etag: object.httpEtag, data };
+};
+
+const acquireLock = async (bucket, key, record) => {
+  const lockKey = lockPathFor(key);
+  const body = JSON.stringify(record);
+  const created = await bucket.put(lockKey, body, {
+    onlyIf: { etagDoesNotMatch: "*" },
+  });
+  if (created) return { ok: true, etag: created.httpEtag };
+  const existing = await readLock(bucket, key);
+  if (!existing) {
+    const retryCreate = await bucket.put(lockKey, body, {
+      onlyIf: { etagDoesNotMatch: "*" },
+    });
+    return retryCreate ? { ok: true, etag: retryCreate.httpEtag } : { ok: false };
+  }
+  if (existing.data && Number(existing.data.expiresAt) > Date.now()) {
+    return { ok: false };
+  }
+  const replaced = await bucket.put(lockKey, body, {
+    onlyIf: { etagMatches: existing.etag },
+  });
+  return replaced ? { ok: true, etag: replaced.httpEtag } : { ok: false };
+};
+
+const releaseLock = async (bucket, key, match) => {
+  const existing = await readLock(bucket, key);
+  if (!existing?.data) return;
+  if (match.lockToken && existing.data.lockToken !== match.lockToken) return;
+  if (match.uploadId && existing.data.uploadId !== match.uploadId) return;
+  await bucket.delete(lockPathFor(key));
 };
 
 const handleUploadRoute = async (request, url, env) => {
-  const secret = String(env?.DOWNLOAD_UPLOAD_SECRET || "");
-  if (secret.length < 32) return statusResponse(404, request, env);
+  const auth = await verifyUploadHeaders(request, url, env);
+  if (!auth.ok) return statusResponse(auth.status, request, env);
   const bucket = env?.PRIVATE_DOWNLOADS;
   if (!bucket) return statusResponse(503, request, env);
 
-  const rawContentLength = request.headers.get("Content-Length");
-  if (rawContentLength !== null && Number(rawContentLength) > MAX_UPLOAD_PART_BYTES) {
+  const bodyRead = await readBoundedBody(request, MAX_UPLOAD_PART_BYTES);
+  if (bodyRead.invalidLength) {
+    return jsonResponse(400, { ok: false, error: "Invalid Content-Length." }, request, env);
+  }
+  if (bodyRead.tooLarge) {
     return jsonResponse(413, { ok: false, error: "Payload too large." }, request, env);
   }
-  const bodyBuffer = await request.arrayBuffer();
-  if (bodyBuffer.byteLength > MAX_UPLOAD_PART_BYTES) {
-    return jsonResponse(413, { ok: false, error: "Payload too large." }, request, env);
+  const bodyBuffer = bodyRead.buffer;
+  const actualSha256 = await sha256Hex(bodyBuffer);
+  if (actualSha256 !== auth.suppliedDigest) {
+    return statusResponse(403, request, env);
   }
-  const bodySha256 = await sha256Hex(bodyBuffer);
-  const auth = await verifyUploadRequest(request, url, env, bodySha256);
-  if (!auth.ok) return statusResponse(auth.status, request, env);
 
   if (url.pathname === "/_upload/start" && request.method === "POST") {
     let payload;
@@ -229,7 +324,7 @@ const handleUploadRoute = async (request, url, env) => {
     } catch {
       return jsonResponse(400, { ok: false, error: "Invalid JSON." }, request, env);
     }
-    const key = decodeObjectKey(`/${String(payload?.key || "")}`);
+    const key = validateObjectKey(payload?.key);
     const sha256 = String(payload?.sha256 || "").trim().toLowerCase();
     const contentType = String(payload?.contentType || DEFAULT_CONTENT_TYPE).trim();
     const contentDisposition = String(payload?.contentDisposition || "").trim();
@@ -238,32 +333,75 @@ const handleUploadRoute = async (request, url, env) => {
     if (!key || !/^[a-f0-9]{64}$/.test(sha256) || !contentDisposition) {
       return jsonResponse(400, { ok: false, error: "Invalid upload metadata." }, request, env);
     }
-    if (ifNoneMatch || ifMatch) {
+
+    const lockToken = crypto.randomUUID();
+    const initialLock = {
+      lockToken,
+      uploadId: "",
+      ifNoneMatch,
+      ifMatch,
+      expiresAt: Date.now() + LOCK_TTL_MS,
+    };
+    const acquired = await acquireLock(bucket, key, initialLock);
+    if (!acquired.ok) {
+      return jsonResponse(409, { ok: false, error: "Another upload is already in progress." }, request, env);
+    }
+
+    try {
       const existing = await bucket.head(key);
       if (ifNoneMatch && existing) {
+        await releaseLock(bucket, key, { lockToken });
         return jsonResponse(412, { ok: false, error: "Object already exists." }, request, env);
       }
       if (ifMatch && (!existing || existing.httpEtag !== ifMatch)) {
+        await releaseLock(bucket, key, { lockToken });
         return jsonResponse(412, { ok: false, error: "Existing ETag mismatch." }, request, env);
       }
+      const upload = await bucket.createMultipartUpload(key, {
+        httpMetadata: {
+          contentType,
+          contentDisposition,
+          cacheControl: "private, no-store",
+        },
+        customMetadata: { sha256 },
+      });
+      const updated = await bucket.put(
+        lockPathFor(key),
+        JSON.stringify({ ...initialLock, uploadId: upload.uploadId, expiresAt: Date.now() + LOCK_TTL_MS }),
+        { onlyIf: { etagMatches: acquired.etag } },
+      );
+      if (!updated) {
+        await upload.abort();
+        return jsonResponse(409, { ok: false, error: "Upload lock lost." }, request, env);
+      }
+      return jsonResponse(200, { ok: true, key: upload.key, uploadId: upload.uploadId }, request, env);
+    } catch (error) {
+      try {
+        await releaseLock(bucket, key, { lockToken });
+      } catch {
+        return statusResponse(500, request, env);
+      }
+      throw error;
     }
-    const upload = await bucket.createMultipartUpload(key, {
-      httpMetadata: {
-        contentType,
-        contentDisposition,
-        cacheControl: "private, no-store",
-      },
-      customMetadata: { sha256 },
-    });
-    return jsonResponse(200, { ok: true, key: upload.key, uploadId: upload.uploadId }, request, env);
   }
 
   if (url.pathname === "/_upload/part" && request.method === "PUT") {
-    const key = decodeObjectKey(`/${String(url.searchParams.get("key") || "")}`);
+    const key = validateObjectKey(url.searchParams.get("key"));
     const uploadId = String(url.searchParams.get("uploadId") || "").trim();
     const partNumber = Number(url.searchParams.get("partNumber") || "");
     if (!key || !uploadId || !Number.isSafeInteger(partNumber) || partNumber < 1 || partNumber > 10000) {
       return jsonResponse(400, { ok: false, error: "Invalid part parameters." }, request, env);
+    }
+    const lock = await readLock(bucket, key);
+    if (!lock?.data || lock.data.uploadId !== uploadId || Number(lock.data.expiresAt) <= Date.now()) {
+      return jsonResponse(409, { ok: false, error: "Upload lock missing or expired." }, request, env);
+    }
+    if (Number(lock.data.expiresAt) - Date.now() < LOCK_TTL_MS / 2) {
+      await bucket.put(
+        lockPathFor(key),
+        JSON.stringify({ ...lock.data, expiresAt: Date.now() + LOCK_TTL_MS }),
+        { onlyIf: { etagMatches: lock.etag } },
+      );
     }
     const upload = bucket.resumeMultipartUpload(key, uploadId);
     const uploaded = await upload.uploadPart(partNumber, bodyBuffer);
@@ -282,7 +420,7 @@ const handleUploadRoute = async (request, url, env) => {
     } catch {
       return jsonResponse(400, { ok: false, error: "Invalid JSON." }, request, env);
     }
-    const key = decodeObjectKey(`/${String(payload?.key || "")}`);
+    const key = validateObjectKey(payload?.key);
     const uploadId = String(payload?.uploadId || "").trim();
     const parts = Array.isArray(payload?.parts) ? payload.parts : null;
     if (
@@ -299,10 +437,33 @@ const handleUploadRoute = async (request, url, env) => {
     ) {
       return jsonResponse(400, { ok: false, error: "Invalid completion payload." }, request, env);
     }
+    const lock = await readLock(bucket, key);
+    if (!lock?.data || lock.data.uploadId !== uploadId || Number(lock.data.expiresAt) <= Date.now()) {
+      return jsonResponse(409, { ok: false, error: "Upload lock missing or expired." }, request, env);
+    }
+    const existing = await bucket.head(key);
+    if (lock.data.ifNoneMatch && existing) {
+      await releaseLock(bucket, key, { uploadId });
+      return jsonResponse(412, { ok: false, error: "Object already exists." }, request, env);
+    }
+    if (lock.data.ifMatch && (!existing || existing.httpEtag !== lock.data.ifMatch)) {
+      await releaseLock(bucket, key, { uploadId });
+      return jsonResponse(412, { ok: false, error: "Existing ETag mismatch." }, request, env);
+    }
     const upload = bucket.resumeMultipartUpload(key, uploadId);
     const object = await upload.complete(
       parts.map((part) => ({ partNumber: part.partNumber, etag: part.etag })),
     );
+    try {
+      await releaseLock(bucket, key, { uploadId });
+    } catch {
+      return jsonResponse(
+        200,
+        { ok: true, key: object.key, size: object.size, etag: object.httpEtag },
+        request,
+        env,
+      );
+    }
     return jsonResponse(
       200,
       { ok: true, key: object.key, size: object.size, etag: object.httpEtag },
@@ -318,28 +479,48 @@ const handleUploadRoute = async (request, url, env) => {
     } catch {
       return jsonResponse(400, { ok: false, error: "Invalid JSON." }, request, env);
     }
-    const key = decodeObjectKey(`/${String(payload?.key || "")}`);
+    const key = validateObjectKey(payload?.key);
     const uploadId = String(payload?.uploadId || "").trim();
     if (!key || !uploadId) {
       return jsonResponse(400, { ok: false, error: "Invalid abort payload." }, request, env);
     }
     const upload = bucket.resumeMultipartUpload(key, uploadId);
     await upload.abort();
+    await releaseLock(bucket, key, { uploadId });
     return jsonResponse(200, { ok: true }, request, env);
   }
 
   return statusResponse(405, request, env);
 };
 
-const verifyDownloadSignature = async (key, searchParams, env) => {
+const verifyDownloadAuth = async (method, key, searchParams, env) => {
   const expRaw = String(searchParams.get("exp") || "");
   const sig = String(searchParams.get("sig") || "");
-  if (!/^\d{1,12}$/.test(expRaw)) return false;
+  if (!/^\d{1,12}$/.test(expRaw)) return null;
   const exp = Number(expRaw);
   const now = Math.floor(Date.now() / 1000);
-  if (exp <= now || exp > now + MAX_DOWNLOAD_TTL_SECONDS) return false;
-  return verifyHmac(env?.DOWNLOAD_SIGNING_SECRET, `${key}\n${expRaw}`, sig);
+  if (exp <= now || exp > now + MAX_DOWNLOAD_TTL_SECONDS) return null;
+
+  const mode = String(searchParams.get("m") || "").trim().toLowerCase();
+  if (mode === "head") {
+    if (method !== "HEAD") return null;
+    const ok = await verifyHmac(env?.DOWNLOAD_SIGNING_SECRET, `HEAD\n${key}\n${expRaw}`, sig);
+    return ok ? { pinnedVersion: "" } : null;
+  }
+
+  const version = String(searchParams.get("v") || "").trim();
+  if (!version || version.length > 256 || /[\x00-\x1f\x7f\s]/.test(version)) return null;
+  const ok = await verifyHmac(
+    env?.DOWNLOAD_SIGNING_SECRET,
+    `GET\n${key}\n${version}\n${expRaw}`,
+    sig,
+  );
+  return ok ? { pinnedVersion: version } : null;
 };
+
+const matchesPinnedVersion = (object, pinnedVersion) =>
+  !pinnedVersion ||
+  (isStrongEtag(object?.httpEtag) && normalizeEtag(object.httpEtag) === pinnedVersion);
 
 const populateObjectHeaders = (headers, object, key) => {
   const fileName = key.split("/").pop() || "download.zip";
@@ -357,6 +538,19 @@ const populateObjectHeaders = (headers, object, key) => {
   if (object.customMetadata?.sha256) {
     headers.set("x-amz-meta-sha256", object.customMetadata.sha256);
   }
+};
+
+const serveFullRepresentation = async (bucket, key, pinnedVersion, request, env) => {
+  const object = await bucket.get(key);
+  if (!object) return statusResponse(404, request, env);
+  if (!matchesPinnedVersion(object, pinnedVersion)) {
+    await object.body?.cancel();
+    return statusResponse(409, request, env);
+  }
+  const headers = baseHeaders(request, env);
+  populateObjectHeaders(headers, object, key);
+  headers.set("Content-Length", String(object.size));
+  return new Response(object.body, { status: 200, headers });
 };
 
 export const handleRequest = async (request, env) => {
@@ -377,11 +571,11 @@ export const handleRequest = async (request, env) => {
     return statusResponse(405, request, env, { Allow: "GET, HEAD, OPTIONS" });
   }
 
-  const key = decodeObjectKey(url.pathname);
+  const key = decodePathKey(url.pathname);
   if (!key) return statusResponse(403, request, env);
 
-  const authorized = await verifyDownloadSignature(key, url.searchParams, env);
-  if (!authorized) return statusResponse(403, request, env);
+  const auth = await verifyDownloadAuth(request.method, key, url.searchParams, env);
+  if (!auth) return statusResponse(403, request, env);
 
   const bucket = env?.PRIVATE_DOWNLOADS;
   if (!bucket) return statusResponse(503, request, env);
@@ -389,6 +583,9 @@ export const handleRequest = async (request, env) => {
   if (request.method === "HEAD") {
     const object = await bucket.head(key);
     if (!object) return statusResponse(404, request, env);
+    if (!matchesPinnedVersion(object, auth.pinnedVersion)) {
+      return statusResponse(409, request, env);
+    }
     const headers = baseHeaders(request, env);
     populateObjectHeaders(headers, object, key);
     headers.set("Content-Length", String(object.size));
@@ -396,9 +593,17 @@ export const handleRequest = async (request, env) => {
   }
 
   const parsedRange = parseRangeHeader(request.headers.get("Range"));
+  const ifRange = request.headers.get("If-Range");
+
   if (parsedRange.kind === "unsatisfiable") {
     const meta = await bucket.head(key);
     if (!meta) return statusResponse(404, request, env);
+    if (!matchesPinnedVersion(meta, auth.pinnedVersion)) {
+      return statusResponse(409, request, env);
+    }
+    if (!ifRangeMatches(ifRange, meta.httpEtag)) {
+      return serveFullRepresentation(bucket, key, auth.pinnedVersion, request, env);
+    }
     return statusResponse(416, request, env, {
       "Content-Range": `bytes */${meta.size}`,
     });
@@ -408,61 +613,54 @@ export const handleRequest = async (request, env) => {
     parsedRange.kind === "bounded" ||
     parsedRange.kind === "open" ||
     parsedRange.kind === "suffix";
-  const ifRange = request.headers.get("If-Range");
+
+  if (!wantsRange) {
+    return serveFullRepresentation(bucket, key, auth.pinnedVersion, request, env);
+  }
 
   let object;
-  if (wantsRange) {
-    try {
-      object = await bucket.get(key, { range: parsedRange.r2Range });
-    } catch {
-      const meta = await bucket.head(key);
-      if (!meta) return statusResponse(404, request, env);
-      if (!resolveByteRange(parsedRange, meta.size)) {
-        return statusResponse(416, request, env, {
-          "Content-Range": `bytes */${meta.size}`,
-        });
-      }
-      return statusResponse(503, request, env);
+  try {
+    object = await bucket.get(key, { range: parsedRange.r2Range });
+  } catch {
+    const meta = await bucket.head(key);
+    if (!meta) return statusResponse(404, request, env);
+    if (!matchesPinnedVersion(meta, auth.pinnedVersion)) {
+      return statusResponse(409, request, env);
     }
-  } else {
-    object = await bucket.get(key);
+    if (!ifRangeMatches(ifRange, meta.httpEtag)) {
+      return serveFullRepresentation(bucket, key, auth.pinnedVersion, request, env);
+    }
+    if (!resolveByteRange(parsedRange, meta.size)) {
+      return statusResponse(416, request, env, {
+        "Content-Range": `bytes */${meta.size}`,
+      });
+    }
+    return statusResponse(503, request, env);
   }
 
   if (!object) return statusResponse(404, request, env);
-
-  const trimmedIfRange = ifRange?.trim() || "";
-  if (
-    wantsRange &&
-    trimmedIfRange &&
-    (trimmedIfRange.startsWith("W/") || trimmedIfRange !== object.httpEtag)
-  ) {
+  if (!matchesPinnedVersion(object, auth.pinnedVersion)) {
     await object.body?.cancel();
-    object = await bucket.get(key);
-    if (!object) return statusResponse(404, request, env);
-    const headers = baseHeaders(request, env);
-    populateObjectHeaders(headers, object, key);
-    headers.set("Content-Length", String(object.size));
-    return new Response(object.body, { status: 200, headers });
+    return statusResponse(409, request, env);
+  }
+  if (!ifRangeMatches(ifRange, object.httpEtag)) {
+    await object.body?.cancel();
+    return serveFullRepresentation(bucket, key, auth.pinnedVersion, request, env);
+  }
+
+  const resolved = resolveByteRange(parsedRange, object.size);
+  if (!resolved) {
+    await object.body?.cancel();
+    return statusResponse(416, request, env, {
+      "Content-Range": `bytes */${object.size}`,
+    });
   }
 
   const headers = baseHeaders(request, env);
   populateObjectHeaders(headers, object, key);
-
-  if (wantsRange) {
-    const resolved = resolveByteRange(parsedRange, object.size);
-    if (!resolved) {
-      await object.body?.cancel();
-      return statusResponse(416, request, env, {
-        "Content-Range": `bytes */${object.size}`,
-      });
-    }
-    headers.set("Content-Range", `bytes ${resolved.start}-${resolved.end}/${object.size}`);
-    headers.set("Content-Length", String(resolved.length));
-    return new Response(object.body, { status: 206, headers });
-  }
-
-  headers.set("Content-Length", String(object.size));
-  return new Response(object.body, { status: 200, headers });
+  headers.set("Content-Range", `bytes ${resolved.start}-${resolved.end}/${object.size}`);
+  headers.set("Content-Length", String(resolved.length));
+  return new Response(object.body, { status: 206, headers });
 };
 
 export default { fetch: handleRequest };

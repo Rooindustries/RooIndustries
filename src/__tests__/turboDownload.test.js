@@ -1,3 +1,4 @@
+/** @jest-environment node */
 const { createHash } = require("node:crypto");
 const {
   formatBytes,
@@ -163,7 +164,7 @@ describe("turbo multi-stream downloader", () => {
     expect(fileHandle.aborted).toBe(true);
   });
 
-  test("signals fallback when probe does not return 206 and fails closed on 403", async () => {
+  test("signals fallback when probe does not return 206, lacks a strong ETag, or stalls on probe body, and fails closed on 403", async () => {
     const source = Buffer.alloc(1024, 3);
     const fileHandle = createMockFileHandle(source.length);
 
@@ -179,8 +180,73 @@ describe("turbo multi-stream downloader", () => {
       runTurboDownload({
         url: "https://roo-private-downloads.rooindustries.workers.dev/downloads/utilities.zip?exp=1&sig=x",
         fileHandle,
+        fetchImpl: createRangeFetch(source, { etag: 'W/"weak"' }),
+      }),
+    ).rejects.toMatchObject({ code: "TURBO_FALLBACK_REQUIRED" });
+
+    const stalledBodyFetch = jest.fn(async (_url, options) => {
+      const body = new ReadableStream({
+        start() {},
+        cancel() {},
+      });
+      options.signal.addEventListener("abort", () => {});
+      return new Response(body, {
+        status: 206,
+        headers: { "Content-Range": `bytes 0-0/${source.length}`, ETag: '"strong-1"' },
+      });
+    });
+    await expect(
+      runTurboDownload({
+        url: "https://roo-private-downloads.rooindustries.workers.dev/downloads/utilities.zip?exp=1&sig=x",
+        fileHandle,
+        stallTimeoutMs: 25,
+        fetchImpl: stalledBodyFetch,
+      }),
+    ).rejects.toMatchObject({ code: "TURBO_FALLBACK_REQUIRED" });
+
+    await expect(
+      runTurboDownload({
+        url: "https://roo-private-downloads.rooindustries.workers.dev/downloads/utilities.zip?exp=1&sig=x",
+        fileHandle,
         fetchImpl: createRangeFetch(source, { statusOverride: 403 }),
       }),
     ).rejects.toMatchObject({ code: "TURBO_UNAUTHORIZED" });
+  });
+
+  test("cancel during final disk write aborts instead of closing the file", async () => {
+    const source = Buffer.alloc(8192, 5);
+    const controller = new AbortController();
+    let closed = false;
+    let aborted = false;
+    const fileHandle = {
+      async createWritable() {
+        return {
+          async write() {
+            controller.abort();
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          },
+          async close() {
+            closed = true;
+          },
+          async abort() {
+            aborted = true;
+          },
+        };
+      },
+    };
+
+    await expect(
+      runTurboDownload({
+        url: "https://roo-private-downloads.rooindustries.workers.dev/downloads/utilities.zip?exp=1&sig=x",
+        fileHandle,
+        streams: 1,
+        chunkBytes: 8192,
+        signal: controller.signal,
+        fetchImpl: createRangeFetch(source),
+      }),
+    ).rejects.toMatchObject({ code: "TURBO_ABORTED" });
+
+    expect(closed).toBe(false);
+    expect(aborted).toBe(true);
   });
 });

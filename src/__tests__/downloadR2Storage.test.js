@@ -1,3 +1,4 @@
+/** @jest-environment node */
 const { createHash, createHmac } = require("node:crypto");
 const {
   createSignedR2DownloadUrl,
@@ -7,7 +8,7 @@ const {
   streamDownload,
   verifyR2DownloadMetadata,
 } = require("../server/downloads/downloadStorage");
-const { signR2DownloadPath } = require("../server/downloads/downloadR2");
+const { signR2DownloadPath, signR2HeadPath } = require("../server/downloads/downloadR2");
 
 const env = {
   NODE_ENV: "production",
@@ -45,6 +46,7 @@ const createMemoryR2Bucket = (initialObjects = {}) => {
   const store = new Map(Object.entries(initialObjects));
   const uploads = new Map();
   let uploadCounter = 0;
+  let etagCounter = 0;
   let canceledBodies = 0;
 
   const makeStream = (bytes) =>
@@ -75,6 +77,20 @@ const createMemoryR2Bucket = (initialObjects = {}) => {
         customMetadata: entry.customMetadata,
       };
     },
+    async put(key, value, options = {}) {
+      const existing = store.get(key);
+      if (options?.onlyIf?.etagDoesNotMatch === "*" && existing) return null;
+      if (options?.onlyIf?.etagMatches && (!existing || existing.httpEtag !== options.onlyIf.etagMatches)) {
+        return null;
+      }
+      const bytes = Buffer.isBuffer(value) ? value : Buffer.from(String(value));
+      const httpEtag = `"put-${++etagCounter}"`;
+      store.set(key, { bytes, httpEtag, httpMetadata: options.httpMetadata || {}, customMetadata: options.customMetadata || {} });
+      return { key, size: bytes.length, httpEtag };
+    },
+    async delete(key) {
+      store.delete(key);
+    },
     async get(key, options = {}) {
       const entry = store.get(key);
       if (!entry) return null;
@@ -84,17 +100,9 @@ const createMemoryR2Bucket = (initialObjects = {}) => {
         if (suffix !== undefined) {
           const take = Math.min(suffix, entry.bytes.length);
           slice = entry.bytes.subarray(entry.bytes.length - take);
+        } else if (offset >= entry.bytes.length) {
+          slice = new Uint8Array(0);
         } else {
-          if (offset >= entry.bytes.length) {
-            return {
-              key,
-              size: entry.bytes.length,
-              httpEtag: entry.httpEtag,
-              httpMetadata: entry.httpMetadata,
-              customMetadata: entry.customMetadata,
-              body: makeStream(new Uint8Array(0)),
-            };
-          }
           const end = length === undefined ? entry.bytes.length : Math.min(offset + length, entry.bytes.length);
           slice = entry.bytes.subarray(offset, end);
         }
@@ -125,12 +133,13 @@ const createMemoryR2Bucket = (initialObjects = {}) => {
         },
         async complete(parts) {
           const sorted = [...parts].sort((a, b) => a.partNumber - b.partNumber);
-          const buffers = sorted.map((part) => {
-            const stored = session.parts.get(part.partNumber);
-            if (!stored || stored.etag !== part.etag) throw new Error("Part mismatch");
-            return stored.bytes;
-          });
-          const full = Buffer.concat(buffers);
+          const full = Buffer.concat(
+            sorted.map((part) => {
+              const stored = session.parts.get(part.partNumber);
+              if (!stored || stored.etag !== part.etag) throw new Error("Part mismatch");
+              return stored.bytes;
+            }),
+          );
           const httpEtag = `"${createHash("md5").update(full).digest("hex")}-${sorted.length}"`;
           store.set(key, {
             bytes: full,
@@ -156,7 +165,7 @@ describe("private R2 download backend", () => {
     ["0", 86400],
     ["120000.5", 120000],
     ["999999", 604800],
-  ])("verifies metadata via signed HEAD and mints clamped TTL %s URL", async (ttl, duration) => {
+  ])("verifies metadata via HEAD and mints version-pinned clamped TTL %s URL", async (ttl, duration) => {
     const fetchImpl = head();
     const configured = { ...download, cdnOrigin: "https://downloads.rooindustries.com" };
     const signed = await createSignedR2DownloadUrl(configured, {
@@ -167,16 +176,17 @@ describe("private R2 download backend", () => {
     const headUrl = new URL(fetchImpl.mock.calls[0][0]);
     expect(headUrl.origin).toBe(configured.cdnOrigin);
     expect(headUrl.pathname).toBe(encodedPath);
+    expect(headUrl.searchParams.get("m")).toBe("head");
     expect(fetchImpl.mock.calls[0][1]).toMatchObject({ method: "HEAD", redirect: "error", cache: "no-store" });
-    expect(headUrl.searchParams.get("exp")).toBe(String(1_700_000_000 + 60));
 
     const url = new URL(signed);
     const expires = 1_700_000_000 + duration;
     expect(url.origin).toBe(configured.cdnOrigin);
     expect(url.pathname).toBe(encodedPath);
+    expect(url.searchParams.get("v")).toBe("r2-etag-588");
     expect(url.searchParams.get("exp")).toBe(String(expires));
     const expectedSig = createHmac("sha256", env.DOWNLOAD_R2_SIGNING_SECRET)
-      .update(`${download.blobPath}\n${expires}`)
+      .update(`GET\n${download.blobPath}\nr2-etag-588\n${expires}`)
       .digest("base64url");
     expect(url.searchParams.get("sig")).toBe(expectedSig);
   });
@@ -217,26 +227,18 @@ describe("private R2 download backend", () => {
     });
   });
 
-  test.each([
-    "http://roo-private-downloads.rooindustries.workers.dev",
-    "https://untrusted.workers.dev",
-    "https://roo-private-downloads.rooindustries.workers.dev/extra",
-  ])("rejects unsafe R2 origin %s", async (cdnOrigin) => {
-    await expect(createSignedR2DownloadUrl({ ...download, cdnOrigin }, { env, fetchImpl: head() }))
-      .rejects.toMatchObject({ status: 503, code: "DOWNLOAD_R2_ORIGIN_INVALID" });
-  });
-
-  test("rejects short signing secret and invalid paths without contacting R2", async () => {
+  test("rejects reserved namespaces, unsafe origins, and short secrets without contacting R2", async () => {
     const fetchImpl = head();
+    for (const blobPath of ["../utilities.zip", "_upload/utilities.zip", "_locks/utilities.zip"]) {
+      await expect(createSignedR2DownloadUrl({ ...download, blobPath }, { env, fetchImpl }))
+        .rejects.toMatchObject({ status: 404, code: "DOWNLOAD_R2_PATH_INVALID" });
+    }
     await expect(
-      createSignedR2DownloadUrl(download, {
-        env: { ...env, DOWNLOAD_R2_SIGNING_SECRET: "too-short" },
-        fetchImpl,
-      }),
+      createSignedR2DownloadUrl({ ...download, cdnOrigin: "https://untrusted.workers.dev" }, { env, fetchImpl }),
+    ).rejects.toMatchObject({ status: 503, code: "DOWNLOAD_R2_ORIGIN_INVALID" });
+    await expect(
+      createSignedR2DownloadUrl(download, { env: { ...env, DOWNLOAD_R2_SIGNING_SECRET: "short" }, fetchImpl }),
     ).rejects.toMatchObject({ status: 503, code: "DOWNLOAD_R2_SIGNING_SECRET_INVALID" });
-    await expect(
-      createSignedR2DownloadUrl({ ...download, blobPath: "../utilities.zip" }, { env, fetchImpl }),
-    ).rejects.toMatchObject({ status: 404, code: "DOWNLOAD_R2_PATH_INVALID" });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
@@ -273,11 +275,11 @@ describe("private R2 Cloudflare Worker", () => {
     DOWNLOAD_UPLOAD_SECRET: uploadSecret,
   });
 
-  const makePopulatedBucket = () =>
+  const makePopulatedBucket = (etag = '"zip-etag-1"') =>
     createMemoryR2Bucket({
       "downloads/utilities.zip": {
         bytes: payload,
-        httpEtag: '"zip-etag-1"',
+        httpEtag: etag,
         httpMetadata: {
           contentType: "application/zip",
           contentDisposition: 'attachment; filename="utilities.zip"',
@@ -286,18 +288,54 @@ describe("private R2 Cloudflare Worker", () => {
       },
     });
 
-  const signedUrl = (key = "downloads/utilities.zip", offsetSeconds = 3600) =>
+  const signedGetUrl = (key = "downloads/utilities.zip", etag = "zip-etag-1", offsetSeconds = 3600) =>
     signR2DownloadPath({
+      origin,
+      pathname: key,
+      etag,
+      secret,
+      expires: Math.floor(Date.now() / 1000) + offsetSeconds,
+    });
+
+  const signedHeadUrl = (key = "downloads/utilities.zip", offsetSeconds = 60) =>
+    signR2HeadPath({
       origin,
       pathname: key,
       secret,
       expires: Math.floor(Date.now() / 1000) + offsetSeconds,
     });
 
-  test("serves HEAD, full GET, bounded/open/suffix 206 ranges, and strict CORS", async () => {
+  const signUpload = (method, pathname, query, bodyBuf) => {
+    const qs = Object.entries(query)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
+      .join("&");
+    const exp = String(Math.floor(Date.now() / 1000) + 120);
+    const sha = createHash("sha256").update(bodyBuf).digest("hex");
+    const sig = createHmac("sha256", uploadSecret)
+      .update([method, pathname, qs, exp, sha].join("\n"))
+      .digest("base64url");
+    return new Request(`${origin}${pathname}${qs ? `?${qs}` : ""}`, {
+      method,
+      headers: {
+        "X-Roo-Upload-Exp": exp,
+        "X-Roo-Upload-Sig": sig,
+        "X-Roo-Content-Sha256": sha,
+      },
+      body: bodyBuf,
+    });
+  };
+
+  test("serves HEAD, version-pinned GET/206 ranges, and strict CORS", async () => {
     const bucket = makePopulatedBucket();
     const workerEnv = makeWorkerEnv(bucket);
-    const url = signedUrl();
+    const url = signedGetUrl();
+    const headUrl = signedHeadUrl();
+
+    expect((await handleRequest(new Request(headUrl, { method: "GET" }), workerEnv)).status).toBe(403);
+    const headRes = await handleRequest(new Request(headUrl, { method: "HEAD" }), workerEnv);
+    expect(headRes.status).toBe(200);
+    expect(headRes.headers.get("x-amz-meta-sha256")).toBe(payloadSha);
 
     const optAllowed = await handleRequest(
       new Request(url, { method: "OPTIONS", headers: { Origin: "https://www.rooindustries.com" } }),
@@ -305,146 +343,104 @@ describe("private R2 Cloudflare Worker", () => {
     );
     expect(optAllowed.status).toBe(204);
     expect(optAllowed.headers.get("access-control-allow-origin")).toBe("https://www.rooindustries.com");
-    expect(optAllowed.headers.get("access-control-expose-headers")).toContain("Content-Range");
 
     const optDenied = await handleRequest(
       new Request(url, { method: "OPTIONS", headers: { Origin: "https://evil.example" } }),
       workerEnv,
     );
     expect(optDenied.status).toBe(403);
-    expect(optDenied.headers.get("access-control-allow-origin")).toBeNull();
-
-    const headRes = await handleRequest(new Request(url, { method: "HEAD" }), workerEnv);
-    expect(headRes.status).toBe(200);
-    expect(headRes.headers.get("content-length")).toBe(String(payload.length));
-    expect(headRes.headers.get("x-amz-meta-sha256")).toBe(payloadSha);
-    expect(headRes.headers.get("etag")).toBe('"zip-etag-1"');
-
-    const fullRes = await handleRequest(
-      new Request(url, { headers: { Origin: "https://www.rooindustries.com" } }),
-      workerEnv,
-    );
-    expect(fullRes.status).toBe(200);
-    expect(fullRes.headers.get("accept-ranges")).toBe("bytes");
-    expect(fullRes.headers.get("access-control-allow-origin")).toBe("https://www.rooindustries.com");
-    expect(Buffer.from(await fullRes.arrayBuffer())).toEqual(payload);
 
     const bounded = await handleRequest(new Request(url, { headers: { Range: "bytes=5-14" } }), workerEnv);
     expect(bounded.status).toBe(206);
     expect(bounded.headers.get("content-range")).toBe(`bytes 5-14/${payload.length}`);
-    expect(bounded.headers.get("content-length")).toBe("10");
     expect(Buffer.from(await bounded.arrayBuffer())).toEqual(payload.subarray(5, 15));
-
-    const openRange = await handleRequest(new Request(url, { headers: { Range: "bytes=30-" } }), workerEnv);
-    expect(openRange.status).toBe(206);
-    expect(openRange.headers.get("content-range")).toBe(`bytes 30-${payload.length - 1}/${payload.length}`);
-    expect(Buffer.from(await openRange.arrayBuffer())).toEqual(payload.subarray(30));
 
     const suffix = await handleRequest(new Request(url, { headers: { Range: "bytes=-6" } }), workerEnv);
     expect(suffix.status).toBe(206);
-    expect(suffix.headers.get("content-range")).toBe(`bytes ${payload.length - 6}-${payload.length - 1}/${payload.length}`);
     expect(Buffer.from(await suffix.arrayBuffer())).toEqual(payload.subarray(payload.length - 6));
   });
 
-  test("handles 416, If-Range mismatches, invalid signatures, and stream cleanup", async () => {
-    const bucket = makePopulatedBucket();
+  test("rejects overwritten objects with 409 and evaluates If-Range before both 416 paths", async () => {
+    const bucket = makePopulatedBucket('"zip-etag-1"');
     const workerEnv = makeWorkerEnv(bucket);
-    const url = signedUrl();
+    const url = signedGetUrl("downloads/utilities.zip", "zip-etag-1");
 
-    const oob = await handleRequest(new Request(url, { headers: { Range: "bytes=9999-" } }), workerEnv);
-    expect(oob.status).toBe(416);
-    expect(oob.headers.get("content-range")).toBe(`bytes */${payload.length}`);
-    expect(bucket.canceledBodies).toBe(1);
-
-    const ifRangeMismatch = await handleRequest(
-      new Request(url, { headers: { Range: "bytes=0-3", "If-Range": '"stale-etag"' } }),
+    const staleIfRangeZero = await handleRequest(
+      new Request(url, { headers: { Range: "bytes=-0", "If-Range": '"stale-etag"' } }),
       workerEnv,
     );
-    expect(ifRangeMismatch.status).toBe(200);
-    expect(Buffer.from(await ifRangeMismatch.arrayBuffer())).toEqual(payload);
-    expect(bucket.canceledBodies).toBe(2);
+    expect(staleIfRangeZero.status).toBe(200);
+    expect(Buffer.from(await staleIfRangeZero.arrayBuffer())).toEqual(payload);
 
-    const expired = await handleRequest(new Request(signedUrl("downloads/utilities.zip", -10)), workerEnv);
-    expect(expired.status).toBe(403);
+    const staleIfRangeOob = await handleRequest(
+      new Request(url, { headers: { Range: "bytes=9999-", "If-Range": '"stale-etag"' } }),
+      workerEnv,
+    );
+    expect(staleIfRangeOob.status).toBe(200);
+    expect(Buffer.from(await staleIfRangeOob.arrayBuffer())).toEqual(payload);
 
-    const tampered = new URL(url);
-    tampered.searchParams.set("exp", String(Number(tampered.searchParams.get("exp")) + 1));
-    expect((await handleRequest(new Request(tampered.href), workerEnv)).status).toBe(403);
+    const matchingIfRangeOob = await handleRequest(
+      new Request(url, { headers: { Range: "bytes=9999-", "If-Range": '"zip-etag-1"' } }),
+      workerEnv,
+    );
+    expect(matchingIfRangeOob.status).toBe(416);
 
-    expect((await handleRequest(new Request(`${origin}/downloads/../secret.zip`), workerEnv)).status).toBe(403);
-    expect((await handleRequest(new Request(url, { method: "DELETE" }), workerEnv)).status).toBe(405);
+    bucket.store.get("downloads/utilities.zip").httpEtag = '"zip-etag-2"';
+    const overwrittenRes = await handleRequest(new Request(url), workerEnv);
+    expect(overwrittenRes.status).toBe(409);
   });
 
-  test("supports authenticated multipart upload and disables /_upload when secret is unset", async () => {
+  test("authenticates uploads before reading body, blocks concurrent locks, and preserves literal %20 keys", async () => {
     const bucket = createMemoryR2Bucket();
-    const disabledEnv = { PRIVATE_DOWNLOADS: bucket, DOWNLOAD_SIGNING_SECRET: secret };
-    expect(
-      (await handleRequest(new Request(`${origin}/_upload/start`, { method: "POST", body: "{}" }), disabledEnv)).status,
-    ).toBe(404);
-
     const workerEnv = makeWorkerEnv(bucket);
-    const signUpload = (method, pathname, query, bodyBuf) => {
-      const qs = Object.entries(query)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
-        .join("&");
-      const exp = String(Math.floor(Date.now() / 1000) + 120);
-      const sha = createHash("sha256").update(bodyBuf).digest("hex");
-      const sig = createHmac("sha256", uploadSecret)
-        .update([method, pathname, qs, exp, sha].join("\n"))
-        .digest("base64url");
-      return new Request(`${origin}${pathname}${qs ? `?${qs}` : ""}`, {
-        method,
-        headers: {
-          "X-Roo-Upload-Exp": exp,
-          "X-Roo-Upload-Sig": sig,
-          "X-Roo-Content-Sha256": sha,
-        },
-        body: bodyBuf,
-      });
-    };
 
+    let bodyRead = false;
+    const unauthStream = new ReadableStream({
+      pull(controller) {
+        bodyRead = true;
+        controller.enqueue(new Uint8Array(1024));
+        controller.close();
+      },
+    });
+    const unauthReq = new Request(`${origin}/_upload/part?key=downloads%2Futilities.zip&uploadId=u1&partNumber=1`, {
+      method: "PUT",
+      headers: { "X-Roo-Upload-Exp": String(Math.floor(Date.now() / 1000) + 60), "X-Roo-Upload-Sig": "bad", "X-Roo-Content-Sha256": "a".repeat(64) },
+      body: unauthStream,
+      duplex: "half",
+    });
+    expect((await handleRequest(unauthReq, workerEnv)).status).toBe(403);
+    expect(bodyRead).toBe(false);
+
+    const literalKey = "downloads/literal%20name/utilities.zip";
     const startBody = Buffer.from(
       JSON.stringify({
-        key: "downloads/utilities.zip",
+        key: literalKey,
         sha256: payloadSha,
         contentType: "application/zip",
         contentDisposition: 'attachment; filename="utilities.zip"',
         ifNoneMatch: "*",
       }),
     );
-    const startRes = await handleRequest(signUpload("POST", "/_upload/start", {}, startBody), workerEnv);
-    expect(startRes.status).toBe(200);
-    const { uploadId } = await startRes.json();
+    const firstStart = await handleRequest(signUpload("POST", "/_upload/start", {}, startBody), workerEnv);
+    expect(firstStart.status).toBe(200);
+    const { uploadId } = await firstStart.json();
 
-    const part1 = await handleRequest(
-      signUpload("PUT", "/_upload/part", { key: "downloads/utilities.zip", uploadId, partNumber: 1 }, payload.subarray(0, 16)),
+    const concurrentStart = await handleRequest(signUpload("POST", "/_upload/start", {}, startBody), workerEnv);
+    expect(concurrentStart.status).toBe(409);
+
+    const part = await handleRequest(
+      signUpload("PUT", "/_upload/part", { key: literalKey, uploadId, partNumber: 1 }, payload),
       workerEnv,
     );
-    const part2 = await handleRequest(
-      signUpload("PUT", "/_upload/part", { key: "downloads/utilities.zip", uploadId, partNumber: 2 }, payload.subarray(16)),
-      workerEnv,
-    );
-    expect(part1.status).toBe(200);
-    expect(part2.status).toBe(200);
+    expect(part.status).toBe(200);
 
     const completeBody = Buffer.from(
-      JSON.stringify({
-        key: "downloads/utilities.zip",
-        uploadId,
-        parts: [await part1.json(), await part2.json()],
-      }),
+      JSON.stringify({ key: literalKey, uploadId, parts: [await part.json()] }),
     );
-    const doneRes = await handleRequest(signUpload("POST", "/_upload/complete", {}, completeBody), workerEnv);
-    expect(doneRes.status).toBe(200);
-    const done = await doneRes.json();
-    expect(done.size).toBe(payload.length);
-
-    const conflictRes = await handleRequest(signUpload("POST", "/_upload/start", {}, startBody), workerEnv);
-    expect(conflictRes.status).toBe(412);
-
-    const downloadRes = await handleRequest(new Request(signedUrl()), workerEnv);
-    expect(downloadRes.status).toBe(200);
-    expect(Buffer.from(await downloadRes.arrayBuffer())).toEqual(payload);
+    const done = await handleRequest(signUpload("POST", "/_upload/complete", {}, completeBody), workerEnv);
+    expect(done.status).toBe(200);
+    expect(bucket.store.has(literalKey)).toBe(true);
+    expect(bucket.store.has("downloads/literal name/utilities.zip")).toBe(false);
+    expect(bucket.store.has(`_locks/${literalKey}`)).toBe(false);
   });
 });

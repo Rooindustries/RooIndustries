@@ -16,7 +16,7 @@ import {
   assertR2DownloadHeaders,
   r2Origin,
   r2SigningSecret,
-  signR2DownloadPath,
+  signR2HeadPath,
 } from "../src/server/downloads/downloadR2.js";
 import { contentDisposition, normalizeEtag } from "../src/server/downloads/downloadRedirect.js";
 
@@ -133,11 +133,10 @@ const createWorkerClient = ({ origin, endpoint, downloadSecret, uploadSecret }) 
       }
     }
     if (!response.ok) {
-      const error = Object.assign(
+      throw Object.assign(
         new Error(json?.error || `R2 upload HTTP ${response.status}.`),
         { code: `R2_HTTP_${response.status}`, status: response.status },
       );
-      throw error;
     }
     return json;
   };
@@ -145,7 +144,7 @@ const createWorkerClient = ({ origin, endpoint, downloadSecret, uploadSecret }) 
   const headDownload = async (pathname, { allowMissing = false, signal } = {}) => {
     if (!downloadSecret) throw new OperatorError("DOWNLOAD_R2_SIGNING_SECRET must be at least 32 characters.");
     const expires = Math.floor(Date.now() / 1000) + 60;
-    const signed = new URL(signR2DownloadPath({ origin, pathname, secret: downloadSecret, expires }));
+    const signed = new URL(signR2HeadPath({ origin, pathname, secret: downloadSecret, expires }));
     const headUrl = `${endpoint}${signed.pathname}${signed.search}`;
     const timeoutSignal = AbortSignal.timeout(30_000);
     const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
@@ -171,13 +170,15 @@ const createWorkerClient = ({ origin, endpoint, downloadSecret, uploadSecret }) 
   return { sendUpload, headDownload };
 };
 
+const isTransientR2Error = (error, signal) =>
+  !signal?.aborted && /^R2_(TIMEOUT|NETWORK_ERROR|HTTP_(408|429|5\d\d))$/.test(error?.code || "");
+
 const retry = async (send, signal) => {
   for (let attempt = 0; ; attempt++) {
     try {
       return await send();
     } catch (error) {
-      const transient = !signal?.aborted && /^R2_(TIMEOUT|NETWORK_ERROR|HTTP_(408|429|5\d\d))$/.test(error?.code || "");
-      if (!transient || attempt === 3) throw error;
+      if (!isTransientR2Error(error, signal) || attempt === 3) throw error;
       await delay(250 * 2 ** attempt, undefined, signal ? { signal } : undefined);
     }
   }
@@ -190,7 +191,11 @@ const uploadParts = async ({ client, file, artifact, key, uploadId, concurrency,
   const handle = await open(file, "r");
   const partsController = new AbortController();
   const forwardAbort = () => partsController.abort(signal.reason);
-  signal.addEventListener("abort", forwardAbort, { once: true });
+  if (signal.aborted) {
+    partsController.abort(signal.reason);
+  } else {
+    signal.addEventListener("abort", forwardAbort, { once: true });
+  }
   const inFlight = new Set();
   let firstError = null;
   try {
@@ -208,29 +213,29 @@ const uploadParts = async ({ client, file, artifact, key, uploadId, concurrency,
       }
       hash.update(body);
       const partNumber = index + 1;
-      const task = retry(() => {
-        partsController.signal.throwIfAborted();
-        return client.sendUpload({
-          method: "PUT",
-          pathname: "/_upload/part",
-          query: { key, uploadId, partNumber },
-          body,
-          contentType: "application/octet-stream",
-          signal: partsController.signal,
-        });
-      }, partsController.signal).then(
-        (result) => {
+      const runPart = (async () => {
+        try {
+          const result = await retry(() => {
+            partsController.signal.throwIfAborted();
+            return client.sendUpload({
+              method: "PUT",
+              pathname: "/_upload/part",
+              query: { key, uploadId, partNumber },
+              body,
+              contentType: "application/octet-stream",
+              signal: partsController.signal,
+            });
+          }, partsController.signal);
           if (!result?.etag) throw new OperatorError("Missing R2 part ETag.");
           uploadedParts[index] = { partNumber, etag: result.etag };
-        },
-        (error) => {
+        } catch (error) {
           if (!firstError) {
             firstError = error;
             partsController.abort(error);
           }
-        },
-      );
-      const tracked = task.finally(() => inFlight.delete(tracked));
+        }
+      })();
+      const tracked = runPart.finally(() => inFlight.delete(tracked));
       inFlight.add(tracked);
       if (inFlight.size >= concurrency) {
         await Promise.race(inFlight);
@@ -249,6 +254,36 @@ const uploadParts = async ({ client, file, artifact, key, uploadId, concurrency,
     await handle.close();
   }
   return uploadedParts;
+};
+
+const completeWithReconciliation = async ({ client, download, artifact, uploadId, parts, priorEtag, signal }) => {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const done = await client.sendUpload({
+        method: "POST",
+        pathname: "/_upload/complete",
+        contentType: "application/json",
+        body: JSON.stringify({ key: download.blobPath, uploadId, parts }),
+        signal,
+      });
+      return normalizeEtag(done?.etag || "");
+    } catch (error) {
+      if (!isTransientR2Error(error, signal)) throw error;
+      const remote = await client.headDownload(download.blobPath, { allowMissing: true, signal }).catch(() => null);
+      if (remote) {
+        const remoteEtag = normalizeEtag(remote.headers.get("etag"));
+        if (remoteEtag && remoteEtag !== priorEtag) {
+          try {
+            return assertR2DownloadHeaders({ ...download, ...artifact, blobEtag: "" }, remote.headers);
+          } catch {
+            if (attempt === 3) throw error;
+          }
+        }
+      }
+      if (attempt === 3) throw error;
+      await delay(250 * 2 ** attempt, undefined, signal ? { signal } : undefined);
+    }
+  }
 };
 
 const print = (result) => console.log(JSON.stringify(result, null, 2));
@@ -289,6 +324,7 @@ const main = async () => {
   let blobEtag = download.blobEtag;
   if (apply) {
     if (existing && !overwrite) throw new OperatorError("Object exists. Use --verify-only or --overwrite.");
+    const priorEtag = normalizeEtag(existing?.headers.get("etag") || "");
     const controller = new AbortController();
     const stop = () => controller.abort();
     process.on("SIGINT", stop);
@@ -320,18 +356,15 @@ const main = async () => {
         signal: controller.signal,
       });
       controller.signal.throwIfAborted();
-      const done = await retry(
-        () =>
-          client.sendUpload({
-            method: "POST",
-            pathname: "/_upload/complete",
-            contentType: "application/json",
-            body: JSON.stringify({ key: blobPath, uploadId, parts }),
-            signal: controller.signal,
-          }),
-        controller.signal,
-      );
-      blobEtag = normalizeEtag(done?.etag || "");
+      blobEtag = await completeWithReconciliation({
+        client,
+        download,
+        artifact,
+        uploadId,
+        parts,
+        priorEtag,
+        signal: controller.signal,
+      });
     } catch (error) {
       if (uploadId) {
         try {

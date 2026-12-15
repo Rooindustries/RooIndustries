@@ -1,3 +1,4 @@
+/** @jest-environment node */
 const { execFile } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const fs = require("node:fs/promises");
@@ -38,6 +39,25 @@ const createMemoryR2 = () => {
         httpMetadata: entry.httpMetadata,
         customMetadata: entry.customMetadata,
       };
+    },
+    async put(key, value, options = {}) {
+      const existing = store.get(key);
+      if (options?.onlyIf?.etagDoesNotMatch === "*" && existing) return null;
+      if (options?.onlyIf?.etagMatches && (!existing || existing.httpEtag !== options.onlyIf.etagMatches)) {
+        return null;
+      }
+      const bytes = Buffer.isBuffer(value) ? value : Buffer.from(String(value));
+      const httpEtag = `"put-${++counter}"`;
+      store.set(key, {
+        bytes,
+        httpEtag,
+        httpMetadata: options.httpMetadata || {},
+        customMetadata: options.customMetadata || {},
+      });
+      return { key, size: bytes.length, httpEtag };
+    },
+    async delete(key) {
+      store.delete(key);
     },
     async get(key) {
       const entry = store.get(key);

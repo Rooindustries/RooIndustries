@@ -59,12 +59,31 @@ const allowedDownloadOrigin = (value) => {
   }
   return "";
 };
+const catalogDownloadOrigins = (rawCatalog) => {
+  const raw = String(rawCatalog || "").trim();
+  if (!raw) return [];
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  const entries = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object"
+      ? Object.values(parsed)
+      : [];
+  return entries
+    .map((entry) => allowedDownloadOrigin(entry?.cdnOrigin))
+    .filter(Boolean);
+};
 const downloadDeliveryOrigins = [
   ...new Set(
     [
       DEFAULT_PRIVATE_DOWNLOAD_ORIGIN,
       allowedDownloadOrigin(process.env.DOWNLOAD_R2_ORIGIN),
       allowedDownloadOrigin(process.env.DOWNLOAD_CLOUDFRONT_ORIGIN),
+      ...catalogDownloadOrigins(process.env.DOWNLOAD_CATALOG_JSON),
     ].filter(Boolean),
   ),
 ].join(" ");

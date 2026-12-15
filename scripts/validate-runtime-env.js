@@ -27,6 +27,7 @@ const {
 const {
   downloadCatalogEntries,
   isCloudFrontPath,
+  isR2Path,
   normalizeCdnOrigin,
   normalizeDownloadSlug,
 } = require("../src/server/downloads/downloadCatalog.js");
@@ -195,7 +196,7 @@ const validateUtilitiesDownloadCatalog = (rawValue) => {
     if (invalid.length) return `CloudFront downloads require valid ${invalid.join(", ")}.`;
   }
   if (effectiveDownloadBackend === "r2") {
-    if (!isCloudFrontPath(utilities.blobPath ?? rawBlobPath)) missingPins.push("blobPath");
+    if (!isR2Path(utilities.blobPath ?? rawBlobPath)) missingPins.push("blobPath");
     if (blobEtag && !normalizeEtag(blobEtag).trim()) missingPins.push("blobEtag");
     const invalid = [];
     const env = { ...process.env, NODE_ENV: "production" };

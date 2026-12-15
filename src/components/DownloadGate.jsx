@@ -14,19 +14,20 @@ const titleFromSlug = (slug) =>
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
 
-const formatSpeed = (bytesPerSecond) => {
-  const mbps = (Math.max(0, Number(bytesPerSecond) || 0) / 1_000_000);
-  return `${mbps.toFixed(1)} MB/s`;
-};
+const formatSpeed = (bytesPerSecond) =>
+  `${(Math.max(0, Number(bytesPerSecond) || 0) / 1_000_000).toFixed(1)} MB/s`;
 
 const formatEta = (seconds) => {
   if (!Number.isFinite(seconds) || seconds < 0) return "Calculating...";
   const total = Math.ceil(seconds);
   if (total < 60) return `${total}s left`;
-  const minutes = Math.floor(total / 60);
-  const rem = total % 60;
-  return `${minutes}m ${rem}s left`;
+  return `${Math.floor(total / 60)}m ${total % 60}s left`;
 };
+
+const combineSignals = (controllerSignal, timeoutMs) =>
+  typeof AbortSignal !== "undefined" && typeof AbortSignal.any === "function"
+    ? AbortSignal.any([controllerSignal, requestDeadline(timeoutMs)])
+    : controllerSignal;
 
 export default function DownloadGate() {
   const { slug } = useParams();
@@ -41,21 +42,44 @@ export default function DownloadGate() {
   const [turboProgress, setTurboProgress] = useState(null);
   const [pendingTurbo, setPendingTurbo] = useState(null);
   const abortRef = useRef(null);
+  const requestAbortRef = useRef(null);
+  const generationRef = useRef(0);
   const busy = loading || pickingFile || turboActive;
+
+  const invalidatePending = () => {
+    generationRef.current += 1;
+    requestAbortRef.current?.abort();
+    requestAbortRef.current = null;
+    setPendingTurbo(null);
+  };
 
   useEffect(() => {
     setTurboSupported(supportsTurboDownload());
     return () => {
+      generationRef.current += 1;
+      requestAbortRef.current?.abort();
       abortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    invalidatePending();
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setLoading(false);
+    setPickingFile(false);
+    setTurboActive(false);
+    setTurboProgress(null);
+    setError("");
+    setSuccess("");
+  }, [slug]);
 
   const downloadTitle = useMemo(() => {
     const label = titleFromSlug(slug);
     return label ? `${label} Download` : "Customer Download";
   }, [slug]);
 
-  const validateOrder = async () => {
+  const validateOrder = async (requestSignal) => {
     const trimmedOrderId = orderId.trim();
     const trimmedEmail = email.trim();
 
@@ -71,7 +95,7 @@ export default function DownloadGate() {
 
     const response = await fetch("/api/downloads/validate", {
       method: "POST",
-      signal: requestDeadline(15000),
+      signal: combineSignals(requestSignal, 15000),
       headers: {
         "Content-Type": "application/json",
       },
@@ -96,26 +120,32 @@ export default function DownloadGate() {
   async function handleSubmit(event) {
     event.preventDefault();
     if (busy) return;
+    invalidatePending();
+    const gen = generationRef.current;
+    const reqController = new AbortController();
+    requestAbortRef.current = reqController;
     setError("");
     setSuccess("");
-    setPendingTurbo(null);
 
     setLoading(true);
     try {
-      const data = await validateOrder();
-      if (!data) return;
+      const data = await validateOrder(reqController.signal);
+      if (generationRef.current !== gen || !data) return;
 
       setSuccess("Verified. Your download is starting.");
       window.location.assign(data.downloadUrl);
     } catch (err) {
+      if (generationRef.current !== gen || reqController.signal.aborted) return;
       console.error("Download validation failed:", err);
       setError("Something went wrong while verifying this order. Try again.");
     } finally {
-      setLoading(false);
+      if (requestAbortRef.current === reqController) requestAbortRef.current = null;
+      if (generationRef.current === gen) setLoading(false);
     }
   }
 
-  const startTurboTransfer = async (handoff) => {
+  const startTurboTransfer = async (handoff, gen) => {
+    if (generationRef.current !== gen) return;
     setError("");
     setSuccess("");
     setPickingFile(true);
@@ -131,6 +161,7 @@ export default function DownloadGate() {
         ],
       });
     } catch (pickerError) {
+      if (generationRef.current !== gen) return;
       if (pickerError?.name === "AbortError") {
         setPendingTurbo(null);
         setSuccess("Download canceled.");
@@ -146,9 +177,10 @@ export default function DownloadGate() {
       window.location.assign(handoff.url);
       return;
     } finally {
-      setPickingFile(false);
+      if (generationRef.current === gen) setPickingFile(false);
     }
 
+    if (generationRef.current !== gen) return;
     setPendingTurbo(null);
     const controller = new AbortController();
     abortRef.current = controller;
@@ -168,12 +200,16 @@ export default function DownloadGate() {
         expectedSizeBytes: handoff.sizeBytes || 0,
         expectedEtag: handoff.etag || "",
         signal: controller.signal,
-        onProgress: (progress) => setTurboProgress(progress),
+        onProgress: (progress) => {
+          if (generationRef.current === gen) setTurboProgress(progress);
+        },
       });
+      if (generationRef.current !== gen) return;
       setSuccess(
         `Download complete (${formatBytes(result.totalBytes)} saved at ${formatSpeed(result.averageBytesPerSecond)} average).`
       );
     } catch (downloadError) {
+      if (generationRef.current !== gen) return;
       if (downloadError?.code === "TURBO_ABORTED") {
         setSuccess("Download canceled.");
       } else if (downloadError?.code === "TURBO_FALLBACK_REQUIRED") {
@@ -186,36 +222,42 @@ export default function DownloadGate() {
         );
       }
     } finally {
-      abortRef.current = null;
-      setTurboActive(false);
+      if (abortRef.current === controller) abortRef.current = null;
+      if (generationRef.current === gen) setTurboActive(false);
     }
   };
 
   async function handleTurboClick() {
     if (busy) return;
     if (pendingTurbo) {
-      await startTurboTransfer(pendingTurbo);
+      const handoff = pendingTurbo;
+      await startTurboTransfer(handoff, generationRef.current);
       return;
     }
+    invalidatePending();
+    const gen = generationRef.current;
+    const reqController = new AbortController();
+    requestAbortRef.current = reqController;
     setError("");
     setSuccess("");
     setTurboProgress(null);
 
     setLoading(true);
     try {
-      const data = await validateOrder();
-      if (!data) return;
+      const data = await validateOrder(reqController.signal);
+      if (generationRef.current !== gen || !data) return;
 
       const fileResponse = await fetch(data.downloadUrl, {
         method: "GET",
         credentials: "same-origin",
         cache: "no-store",
-        signal: requestDeadline(20000),
+        signal: combineSignals(reqController.signal, 20000),
         headers: {
           Accept: "application/json",
           "X-Roo-Download-Mode": "turbo",
         },
       });
+      if (generationRef.current !== gen) return;
 
       if (fileResponse.status === 409) {
         setSuccess("Verified. Your download is starting.");
@@ -228,23 +270,27 @@ export default function DownloadGate() {
         const message = contentType.includes("application/json")
           ? (await fileResponse.json())?.error
           : await fileResponse.text();
+        if (generationRef.current !== gen) return;
         setError(message || "Download file is not available.");
         return;
       }
 
       const handoff = await fileResponse.json();
+      if (generationRef.current !== gen) return;
       if (!handoff?.ok || !handoff?.url) {
         setError("Download file is not available.");
         return;
       }
 
       setLoading(false);
-      await startTurboTransfer(handoff);
+      await startTurboTransfer(handoff, gen);
     } catch (err) {
+      if (generationRef.current !== gen || reqController.signal.aborted) return;
       console.error("Turbo download failed:", err);
       setError("Something went wrong while starting Turbo Download. Try again.");
     } finally {
-      setLoading(false);
+      if (requestAbortRef.current === reqController) requestAbortRef.current = null;
+      if (generationRef.current === gen) setLoading(false);
     }
   }
 
@@ -274,8 +320,9 @@ export default function DownloadGate() {
             id="email"
             value={email}
             onChange={(event) => {
+              invalidatePending();
+              setLoading(false);
               setEmail(event.target.value);
-              if (pendingTurbo) setPendingTurbo(null);
             }}
             placeholder="Email used on the booking"
             className="w-full bg-surface-input border border-line-input rounded-md px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-info-text focus-visible:ring-offset-2 focus-visible:ring-offset-surface-card"
@@ -293,8 +340,9 @@ export default function DownloadGate() {
             id="orderId"
             value={orderId}
             onChange={(event) => {
+              invalidatePending();
+              setLoading(false);
               setOrderId(event.target.value);
-              if (pendingTurbo) setPendingTurbo(null);
             }}
             placeholder="Paste the Order ID from your confirmation email"
             className="w-full bg-surface-input border border-line-input rounded-md px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-info-text focus-visible:ring-offset-2 focus-visible:ring-offset-surface-card"
