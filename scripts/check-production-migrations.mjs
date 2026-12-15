@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import process from "node:process";
 import envValue from "../src/server/supabase/envValue.cjs";
-import { productionVersions } from "./lib/production-migration-versions.mjs";
 
 if (envValue.readEnvValue(process.env, "VERCEL_ENV").toLowerCase() !== "production") process.exit(0);
 
@@ -47,13 +46,14 @@ const files = fs
   .filter((file) => file.endsWith(".sql"))
   .sort();
 const missing = files.flatMap((file) => {
-  const versions = [file.slice(0, 14), productionVersions.get(file.slice(0, 14))].filter(Boolean);
+  const version = file.slice(0, 14);
   const name = file.slice(15, -4);
-  if (versions.some((version) => hostedByVersion.get(version) === name)) return [];
-  const renamed = versions
-    .filter((version) => hostedByVersion.has(version))
-    .map((version) => `production records ${version} as ${hostedByVersion.get(version)}`);
-  return [renamed.length > 0 ? `${file} (${renamed.join("; ")})` : file];
+  if (hostedByVersion.get(version) === name) return [];
+  return [
+    hostedByVersion.has(version)
+      ? `${file} (production records ${version} as ${hostedByVersion.get(version)})`
+      : file,
+  ];
 });
 if (missing.length > 0) {
   block(

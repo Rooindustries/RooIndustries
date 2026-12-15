@@ -12,7 +12,7 @@ const migrationPath = path.join(
   process.cwd(),
   "supabase",
   "migrations",
-  "20260717231518_harden_referral_social_orphan_reclaim.sql"
+  "20261128000000_expose_migration_history_to_service_role.sql"
 );
 
 const cookieRequest = (cookie) => ({
@@ -87,7 +87,10 @@ describe("referral orphan identity reclaim", () => {
   });
 
   test("locks out active creator and active Tourney owners before the identity move", () => {
-    const sql = fs.readFileSync(migrationPath, "utf8");
+    const fullSql = fs.readFileSync(migrationPath, "utf8");
+    const fnStart = fullSql.indexOf("CREATE FUNCTION public.roo_reclaim_referral_orphan_identity(");
+    const fnEnd = fullSql.indexOf("$_$;", fnStart);
+    const sql = fullSql.slice(fnStart, fnEnd);
     const activeCreatorGuard = sql.indexOf("creator.active");
     const activeTourneyGuard = sql.indexOf("tourney_account.active");
     const providerOnlyGuard = sql.indexOf("v_owner_identity_count <> 1");
@@ -107,7 +110,10 @@ describe("referral orphan identity reclaim", () => {
   });
 
   test("allows a provider-only transient owner with no active Tourney account", () => {
-    const sql = fs.readFileSync(migrationPath, "utf8");
+    const fullSql = fs.readFileSync(migrationPath, "utf8");
+    const fnStart = fullSql.indexOf("CREATE FUNCTION public.roo_reclaim_referral_orphan_identity(");
+    const fnEnd = fullSql.indexOf("$_$;", fnStart);
+    const sql = fullSql.slice(fnStart, fnEnd);
     expect(sql).toMatch(
       /where tourney_account\.principal_id = v_source_principal_id\s+and tourney_account\.active/
     );

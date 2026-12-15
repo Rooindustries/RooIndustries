@@ -202,7 +202,7 @@ describe("referral and tourney Discord linking are separate", () => {
 describe("identity link domain migration", () => {
   const migration = fs.readFileSync(
     path.resolve(
-      "supabase/migrations/20260726051500_scope_identity_links_by_domain.sql"
+      "supabase/migrations/20261128000000_expose_migration_history_to_service_role.sql"
     ),
     "utf8"
   );
@@ -211,10 +211,9 @@ describe("identity link domain migration", () => {
     for (const required of [
       "set lock_timeout = '5s';",
       "set statement_timeout = '120s';",
-      "add column if not exists domain text not null default 'referral'",
-      "drop constraint if exists identity_links_provider_provider_subject_key",
-      "on accounts.identity_links (domain, provider, provider_subject)",
-      "on accounts.identity_links (principal_id, domain, provider)",
+      "domain text DEFAULT 'referral'::text NOT NULL",
+      "ON accounts.identity_links USING btree (domain, provider, provider_subject)",
+      "ON accounts.identity_links USING btree (principal_id, domain, provider)",
     ]) {
       expect(migration).toContain(required);
     }
@@ -222,7 +221,7 @@ describe("identity link domain migration", () => {
 
   test("keeps the single-argument reconciler so existing callers do not break", () => {
     expect(migration).toContain(
-      "create or replace function public.roo_reconcile_auth_identity_links(p_user_id uuid)"
+      "CREATE FUNCTION public.roo_reconcile_auth_identity_links(p_user_id uuid)"
     );
     expect(migration).toContain(
       "select public.roo_reconcile_auth_identity_links(p_user_id, null::text)"
@@ -234,24 +233,16 @@ describe("identity link domain migration", () => {
     expect(migration).toContain("'tourney_link'");
   });
 
-  test("grants the new functions to service_role only", () => {
+  test("grants the domain link functions to service_role only", () => {
     for (const required of [
-      "revoke all on function public.roo_link_tourney_discord_identity(uuid, text, text, jsonb)\n  from public, anon, authenticated;",
-      "grant execute on function public.roo_link_tourney_discord_identity(uuid, text, text, jsonb)\n  to service_role;",
+      "REVOKE ALL ON FUNCTION public.roo_link_tourney_discord_identity(p_principal_id uuid, p_provider_subject text, p_provider_email text, p_metadata jsonb) FROM PUBLIC;",
+      "GRANT ALL ON FUNCTION public.roo_link_tourney_discord_identity(p_principal_id uuid, p_provider_subject text, p_provider_email text, p_metadata jsonb) TO service_role;",
+      "GRANT ALL ON FUNCTION public.roo_link_domain_discord_identity(p_principal_id uuid, p_domain text, p_provider_subject text, p_provider_email text, p_metadata jsonb) TO service_role;",
     ]) {
       expect(migration).toContain(required);
     }
-    expect(migration).not.toMatch(/to\s+(anon|authenticated)\b/);
+    expect(migration).not.toMatch(/GRANT .* ON FUNCTION public\.roo_link_(?:tourney|domain)_discord_identity.* TO (?:anon|authenticated)\b/i);
   });
-});
-
-describe("per-domain Discord link migration", () => {
-  const migration = fs.readFileSync(
-    path.resolve(
-      "supabase/migrations/20260726120000_link_discord_identity_per_domain.sql"
-    ),
-    "utf8"
-  );
 
   test("resolves the owning account from the domain being linked", () => {
     for (const required of [
@@ -259,75 +250,21 @@ describe("per-domain Discord link migration", () => {
       "from accounts.tourney_accounts tourney",
       "from accounts.creator_profiles creator",
       "v_domain || '_link', v_domain",
+      "and link.provider_subject <> v_subject",
+      "'another_discord_already_linked'",
+      "'linked', true",
+      "'linked', false",
+      "CREATE FUNCTION public.roo_link_tourney_discord_identity(",
+      "p_principal_id, 'tourney', 'discord', p_provider_subject,",
     ]) {
       expect(migration).toContain(required);
     }
   });
 
-  test("reports an existing different Discord instead of hitting the unique index", () => {
-    expect(migration).toContain("and link.provider_subject <> v_subject");
-    expect(migration).toContain("'another_discord_already_linked'");
-  });
-
-  test("marks every outcome with an explicit linked flag", () => {
-    expect(migration).toContain("'linked', true");
-    expect(migration).toContain("'linked', false");
-  });
-
-  test("keeps the tourney signature working through a wrapper", () => {
-    expect(migration).toContain(
-      "create or replace function public.roo_link_tourney_discord_identity("
-    );
-    expect(migration).toContain(
-      "p_principal_id, 'tourney', p_provider_subject, p_provider_email, p_metadata"
-    );
-  });
-
-  test("grants the new function to service_role only", () => {
-    expect(migration).toContain(
-      "grant execute on function public.roo_link_domain_discord_identity(uuid, text, text, text, jsonb)\n  to service_role;"
-    );
-    expect(migration).not.toMatch(/to\s+(anon|authenticated)\b/);
-  });
-});
-
-describe("cross-domain link owner constraint", () => {
-  const migration = fs.readFileSync(
-    path.resolve(
-      "supabase/migrations/20260726143000_allow_cross_domain_link_owners.sql"
-    ),
-    "utf8"
-  );
-  const linkMigration = fs.readFileSync(
-    path.resolve(
-      "supabase/migrations/20260726120000_link_discord_identity_per_domain.sql"
-    ),
-    "utf8"
-  );
-
-  // The linker writes backend_owner = '<domain>_link'; the original check only
-  // admitted 'sanity' and 'supabase', so every cross-domain link aborted with
-  // accounts_identity_links_backend_owner_check.
-  test("admits the owner values the linker actually writes", () => {
-    expect(linkMigration).toContain("v_domain || '_link', v_domain");
-    for (const owner of ["tourney_link", "referral_link"]) {
+  test("admits both cross-domain link owners and original import owners", () => {
+    expect(migration).toContain("accounts_identity_links_backend_owner_check");
+    for (const owner of ["sanity", "supabase", "tourney_link", "referral_link"]) {
       expect(migration).toContain(`'${owner}'`);
     }
-  });
-
-  test("keeps the original import owners", () => {
-    for (const owner of ["sanity", "supabase"]) {
-      expect(migration).toContain(`'${owner}'`);
-    }
-  });
-
-  test("replaces the constraint rather than leaving it dropped", () => {
-    expect(migration).toContain(
-      "drop constraint if exists accounts_identity_links_backend_owner_check"
-    );
-    expect(migration).toContain(
-      "add constraint accounts_identity_links_backend_owner_check"
-    );
-    expect(migration).toMatch(/check \(backend_owner in \(/);
   });
 });

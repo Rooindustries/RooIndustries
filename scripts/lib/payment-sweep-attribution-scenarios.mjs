@@ -6,7 +6,6 @@ import {
   fixtureStart,
   paypalOrders,
   postPayPalCaptureWebhook,
-  readRollback,
   recordProviderCalls,
   seedFixtureSlot,
   startPayPalCheckout,
@@ -98,7 +97,6 @@ const floodedExpected = {
   firstTouch: cutTouch("2026-11-01T09:00:00.000Z"), lastTouch: cleanedTouch("2026-11-10T09:00:00.000Z"),
 };
 const FLOODED_START_MS = 1500;
-const attributionMigration = "20261114002000_expose_booking_sales_attribution.sql";
 const DAY_MS = 86_400_000;
 const THIRTY_DAYS_MS = 30 * DAY_MS;
 
@@ -217,25 +215,6 @@ export async function registerAttributionScenarios(ctx) {
     const stored = await assertStoredAttribution(ctx, floodedInput, floodedExpected);
     assert.ok(stored.startMs < FLOODED_START_MS, `start took ${stored.startMs} ms`);
     return { startMs: stored.startMs, bookingId: stored.bookingId };
-  });
-  await ctx.run("ads-attribution-rollback-cycle", async () => {
-    const salesAttribution = v2Expected;
-    await ctx.seed("paypal", "booked", { booking: { salesAttribution } });
-    const booking = async () => (await ctx.sql`
-      select to_jsonb(b) -> 'sales_attribution' as projected, b.booking_payload -> 'salesAttribution' as payload
-      from commerce.bookings b where legacy_sanity_id = 'booking.fixture'`)[0];
-    const before = await booking();
-    assert.deepEqual(before, { projected: salesAttribution, payload: salesAttribution });
-    await ctx.sql.unsafe(readRollback(attributionMigration));
-    let rolledBack;
-    try {
-      rolledBack = await booking();
-    } finally {
-      if ((await booking())?.projected === null) await ctx.fixture.apply(attributionMigration);
-    }
-    assert.deepEqual(rolledBack, { projected: null, payload: salesAttribution });
-    assert.deepEqual(await booking(), before);
-    return { before, rolledBack };
   });
 
   await ctx.run("ads-ref-registration-reserved-and-pending-to-active", async () => {

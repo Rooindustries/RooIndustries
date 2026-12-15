@@ -12,7 +12,7 @@ const walk = (directory) => fs.readdirSync(directory, { withFileTypes: true }).f
 
 export const retrySqlFailures = (migrationsDirectory, migrationFiles) => {
   const files = [
-    ...migrationFiles.filter((name) => name > "20261115000000_return_deliberate_conflicts_at_once.sql").map((name) => path.join(migrationsDirectory, name)),
+    ...migrationFiles.map((name) => path.join(migrationsDirectory, name)),
     ...walk("scripts"),
     ...walk("tests"),
   ];

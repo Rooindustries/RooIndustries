@@ -4,19 +4,17 @@ import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { after, before, test } from 'node:test';
-import { createSweepPostgresFixture, root } from '../scripts/lib/sweep-postgres-fixture.mjs';
+import { createSweepPostgresFixture, functionDefinition, root } from '../scripts/lib/sweep-postgres-fixture.mjs';
 import { freeTcpPort } from '../scripts/lib/free-tcp-port.mjs';
 import { withNodeOption } from '../scripts/lib/node-options.mjs';
 import { productionRelease } from '../scripts/lib/payment-sweep-env-scenarios.mjs';
-import { productionVersions } from '../scripts/lib/production-migration-versions.mjs';
 
 const historyMigration = '20261128000000_expose_migration_history_to_service_role.sql';
 const files = fs.readdirSync(path.join(root, 'supabase/migrations')).filter(file => file.endsWith('.sql')).sort();
-const rowFor = file => ({ version: productionVersions.get(file.slice(0, 14)) ?? file.slice(0, 14), name: file.slice(15, -4) });
+const rowFor = file => ({ version: file.slice(0, 14), name: file.slice(15, -4) });
 const applied = files.map(rowFor);
 const productionOnly = { version: '20261114113410', name: 'analytics_hex_readonly_views' };
 const without = (...missing) => files.filter(file => !missing.includes(file)).map(rowFor);
-const legacy = '20260714000000_harden_tourney_external_authority.sql';
 const distDir = '.next-e2e-migration-gate';
 
 let fixture;
@@ -77,9 +75,7 @@ const assertBlocked = ({ status, output }, ...expected) => {
   assert.ok(!output.includes('> next build'), `next build started:\n${output}`);
 };
 
-test('a production build passes when every migration is in the history, legacy files under their recorded versions', async () => {
-  assert.ok(files.includes(legacy));
-  assert.deepEqual(rowFor(legacy), { version: '20260714193833', name: 'harden_tourney_external_authority' });
+test('a production build passes when every migration is in the history', async () => {
   await record(applied);
   const reads = historyReads();
   const result = await run('prebuild');
@@ -88,46 +84,24 @@ test('a production build passes when every migration is in the history, legacy f
   assert.equal(historyReads(), reads + 1);
 });
 
-test('a production build fails before next build when the newest migration is missing', async () => {
+test('a production build fails before next build when a migration is missing', async () => {
   await record(without(files.at(-1)));
   assertBlocked(await run('build'), `- ${files.at(-1)}\n`);
 });
 
-test('a production build lists each missing older migration', async () => {
-  const older = ['20261113000000_stop_computing_retired_readiness_keys.sql', '20261118000000_harden_payment_recovery_and_hold_cleanup.sql'];
-  await record(without(...older));
-  assertBlocked(await run('build'), ...older.map(file => `- ${file}\n`));
-});
-
 test('a production build fails when a version is recorded under another name', async () => {
-  const file = '20261118000000_harden_payment_recovery_and_hold_cleanup.sql';
-  await record([...without(file), { version: '20261118000000', name: 'other_name' }]);
-  assertBlocked(await run('build'), `- ${file} (production records 20261118000000 as other_name)`);
+  const file = historyMigration;
+  await record([...without(file), { version: file.slice(0, 14), name: 'other_name' }]);
+  assertBlocked(await run('build'), `- ${file} (production records ${file.slice(0, 14)} as other_name)`);
 });
 
 test('a production build fails when a migration name is recorded only under another version', async () => {
-  const file = '20261118000000_harden_payment_recovery_and_hold_cleanup.sql';
-  await record([...without(file), { version: '20261117999999', name: 'harden_payment_recovery_and_hold_cleanup' }]);
+  const file = historyMigration;
+  await record([...without(file), { version: '20261117999999', name: file.slice(15, -4) }]);
   assertBlocked(await run('build'), `- ${file}\n`);
 });
 
-test('a production build passes when a legacy file is recorded under its own version', async () => {
-  await record([...without(legacy), { version: '20260714000000', name: 'harden_tourney_external_authority' }]);
-  const result = await run('prebuild');
-  assert.equal(result.status, 0, result.output);
-  assert.ok(result.output.includes(`[migrations] All ${files.length} migrations are in production's history.`), result.output);
-});
-
-test('a production build fails when a legacy file is missing from its recorded version or recorded there under another name', async () => {
-  await record(without(legacy));
-  assertBlocked(await run('build'), `- ${legacy}\n`);
-  await record([...without(legacy), { version: '20260714193833', name: 'other_name' }]);
-  assertBlocked(await run('build'), `- ${legacy} (production records 20260714193833 as other_name)`);
-  await record([...without(legacy), { version: '20260714000000', name: 'other_name' }]);
-  assertBlocked(await run('build'), `- ${legacy} (production records 20260714000000 as other_name)`);
-});
-
-test('the history function is service-role only, returns only version and name, and its rollback and reapply round-trip on the full chain', async () => {
+test('the history function is service-role only, returns only version and name, and drops and restores cleanly', async () => {
   await record(applied);
   const [grants] = await fixture.sql`
     select has_function_privilege('anon', 'public.roo_migration_history()', 'execute') as anon,
@@ -147,10 +121,16 @@ test('the history function is service-role only, returns only version and name, 
     }
     assert.fail(`PostgREST did not reload its schema (function missing: ${missing})`);
   };
-  await fixture.apply('rollback', fs.readFileSync(path.join(root, 'supabase/rollbacks', historyMigration), 'utf8'));
+  await fixture.apply('rollback', "drop function public.roo_migration_history();\nnotify pgrst, 'reload schema';");
   await schemaReady(true);
   assertBlocked(await run('build'), `public.roo_migration_history() is missing. Apply supabase/migrations/${historyMigration} to production first.`);
-  await fixture.apply(historyMigration);
+  const restoreSql = [
+    functionDefinition(historyMigration, 'public.roo_migration_history'),
+    'revoke all on function public.roo_migration_history() from public, anon, authenticated;',
+    'grant execute on function public.roo_migration_history() to service_role;',
+    "notify pgrst, 'reload schema';",
+  ].join('\n');
+  await fixture.apply('restore-history-rpc', restoreSql);
   await schemaReady(false);
   assert.equal((await run('prebuild')).status, 0);
 });

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import fs from "node:fs/promises";
 import {
   deliverReferralEmailDispatch,
   enqueueReferralEmailMutation,
@@ -31,16 +30,8 @@ const bad = [
   "https://accounts.rooindustries.com", " https://www.rooindustries.com ", "not-a-url",
 ];
 try {
-  fixture = await createSweepPostgresFixture({ ports: requested ? { postgres: requested, rest: requested + 1, proxy: requested + 2 } : {} });
+  fixture = await createSweepPostgresFixture({ fullMigrationChain: true, ports: requested ? { postgres: requested, rest: requested + 1, proxy: requested + 2 } : {} });
   restoreNetwork = installNetworkGuard([fixture.postgrestUrl, fixture.origin].map(localOrigin));
-  await fixture.apply("20260715110000_add_referral_email_dispatch_ledger.sql");
-  const resolutionMigration = "20260717211139_fix_backbone_parity_and_referral_alerts.sql";
-  const resolutionSql = await fs.readFile(`supabase/migrations/${resolutionMigration}`, "utf8");
-  await fixture.apply(resolutionMigration, resolutionSql.slice(
-    resolutionSql.indexOf("alter table accounts.referral_email_dispatches"),
-    resolutionSql.indexOf("create or replace function public.roo_resolve_referral_email_dispatch")
-  ), "referral email resolved-state DDL and terminal guard");
-  await fixture.apply("20260720091000_harden_referral_email_dispatch_source_state.sql");
   await fixture.sql`notify pgrst, 'reload schema'`;
   for (let attempt = 0; ; attempt++) {
     const readiness = await fixture.client.rpc("roo_referral_email_readiness");

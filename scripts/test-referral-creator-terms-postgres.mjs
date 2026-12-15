@@ -33,102 +33,16 @@ const run = (command, args, options = {}) => {
   return result.stdout;
 };
 
-const bootstrap = `
-do $$ begin
-  if not exists(select 1 from pg_roles where rolname='anon') then create role anon nologin; end if;
-  if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated nologin; end if;
-  if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role nologin; end if;
-end $$;
-create schema accounts;
-create schema migration;
-create schema extensions;
-create extension pgcrypto with schema extensions;
-create table accounts.creator_profiles (
-  user_id uuid primary key,
-  referral_code text not null unique,
-  paypal_email text,
-  contact_discord text,
-  commission_basis_points integer not null default 1000,
-  discount_basis_points integer not null default 0,
-  successful_referrals integer not null default 0,
-  payout_details jsonb not null default '{}'::jsonb,
-  accounting_totals jsonb not null default '{}'::jsonb,
-  active boolean not null default true,
-  legacy_sanity_id text unique,
-  source_revision text,
-  source_hash text,
-  backend_owner text not null default 'sanity',
-  updated_at timestamptz not null default now()
+const bootstrapPath = path.join(root, "scripts/fixtures/sanity-sql/platform-bootstrap.sql");
+const baselineMigrationPath = path.join(
+  root,
+  "supabase/migrations/20261128000000_expose_migration_history_to_service_role.sql"
 );
-create table migration.source_documents (
-  legacy_sanity_id text primary key,
-  document_type text not null,
-  source_revision text not null,
-  source_hash text not null,
-  payload jsonb not null,
-  tombstoned boolean not null default false,
-  backend_owner text not null default 'sanity'
-);
-create table migration.commerce_mirror_outbox (
-  command_id text primary key,
-  documents jsonb not null
-);
-create table migration.commerce_control (
-  singleton boolean primary key default true check (singleton),
-  primary_backend text not null check (primary_backend in ('sanity', 'supabase')),
-  generation integer not null check (generation >= 0),
-  starts_paused boolean not null default false
-);
-insert into migration.commerce_control(singleton, primary_backend, generation)
-values(true, 'supabase', 1);
-create or replace function public.roo_apply_commerce_document_mutations(
-  p_command_id text,
-  p_mutations jsonb,
-  p_cutover_generation integer default 0
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_document jsonb := p_mutations->0->'document';
-  v_id text := v_document->>'_id';
-  v_revision text := replace(extensions.gen_random_uuid()::text, '-', '');
-begin
-  if not exists (
-    select 1 from migration.commerce_control
-    where singleton and primary_backend = 'supabase'
-  ) then
-    raise exception 'Supabase is not authoritative' using errcode = '55000';
-  end if;
-  if p_cutover_generation <> (
-    select generation from migration.commerce_control where singleton
-  ) then
-    raise exception 'Commerce generation is stale' using errcode = 'PT409';
-  end if;
-  update migration.source_documents
-  set payload = v_document,
-      source_revision = v_revision,
-      source_hash = encode(extensions.digest(v_document::text, 'sha256'), 'hex'),
-      backend_owner = 'supabase'
-  where legacy_sanity_id = v_id
-    and source_revision = p_mutations->0->>'expected_revision';
-  if not found then
-    raise exception 'document revision conflict' using errcode = 'PT409';
-  end if;
-  perform public.roo_project_referral_account_shadow(array[v_id]);
-  insert into migration.commerce_mirror_outbox(command_id, documents)
-  values(p_command_id, jsonb_build_array(v_document));
-  return jsonb_build_object('event_key', 'fixture:' || p_command_id);
-end;
-$$;
-`;
 
 let started = false;
 let sql = null;
 try {
-  run(path.join(pgBin, "initdb"), ["-D", dataDir, "--auth=trust", "--no-locale"]);
+  run(path.join(pgBin, "initdb"), ["-D", dataDir, "--auth=trust", "--no-locale", "--encoding=UTF8"]);
   fs.appendFileSync(path.join(dataDir, "pg_hba.conf"), "\nhost all all samehost trust\n");
   run(path.join(pgBin, "pg_ctl"), [
     "-D", dataDir,
@@ -141,27 +55,21 @@ try {
     "-p", String(port),
     "-d", "postgres",
     "-v", "ON_ERROR_STOP=1",
-    "-c", bootstrap,
+    "-f", bootstrapPath,
   ]);
   run(path.join(pgBin, "psql"), [
     "-h", postgresHost,
     "-p", String(port),
     "-d", "postgres",
     "-v", "ON_ERROR_STOP=1",
-    "-f", path.join(
-      root,
-      "supabase/migrations/20260715080000_add_referral_creator_terms_editor.sql"
-    ),
+    "-f", baselineMigrationPath,
   ]);
   run(path.join(pgBin, "psql"), [
     "-h", postgresHost,
     "-p", String(port),
     "-d", "postgres",
     "-v", "ON_ERROR_STOP=1",
-    "-f", path.join(
-      root,
-      "supabase/migrations/20261115000000_return_deliberate_conflicts_at_once.sql"
-    ),
+    "-c", "update migration.commerce_control set primary_backend='supabase', generation=1, starts_paused=false where singleton;",
   ]);
 
   sql = postgres({
@@ -186,6 +94,11 @@ try {
     bypassUnlock: false,
   };
   await sql.begin(async (transaction) => {
+    await transaction`
+      insert into auth.users(id, email) values
+        (${creatorId}::uuid, 'fixture@example.com'),
+        ('10000000-0000-4000-8000-000000000002'::uuid, 'imported-fixture@example.com')
+    `;
     await transaction`
       insert into migration.source_documents(
         legacy_sanity_id, document_type, source_revision, source_hash, payload
@@ -248,7 +161,7 @@ try {
   const [beforePausedUpdate] = await sql`
     select
       (select count(*)::integer from accounts.creator_terms_audit) audit_count,
-      (select count(*)::integer from migration.commerce_mirror_outbox) mirror_count,
+      (select count(*)::integer from migration.commerce_commands) command_count,
       (select source_hash from migration.source_documents
         where legacy_sanity_id=${legacyId}) source_hash
   `;
@@ -262,7 +175,7 @@ try {
   const [afterPausedUpdate] = await sql`
     select
       (select count(*)::integer from accounts.creator_terms_audit) audit_count,
-      (select count(*)::integer from migration.commerce_mirror_outbox) mirror_count,
+      (select count(*)::integer from migration.commerce_commands) command_count,
       (select source_hash from migration.source_documents
         where legacy_sanity_id=${legacyId}) source_hash
   `;
@@ -330,9 +243,9 @@ try {
   const [counts] = await sql`
     select
       (select count(*)::integer from accounts.creator_terms_audit) audit_count,
-      (select count(*)::integer from migration.commerce_mirror_outbox) mirror_count
+      (select count(*)::integer from migration.commerce_commands) command_count
   `;
-  assert.deepEqual(counts, { audit_count: 1, mirror_count: 1 });
+  assert.deepEqual(counts, { audit_count: 1, command_count: 1 });
 
   const [replayed] = await sql`
     select public.roo_admin_update_creator_terms(
@@ -374,13 +287,13 @@ try {
   const [afterConcurrent] = await sql`
     select terms_version,
       (select count(*)::integer from accounts.creator_terms_audit) audit_count,
-      (select count(*)::integer from migration.commerce_mirror_outbox) mirror_count
+      (select count(*)::integer from migration.commerce_commands) command_count
     from accounts.creator_profiles where user_id=${creatorId}
   `;
   assert.deepEqual(afterConcurrent, {
     terms_version: "3",
     audit_count: 2,
-    mirror_count: 2,
+    command_count: 2,
   });
 
   await assert.rejects(

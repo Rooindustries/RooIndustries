@@ -622,21 +622,12 @@ test('booking confirmation eligibility against PostgreSQL 17', { timeout: 300000
     });
 
     await check('the migration function definitions can be reapplied without changing state', async result => {
-      const name = fixture.evidence.database.excludedMigrations.includes('20261012000000_suppress_inactive_booking_confirmations.sql')
-        ? '20261005000000_terminalize_unknown_booking_email_delivery.sql'
-        : '20261012000000_suppress_inactive_booking_confirmations.sql';
-      const file = new URL(`../supabase/migrations/${name}`, import.meta.url);
       const before = await database.sql`select id, to_jsonb(dispatch) as row from commerce.email_dispatches dispatch order by id`;
-      if (fixture.evidence.database.excludedMigrations.length) {
-        const definitions = await database.sql`select pg_get_functiondef(oid) as sql from pg_proc
-          where pronamespace = 'public'::regnamespace and proname in
-          ('roo_claim_booking_email_dispatch', 'roo_complete_booking_email_dispatch',
-           'roo_list_email_dispatch_recovery_bookings', 'roo_fetch_recovery_payment_documents')`;
-        for (const definition of definitions) await database.sql.unsafe(definition.sql);
-      } else {
-        await database.sql.unsafe(fs.readFileSync(file, 'utf8'));
-        await database.sql.unsafe(fs.readFileSync(new URL('../supabase/migrations/20261115000000_return_deliberate_conflicts_at_once.sql', import.meta.url), 'utf8'));
-      }
+      const definitions = await database.sql`select pg_get_functiondef(oid) as sql from pg_proc
+        where pronamespace = 'public'::regnamespace and proname in
+        ('roo_claim_booking_email_dispatch', 'roo_complete_booking_email_dispatch',
+         'roo_list_email_dispatch_recovery_bookings', 'roo_fetch_recovery_payment_documents')`;
+      for (const definition of definitions) await database.sql.unsafe(definition.sql);
       const after = await database.sql`select id, to_jsonb(dispatch) as row from commerce.email_dispatches dispatch order by id`;
       assert.deepEqual(after, before);
       result.reapplied = true;
