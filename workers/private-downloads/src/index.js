@@ -197,15 +197,50 @@ const verifyUploadHeaders = async (request, url, env) => {
   if (secret.length < 32) return { ok: false, status: 404 };
   const expRaw = String(request.headers.get("X-Roo-Upload-Exp") || "");
   const sig = String(request.headers.get("X-Roo-Upload-Sig") || "");
-  const suppliedDigest = String(
-    request.headers.get("X-Roo-Content-Sha256") || "",
-  ).toLowerCase();
-  if (!/^\d{1,12}$/.test(expRaw) || !/^[a-f0-9]{64}$/.test(suppliedDigest)) {
+  if (!/^\d{1,12}$/.test(expRaw)) {
     return { ok: false, status: 403 };
   }
   const exp = Number(expRaw);
   const now = Math.floor(Date.now() / 1000);
   if (exp <= now || exp > now + MAX_UPLOAD_TTL_SECONDS) {
+    return { ok: false, status: 403 };
+  }
+  const isPartUpload = url.pathname === "/_upload/part" && request.method === "PUT";
+  if (isPartUpload) {
+    const rawLength = String(request.headers.get("X-Roo-Content-Length") || "").trim();
+    const suppliedMd5 = String(request.headers.get("X-Roo-Content-Md5") || "").toLowerCase();
+    if (!/^\d+$/.test(rawLength) || !/^[a-f0-9]{32}$/.test(suppliedMd5)) {
+      return { ok: false, status: 403 };
+    }
+    const message = [
+      request.method,
+      url.pathname,
+      canonicalUploadQuery(url.searchParams),
+      expRaw,
+      `${rawLength}:${suppliedMd5}`,
+    ].join("\n");
+    const valid = await verifyHmac(secret, message, sig);
+    if (!valid) return { ok: false, status: 403 };
+    const declaredLength = Number(rawLength);
+    if (!Number.isSafeInteger(declaredLength) || declaredLength < 1) {
+      return { ok: false, status: 400 };
+    }
+    if (declaredLength > MAX_UPLOAD_PART_BYTES) {
+      return { ok: false, status: 413 };
+    }
+    const transportLength = request.headers.get("Content-Length");
+    if (transportLength !== null) {
+      const trimmedTransport = transportLength.trim();
+      if (!/^\d+$/.test(trimmedTransport) || Number(trimmedTransport) !== declaredLength) {
+        return { ok: false, status: 400 };
+      }
+    }
+    return { ok: true, mode: "part", declaredLength, suppliedMd5 };
+  }
+  const suppliedDigest = String(
+    request.headers.get("X-Roo-Content-Sha256") || "",
+  ).toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(suppliedDigest)) {
     return { ok: false, status: 403 };
   }
   const message = [
@@ -216,7 +251,64 @@ const verifyUploadHeaders = async (request, url, env) => {
     suppliedDigest,
   ].join("\n");
   const valid = await verifyHmac(secret, message, sig);
-  return valid ? { ok: true, suppliedDigest } : { ok: false, status: 403 };
+  return valid ? { ok: true, mode: "json", suppliedDigest } : { ok: false, status: 403 };
+};
+
+const readExactLengthBuffer = async (request, expectedLength) => {
+  if (!request.body || typeof request.body.getReader !== "function") {
+    const buffer = new Uint8Array(await request.arrayBuffer());
+    return buffer.byteLength === expectedLength ? { buffer } : { lengthMismatch: true };
+  }
+  const reader = request.body.getReader();
+  const combined = new Uint8Array(expectedLength);
+  let offset = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value || value.byteLength === 0) continue;
+    if (offset + value.byteLength > expectedLength) {
+      await reader.cancel();
+      return { lengthMismatch: true };
+    }
+    combined.set(value, offset);
+    offset += value.byteLength;
+  }
+  return offset === expectedLength ? { buffer: combined } : { lengthMismatch: true };
+};
+
+const ABORT_PART_PIPE = new Error("Part upload aborted.");
+
+const uploadStreamedPart = async (upload, partNumber, request, declaredLength) => {
+  if (!request.body) {
+    return { lengthMismatch: true };
+  }
+  if (typeof FixedLengthStream === "function") {
+    const fixed = new FixedLengthStream(declaredLength);
+    const pipeAbort = new AbortController();
+    let pumpError = null;
+    const pump = request.body
+      .pipeTo(fixed.writable, { signal: pipeAbort.signal })
+      .catch((error) => {
+        pumpError = error;
+      });
+    try {
+      const uploaded = await upload.uploadPart(partNumber, fixed.readable);
+      await pump;
+      if (pumpError) return { lengthMismatch: true };
+      return { uploaded };
+    } catch (error) {
+      pipeAbort.abort(ABORT_PART_PIPE);
+      await pump;
+      if (pumpError && pumpError !== ABORT_PART_PIPE && pumpError instanceof TypeError) {
+        return { lengthMismatch: true };
+      }
+      throw error;
+    }
+  }
+  const exact = await readExactLengthBuffer(request, declaredLength);
+  if (exact.lengthMismatch) return { lengthMismatch: true };
+  const uploaded = await upload.uploadPart(partNumber, exact.buffer);
+  return { uploaded };
 };
 
 const readBoundedBody = async (request, maxBytes) => {
@@ -322,13 +414,55 @@ const releaseLock = async (bucket, key, match, { knownEtag = "", completedObject
   });
 };
 
+const MAX_UPLOAD_CONTROL_BYTES = 1024 * 1024;
+
 const handleUploadRoute = async (request, url, env) => {
   const auth = await verifyUploadHeaders(request, url, env);
   if (!auth.ok) return statusResponse(auth.status, request, env);
   const bucket = env?.PRIVATE_DOWNLOADS;
   if (!bucket) return statusResponse(503, request, env);
 
-  const bodyRead = await readBoundedBody(request, MAX_UPLOAD_PART_BYTES);
+  if (auth.mode === "part") {
+    const key = validateObjectKey(url.searchParams.get("key"));
+    const uploadId = String(url.searchParams.get("uploadId") || "").trim();
+    const partNumber = Number(url.searchParams.get("partNumber") || "");
+    if (!key || !uploadId || !Number.isSafeInteger(partNumber) || partNumber < 1 || partNumber > 10000) {
+      return jsonResponse(400, { ok: false, error: "Invalid part parameters." }, request, env);
+    }
+    const lock = await readLock(bucket, key);
+    if (
+      !lock?.data ||
+      lock.data.uploadId !== uploadId ||
+      lock.data.completing === true ||
+      Number(lock.data.expiresAt) <= Date.now()
+    ) {
+      return jsonResponse(409, { ok: false, error: "Upload lock missing or expired." }, request, env);
+    }
+    if (Number(lock.data.expiresAt) - Date.now() < LOCK_TTL_MS / 2) {
+      await bucket.put(
+        lockPathFor(key),
+        JSON.stringify({ ...lock.data, expiresAt: Date.now() + LOCK_TTL_MS }),
+        { onlyIf: { etagMatches: lock.etag } },
+      );
+    }
+    const upload = bucket.resumeMultipartUpload(key, uploadId);
+    const result = await uploadStreamedPart(upload, partNumber, request, auth.declaredLength);
+    if (result.lengthMismatch) {
+      return jsonResponse(400, { ok: false, error: "Uploaded part length mismatch." }, request, env);
+    }
+    const actualPartMd5 = normalizeEtag(result.uploaded?.etag).toLowerCase();
+    if (!/^[a-f0-9]{32}$/.test(actualPartMd5) || actualPartMd5 !== auth.suppliedMd5) {
+      return jsonResponse(400, { ok: false, error: "Uploaded part digest mismatch." }, request, env);
+    }
+    return jsonResponse(
+      200,
+      { ok: true, partNumber: result.uploaded.partNumber, etag: result.uploaded.etag },
+      request,
+      env,
+    );
+  }
+
+  const bodyRead = await readBoundedBody(request, MAX_UPLOAD_CONTROL_BYTES);
   if (bodyRead.invalidLength) {
     return jsonResponse(400, { ok: false, error: "Invalid Content-Length." }, request, env);
   }
@@ -407,34 +541,6 @@ const handleUploadRoute = async (request, url, env) => {
       }
       throw error;
     }
-  }
-
-  if (url.pathname === "/_upload/part" && request.method === "PUT") {
-    const key = validateObjectKey(url.searchParams.get("key"));
-    const uploadId = String(url.searchParams.get("uploadId") || "").trim();
-    const partNumber = Number(url.searchParams.get("partNumber") || "");
-    if (!key || !uploadId || !Number.isSafeInteger(partNumber) || partNumber < 1 || partNumber > 10000) {
-      return jsonResponse(400, { ok: false, error: "Invalid part parameters." }, request, env);
-    }
-    const lock = await readLock(bucket, key);
-    if (!lock?.data || lock.data.uploadId !== uploadId || Number(lock.data.expiresAt) <= Date.now()) {
-      return jsonResponse(409, { ok: false, error: "Upload lock missing or expired." }, request, env);
-    }
-    if (Number(lock.data.expiresAt) - Date.now() < LOCK_TTL_MS / 2) {
-      await bucket.put(
-        lockPathFor(key),
-        JSON.stringify({ ...lock.data, expiresAt: Date.now() + LOCK_TTL_MS }),
-        { onlyIf: { etagMatches: lock.etag } },
-      );
-    }
-    const upload = bucket.resumeMultipartUpload(key, uploadId);
-    const uploaded = await upload.uploadPart(partNumber, bodyBuffer);
-    return jsonResponse(
-      200,
-      { ok: true, partNumber: uploaded.partNumber, etag: uploaded.etag },
-      request,
-      env,
-    );
   }
 
   if (url.pathname === "/_upload/complete" && request.method === "POST") {

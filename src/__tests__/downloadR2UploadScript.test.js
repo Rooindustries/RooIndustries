@@ -131,7 +131,7 @@ const createMemoryR2 = () => {
 };
 
 const listenGuarded = async (srv, port, host) => {
-  const deadline = Date.now() + 55_000;
+  const deadline = Date.now() + 15_000;
   while (true) {
     try {
       await new Promise((resolve, reject) => {
@@ -258,7 +258,7 @@ test("dry run checks remote HEAD without uploading", async () => {
 });
 
 test("uploads a multi-part ZIP, verifies HEAD metadata, refuses overwrite without flag, and supports --overwrite", async () => {
-  const bytes = singleFileZip(Buffer.alloc(8 * 1024 * 1024, 5));
+  const bytes = singleFileZip(Buffer.alloc(16 * 1024 * 1024, 5));
   await fs.writeFile(file, bytes);
 
   const uploaded = await run("--apply", "--concurrency", "2");
@@ -281,7 +281,7 @@ test("uploads a multi-part ZIP, verifies HEAD metadata, refuses overwrite withou
 }, 25_000);
 
 test("retries a failing part and aborts multipart session cleanly without leaking secrets", async () => {
-  await fs.writeFile(file, singleFileZip(Buffer.alloc(8 * 1024 * 1024, 2)));
+  await fs.writeFile(file, singleFileZip(Buffer.alloc(16 * 1024 * 1024, 2)));
   state.failPart = 2;
   await expect(run("--apply", "--concurrency", "2")).rejects.toMatchObject({
     code: 1,

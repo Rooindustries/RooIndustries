@@ -20,7 +20,7 @@ import {
 } from "../src/server/downloads/downloadR2.js";
 import { contentDisposition, normalizeEtag } from "../src/server/downloads/downloadRedirect.js";
 
-const PART_BYTES = 8 * 1024 * 1024;
+const PART_BYTES = 16 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 120_000;
 const COMPLETE_RECONCILE_MS = 30_000;
 const UPLOAD_SIG_TTL_SECONDS = 180;
@@ -74,7 +74,7 @@ const readOptions = () => {
   if (!slug || positionals.length > 2 || !values.env) throw new OperatorError(usage);
   if (overwrite && !apply) throw new OperatorError("--overwrite requires --apply.");
   if (apply && verifyOnly) throw new OperatorError("--apply and --verify-only are mutually exclusive.");
-  const concurrency = values.concurrency ? Number(values.concurrency) : 2;
+  const concurrency = values.concurrency ? Number(values.concurrency) : 4;
   if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 4) {
     throw new OperatorError("--concurrency must be an integer between 1 and 4.");
   }
@@ -104,8 +104,20 @@ const createWorkerClient = ({ origin, endpoint, downloadSecret, uploadSecret }) 
     const queryString = canonicalQuery(query);
     const exp = String(Math.floor(Date.now() / 1000) + UPLOAD_SIG_TTL_SECONDS);
     const bodyBuffer = Buffer.isBuffer(body) ? body : Buffer.from(body);
-    const contentSha256 = createHash("sha256").update(bodyBuffer).digest("hex");
-    const message = [method, pathname, queryString, exp, contentSha256].join("\n");
+    const isPartUpload = method === "PUT" && pathname === "/_upload/part";
+    const digestHeaders = {};
+    let digestBinding;
+    if (isPartUpload) {
+      const contentMd5 = createHash("md5").update(bodyBuffer).digest("hex");
+      digestBinding = `${bodyBuffer.length}:${contentMd5}`;
+      digestHeaders["X-Roo-Content-Md5"] = contentMd5;
+      digestHeaders["X-Roo-Content-Length"] = String(bodyBuffer.length);
+    } else {
+      const contentSha256 = createHash("sha256").update(bodyBuffer).digest("hex");
+      digestBinding = contentSha256;
+      digestHeaders["X-Roo-Content-Sha256"] = contentSha256;
+    }
+    const message = [method, pathname, queryString, exp, digestBinding].join("\n");
     const sig = createHmac("sha256", uploadSecret).update(message).digest("base64url");
     const url = `${endpoint}${pathname}${queryString ? `?${queryString}` : ""}`;
     const timeoutSignal = AbortSignal.timeout(Math.max(1, timeoutMs));
@@ -121,7 +133,7 @@ const createWorkerClient = ({ origin, endpoint, downloadSecret, uploadSecret }) 
         headers: {
           "X-Roo-Upload-Exp": exp,
           "X-Roo-Upload-Sig": sig,
-          "X-Roo-Content-Sha256": contentSha256,
+          ...digestHeaders,
           ...(contentType ? { "Content-Type": contentType } : {}),
         },
         body: bodyBuffer,

@@ -134,7 +134,10 @@ const createMemoryR2Bucket = (initialObjects = {}) => {
       if (!session || session.key !== key) throw new Error("Upload not found");
       return {
         async uploadPart(partNumber, data) {
-          const buf = Buffer.from(data);
+          const buf =
+            data && typeof data.getReader === "function"
+              ? Buffer.from(await new Response(data).arrayBuffer())
+              : Buffer.from(data);
           const etag = createHash("md5").update(buf).digest("hex");
           session.parts.set(partNumber, { bytes: buf, etag });
           return { partNumber, etag };
@@ -315,23 +318,32 @@ describe("private R2 Cloudflare Worker", () => {
       expires: Math.floor(Date.now() / 1000) + offsetSeconds,
     });
 
-  const signUpload = (method, pathname, query, bodyBuf) => {
+  const signUpload = (method, pathname, query, bodyBuf, { overrideLength, overrideMd5, extraHeaders = {} } = {}) => {
     const qs = Object.entries(query)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
       .join("&");
     const exp = String(Math.floor(Date.now() / 1000) + 120);
-    const sha = createHash("sha256").update(bodyBuf).digest("hex");
-    const sig = createHmac("sha256", uploadSecret)
-      .update([method, pathname, qs, exp, sha].join("\n"))
+    const isPart = method === "PUT" && pathname === "/_upload/part";
+    const headers = { "X-Roo-Upload-Exp": exp, ...extraHeaders };
+    let binding;
+    if (isPart) {
+      const length = String(overrideLength ?? bodyBuf.length);
+      const md5 = overrideMd5 ?? createHash("md5").update(bodyBuf).digest("hex");
+      binding = `${length}:${md5}`;
+      headers["X-Roo-Content-Length"] = length;
+      headers["X-Roo-Content-Md5"] = md5;
+    } else {
+      const sha = createHash("sha256").update(bodyBuf).digest("hex");
+      binding = sha;
+      headers["X-Roo-Content-Sha256"] = sha;
+    }
+    headers["X-Roo-Upload-Sig"] = createHmac("sha256", uploadSecret)
+      .update([method, pathname, qs, exp, binding].join("\n"))
       .digest("base64url");
     return new Request(`${origin}${pathname}${qs ? `?${qs}` : ""}`, {
       method,
-      headers: {
-        "X-Roo-Upload-Exp": exp,
-        "X-Roo-Upload-Sig": sig,
-        "X-Roo-Content-Sha256": sha,
-      },
+      headers,
       body: bodyBuf,
     });
   };
@@ -417,7 +429,12 @@ describe("private R2 Cloudflare Worker", () => {
     );
     const unauthReq = new Request(`${origin}/_upload/part?key=downloads%2Futilities.zip&uploadId=u1&partNumber=1`, {
       method: "PUT",
-      headers: { "X-Roo-Upload-Exp": String(Math.floor(Date.now() / 1000) + 60), "X-Roo-Upload-Sig": "bad", "X-Roo-Content-Sha256": "a".repeat(64) },
+      headers: {
+        "X-Roo-Upload-Exp": String(Math.floor(Date.now() / 1000) + 60),
+        "X-Roo-Upload-Sig": "bad",
+        "X-Roo-Content-Length": "1024",
+        "X-Roo-Content-Md5": "a".repeat(32),
+      },
       body: unauthStream,
       duplex: "half",
     });
@@ -440,6 +457,30 @@ describe("private R2 Cloudflare Worker", () => {
 
     const concurrentStart = await handleRequest(signUpload("POST", "/_upload/start", {}, startBody), workerEnv);
     expect(concurrentStart.status).toBe(409);
+
+    const oversizedPart = await handleRequest(
+      signUpload("PUT", "/_upload/part", { key: literalKey, uploadId, partNumber: 1 }, payload, {
+        overrideLength: 16 * 1024 * 1024 + 1,
+      }),
+      workerEnv,
+    );
+    expect(oversizedPart.status).toBe(413);
+
+    const lengthMismatchPart = await handleRequest(
+      signUpload("PUT", "/_upload/part", { key: literalKey, uploadId, partNumber: 1 }, payload, {
+        overrideLength: payload.length + 1,
+      }),
+      workerEnv,
+    );
+    expect(lengthMismatchPart.status).toBe(400);
+
+    const badMd5Part = await handleRequest(
+      signUpload("PUT", "/_upload/part", { key: literalKey, uploadId, partNumber: 1 }, payload, {
+        overrideMd5: "0".repeat(32),
+      }),
+      workerEnv,
+    );
+    expect(badMd5Part.status).toBe(400);
 
     const part = await handleRequest(
       signUpload("PUT", "/_upload/part", { key: literalKey, uploadId, partNumber: 1 }, payload),
@@ -464,5 +505,70 @@ describe("private R2 Cloudflare Worker", () => {
 
     const postReleaseConflict = await handleRequest(signUpload("POST", "/_upload/start", {}, startBody), workerEnv);
     expect(postReleaseConflict.status).toBe(412);
+  });
+
+  test("streams PUT /_upload/part through FixedLengthStream when available and enforces length mismatch", async () => {
+    class MockFixedLengthStream extends TransformStream {
+      constructor(expected) {
+        let seen = 0;
+        super({
+          transform(chunk, controller) {
+            seen += chunk.byteLength;
+            if (seen > expected) {
+              controller.error(new TypeError("FixedLengthStream overflow"));
+              return;
+            }
+            controller.enqueue(chunk);
+          },
+          flush(controller) {
+            if (seen !== expected) {
+              controller.error(new TypeError("FixedLengthStream truncated"));
+            }
+          },
+        });
+      }
+    }
+    const previous = globalThis.FixedLengthStream;
+    globalThis.FixedLengthStream = MockFixedLengthStream;
+    try {
+      const bucket = createMemoryR2Bucket();
+      const workerEnv = makeWorkerEnv(bucket);
+      const startBody = Buffer.from(
+        JSON.stringify({
+          key: "downloads/streamed.zip",
+          sha256: payloadSha,
+          contentType: "application/zip",
+          contentDisposition: 'attachment; filename="streamed.zip"',
+          ifNoneMatch: "*",
+        }),
+      );
+      const started = await handleRequest(signUpload("POST", "/_upload/start", {}, startBody), workerEnv);
+      const { uploadId } = await started.json();
+
+      const okPart = await handleRequest(
+        signUpload("PUT", "/_upload/part", { key: "downloads/streamed.zip", uploadId, partNumber: 1 }, payload),
+        workerEnv,
+      );
+      expect(okPart.status).toBe(200);
+
+      const truncatedPart = await handleRequest(
+        signUpload("PUT", "/_upload/part", { key: "downloads/streamed.zip", uploadId, partNumber: 2 }, payload, {
+          overrideLength: payload.length + 5,
+        }),
+        workerEnv,
+      );
+      expect(truncatedPart.status).toBe(400);
+
+      const badTransportLength = await handleRequest(
+        signUpload("PUT", "/_upload/part", { key: "downloads/streamed.zip", uploadId, partNumber: 2 }, payload, {
+          extraHeaders: { "Content-Length": String(payload.length + 1) },
+        }),
+        workerEnv,
+      );
+      expect(badTransportLength.status).toBe(400);
+    } finally {
+      if (previous === undefined) delete globalThis.FixedLengthStream;
+      else globalThis.FixedLengthStream = previous;
+    }
   });
 });
