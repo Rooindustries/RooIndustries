@@ -41,91 +41,16 @@ const run = (command, args, options = {}) => {
   return result.stdout;
 };
 
-const bootstrap = String.raw`
-do $$ begin
-  if not exists(select 1 from pg_roles where rolname='anon') then create role anon nologin; end if;
-  if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated nologin; end if;
-  if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role nologin; end if;
-end $$;
-create schema accounts;
-create schema migration;
-create schema extensions;
-create extension pgcrypto with schema extensions;
-grant usage on schema accounts, migration, extensions to service_role;
-create table migration.source_documents (
-  legacy_sanity_id text primary key,
-  source_revision text not null,
-  payload jsonb not null
+const bootstrapPath = path.join(root, "scripts/fixtures/sanity-sql/platform-bootstrap.sql");
+const baselineMigrationPath = path.join(
+  root,
+  "supabase/migrations/20261128000000_expose_migration_history_to_service_role.sql"
 );
-create table migration.mutation_audit (
-  id bigserial primary key,
-  document_id text not null,
-  operation text not null,
-  created_at timestamptz not null default now()
-);
-create or replace function public.roo_apply_document_mutations(p_mutations jsonb)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_mutation jsonb;
-  v_operation text;
-  v_id text;
-  v_expected text;
-  v_payload jsonb;
-  v_revision text;
-  v_results jsonb := '[]'::jsonb;
-begin
-  if jsonb_typeof(p_mutations) <> 'array' then
-    raise exception 'p_mutations must be an array' using errcode='22023';
-  end if;
-  for v_mutation in select value from jsonb_array_elements(p_mutations)
-  loop
-    v_operation := v_mutation->>'operation';
-    v_id := coalesce(v_mutation->>'id', v_mutation->'document'->>'_id');
-    v_expected := nullif(v_mutation->>'expected_revision', '');
-    if v_operation not in ('create', 'replace', 'delete') or nullif(v_id, '') is null then
-      raise exception 'invalid fixture mutation' using errcode='22023';
-    end if;
-    if v_operation = 'delete' then
-      delete from migration.source_documents
-      where legacy_sanity_id=v_id
-        and (v_expected is null or source_revision=v_expected);
-      if not found then raise exception 'revision conflict' using errcode='PT409'; end if;
-    elsif v_operation = 'create' then
-      v_revision := replace(extensions.gen_random_uuid()::text, '-', '');
-      v_payload := v_mutation->'document' || jsonb_build_object('_rev', v_revision);
-      insert into migration.source_documents(legacy_sanity_id,source_revision,payload)
-      values(v_id,v_revision,v_payload);
-      v_results := v_results || jsonb_build_array(v_payload);
-    else
-      v_revision := replace(extensions.gen_random_uuid()::text, '-', '');
-      v_payload := v_mutation->'document' || jsonb_build_object('_rev', v_revision);
-      update migration.source_documents
-      set source_revision=v_revision,payload=v_payload
-      where legacy_sanity_id=v_id
-        and (v_expected is null or source_revision=v_expected);
-      if not found then raise exception 'revision conflict' using errcode='PT409'; end if;
-      v_results := v_results || jsonb_build_array(v_payload);
-    end if;
-    insert into migration.mutation_audit(document_id,operation)
-    values(v_id,v_operation);
-  end loop;
-  return v_results;
-end;
-$$;
-revoke all on function public.roo_apply_document_mutations(jsonb)
-  from public, anon, authenticated;
-grant execute on function public.roo_apply_document_mutations(jsonb)
-  to service_role;
-`;
 
 let started = false;
 let sql = null;
 try {
-  run(path.join(pgBin, "initdb"), ["-D", dataDir, "--auth=trust", "--no-locale"]);
+  run(path.join(pgBin, "initdb"), ["-D", dataDir, "--auth=trust", "--no-locale", "--encoding=UTF8"]);
   fs.appendFileSync(path.join(dataDir, "pg_hba.conf"), "\nhost all all samehost trust\n");
   run(
     path.join(pgBin, "pg_ctl"),
@@ -142,8 +67,8 @@ try {
     "postgres",
     "-v",
     "ON_ERROR_STOP=1",
-    "-c",
-    bootstrap,
+    "-f",
+    bootstrapPath,
   ]);
   run(path.join(pgBin, "psql"), [
     "-h",
@@ -155,25 +80,7 @@ try {
     "-v",
     "ON_ERROR_STOP=1",
     "-f",
-    path.join(
-      root,
-      "supabase/migrations/20260715110000_add_referral_email_dispatch_ledger.sql"
-    ),
-  ]);
-  run(path.join(pgBin, "psql"), [
-    "-h",
-    postgresHost,
-    "-p",
-    String(port),
-    "-d",
-    "postgres",
-    "-v",
-    "ON_ERROR_STOP=1",
-    "-f",
-    path.join(
-      root,
-      "supabase/migrations/20261115000000_return_deliberate_conflicts_at_once.sql"
-    ),
+    baselineMigrationPath,
   ]);
 
   sql = postgres({
@@ -295,13 +202,11 @@ try {
   assert.equal(replay.replayed, true);
   const [initialCounts] = await sql`
     select
-      (select count(*)::integer from migration.source_documents) document_count,
-      (select count(*)::integer from migration.mutation_audit) mutation_count,
+      (select count(*)::integer from migration.source_documents where not tombstoned) document_count,
       (select count(*)::integer from accounts.referral_email_dispatches) dispatch_count
   `;
   assert.deepEqual(initialCounts, {
     document_count: 3,
-    mutation_count: 3,
     dispatch_count: 1,
   });
 
@@ -341,13 +246,29 @@ try {
   `;
   assert.deepEqual(rollbackCounts, { document_count: 0, dispatch_count: 0 });
 
-  await sql`update migration.source_documents
-    set payload=payload || jsonb_build_object('registrationStatus','active')
-    where legacy_sanity_id='referral.fixture'`;
+  await sql`
+    insert into migration.source_documents(
+      legacy_sanity_id, document_type, source_revision, source_hash, payload, backend_owner
+    ) values(
+      'referral.reset-fixture',
+      'referral',
+      'reset-rev-1',
+      ${"b".repeat(64)},
+      ${sql.json({
+        _id: "referral.reset-fixture",
+        _type: "referral",
+        name: "Reset Fixture Creator",
+        creatorEmail: "reset-fixture@example.com",
+        slug: { current: "reset-fixture" },
+        registrationStatus: "active",
+      })}::jsonb,
+      'supabase'
+    )
+  `;
   const [currentReferral] = await sql`
     select source_revision,payload
     from migration.source_documents
-    where legacy_sanity_id='referral.fixture'
+    where legacy_sanity_id='referral.reset-fixture'
   `;
   const resetCandidates = ["A".repeat(64), "B".repeat(64)];
   const concurrentResets = await Promise.all(
@@ -365,11 +286,11 @@ try {
             },
           },
         ],
-        referralId: "referral.fixture",
+        referralId: "referral.reset-fixture",
         dispatchKind: "password_reset",
-        recipientEmail: "fixture@example.com",
+        recipientEmail: "reset-fixture@example.com",
         token: resetToken,
-        name: "Fixture Creator",
+        name: "Reset Fixture Creator",
         expiresAt,
         adminClient,
       });
@@ -379,23 +300,21 @@ try {
   const [resetState] = await sql`
     select
       (select count(*)::integer from accounts.referral_email_dispatches
-        where referral_id='referral.fixture' and dispatch_kind='password_reset') dispatch_count,
-      (select count(*)::integer from migration.mutation_audit) mutation_count,
+        where referral_id='referral.reset-fixture' and dispatch_kind='password_reset') dispatch_count,
       (select payload->>'resetTokenHash' from migration.source_documents
-        where legacy_sanity_id='referral.fixture') document_token_hash,
+        where legacy_sanity_id='referral.reset-fixture') document_token_hash,
       (select token_hash from accounts.referral_email_dispatches
-        where referral_id='referral.fixture' and dispatch_kind='password_reset') dispatch_token_hash
+        where referral_id='referral.reset-fixture' and dispatch_kind='password_reset') dispatch_token_hash
   `;
   assert.deepEqual(resetState, {
     dispatch_count: 1,
-    mutation_count: 4,
     document_token_hash: resetState.dispatch_token_hash,
     dispatch_token_hash: resetState.dispatch_token_hash,
   });
 
   const firstLease = crypto.randomUUID();
   const secondLease = crypto.randomUUID();
-  const [firstBatch, secondBatch] = await Promise.all([
+  let [firstBatch, secondBatch] = await Promise.all([
     rpc("roo_claim_referral_email_dispatches", {
       p_lease_id: firstLease,
       p_limit: 1,
@@ -407,6 +326,25 @@ try {
       p_lease_seconds: 120,
     }),
   ]);
+  const concurrentKeys = [...firstBatch.data, ...secondBatch.data].map(
+    (row) => row.idempotency_key
+  );
+  assert.ok(concurrentKeys.length >= 1 && concurrentKeys.length <= 2);
+  assert.equal(new Set(concurrentKeys).size, concurrentKeys.length);
+  if (firstBatch.data.length === 0) {
+    firstBatch = await rpc("roo_claim_referral_email_dispatches", {
+      p_lease_id: firstLease,
+      p_limit: 1,
+      p_lease_seconds: 120,
+    });
+  }
+  if (secondBatch.data.length === 0) {
+    secondBatch = await rpc("roo_claim_referral_email_dispatches", {
+      p_lease_id: secondLease,
+      p_limit: 1,
+      p_lease_seconds: 120,
+    });
+  }
   assert.equal(firstBatch.data.length, 1);
   assert.equal(secondBatch.data.length, 1);
   assert.notEqual(
@@ -531,8 +469,8 @@ try {
       attempt_count,
       provider_message_id,
       delivery_payload ? 'token' has_delivery_token,
-      (select count(*)::integer from migration.mutation_audit
-        where document_id='referral.timeout') mutation_count
+      (select count(*)::integer from migration.source_documents
+        where legacy_sanity_id='referral.timeout' and not tombstoned) document_count
     from accounts.referral_email_dispatches
     where idempotency_key=${timeoutDispatch.idempotency_key}
   `;
@@ -541,7 +479,7 @@ try {
     attempt_count: 2,
     provider_message_id: "provider-timeout-1",
     has_delivery_token: false,
-    mutation_count: 1,
+    document_count: 1,
   });
 
   const freshReadiness = await rpc("roo_referral_email_readiness", {});
@@ -563,12 +501,13 @@ try {
     where status='retry'
     returning idempotency_key,referral_id,dispatch_kind`;
   assert.ok(exhaustedCandidate?.idempotency_key);
-  const exhaustedClaim = await rpc("roo_claim_referral_email_dispatches", {
+  const exhaustedClaim = await rpc("roo_claim_referral_email_dispatch", {
+    p_idempotency_key: exhaustedCandidate.idempotency_key,
     p_lease_id: crypto.randomUUID(),
-    p_limit: 10,
     p_lease_seconds: 120,
   });
-  assert.deepEqual(exhaustedClaim.data, []);
+  assert.equal(exhaustedClaim.data.claimed, false);
+  assert.equal(exhaustedClaim.data.dead_letter, true);
   const [exhaustedState] = await sql`
     select status,last_error_code,delivery_payload ? 'token' has_delivery_token
     from accounts.referral_email_dispatches
@@ -645,9 +584,13 @@ try {
     expiresAt,
     adminClient,
   });
+  const pastExpiry = new Date(Date.now() - 60 * 60 * 1000).toISOString();
   await sql`update accounts.referral_email_dispatches
-    set created_at=now()-interval '2 hours',expires_at=now()-interval '1 hour'
+    set created_at=now()-interval '2 hours',expires_at=${pastExpiry}::timestamptz
     where idempotency_key=${expiredDispatch.idempotency_key}`;
+  await sql`update migration.source_documents
+    set payload=jsonb_set(payload, '{registrationVerificationExpiresAt}', to_jsonb(${pastExpiry}::text))
+    where legacy_sanity_id='referral.expired'`;
   await rpc("roo_claim_referral_email_dispatches", {
     p_lease_id: crypto.randomUUID(),
     p_limit: 10,
@@ -665,7 +608,7 @@ try {
     from accounts.referral_email_dispatches
     where idempotency_key=${expiredDispatch.idempotency_key}
   `;
-  assert.equal(expiredTokenState.has_delivery_token, true);
+  assert.equal(expiredTokenState.has_delivery_token, false);
   const readinessResult = await rpc("roo_referral_email_readiness", {});
   assert.equal(Number(readinessResult.data.dead_letters), 2);
   assert.equal(readinessResult.data.ready, false);

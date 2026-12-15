@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { after, before, beforeEach, test } from 'node:test';
 import { evaluate, parse } from 'groq-js';
@@ -95,20 +93,6 @@ const runGroqRecovery = async (docs, { dodoEnabled, now }) => {
   });
   return (await res.get()).map(d => d._id);
 };
-
-test('20261118000000 rollback and reapply cleanly reverses and restores migration', async () => {
-  await cleanFencedState();
-  const rbSql = fs.readFileSync(path.join(process.cwd(), 'supabase/rollbacks/20261118000000_harden_payment_recovery_and_hold_cleanup.sql'), 'utf8');
-  const upSql = fs.readFileSync(path.join(process.cwd(), 'supabase/migrations/20261118000000_harden_payment_recovery_and_hold_cleanup.sql'), 'utf8');
-  await fixture.database.apply('rollback-20261118', rbSql);
-  const [gone] = await fixture.database.sql`select to_regclass('commerce.reconcile_cleanup_runs') as t, to_regprocedure('commerce.payment_protects_expired_hold(text,jsonb)') as f`;
-  assert.equal(gone.t, null);
-  assert.equal(gone.f, null);
-  await fixture.database.apply('reapply-20261118', upSql);
-  const [back] = await fixture.database.sql`select to_regclass('commerce.reconcile_cleanup_runs') as t, to_regprocedure('commerce.payment_protects_expired_hold(text,jsonb)') as f`;
-  assert.ok(back.t);
-  assert.ok(back.f);
-});
 
 test('SQL-vs-GROQ mixed-due >50-row ID parity and Dodo-disabled processing+release overlap zero starvation', async () => {
   await cleanFencedState();

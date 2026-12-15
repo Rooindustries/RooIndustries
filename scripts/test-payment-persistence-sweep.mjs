@@ -10,7 +10,6 @@ import { fileURLToPath } from 'node:url';
 import { registerEnvScenarios } from './lib/payment-sweep-env-scenarios.mjs';
 import { registerBookingPaidScenarios } from './lib/payment-sweep-booking-paid-scenarios.mjs';
 import { registerAttributionScenarios } from './lib/payment-sweep-attribution-scenarios.mjs';
-import { psqlFile } from './lib/payment-sweep-ads-fixtures.mjs';
 
 const host=process.env.ROO_TEST_HOST||'127.0.0.1';
 const originalFetch=globalThis.fetch;
@@ -56,9 +55,6 @@ const artifact=path.resolve(process.env.ROO_PAYMENT_PERSISTENCE_ARTIFACT||'test-
 fs.mkdirSync(path.dirname(artifact),{recursive:true});
 const evidence={checkedAt:new Date().toISOString(),productionRequests:0,scenarios:[],standIns:[{boundary:'Provider HTTP',scope:'Synthetic PayPal/Razorpay/Dodo response shapes and held requests/disconnects through actual provider clients and Dodo SDK; no live API.'},{boundary:'Coupon dependency failure',scope:'The release case throws through an injected callback; release-stored reruns the boundary through the real coupon release module against a missing revision in PostgreSQL.'},{boundary:'Clock',scope:'For takeover cases Date.now advances91000ms inside this isolated process; stored90s lease timestamps and actual native projection remain real. PostgreSQL clock is not changed.'},{boundary:'Auth HTTP',scope:'Synthetic signed user response; actual installed SSR/AuthSDK selects submitted cookies and actual account/domain SQL evaluates identity. Hosted GoTrue excluded.'},{boundary:'Local infrastructure/grants',scope:'Shared fixture bootstrap auth/storage tables and expanded service_role grants. Actual repository account/commerce/migration SQL; hosted RLS and migration ledger excluded.'}],limits:['No Sanity query engine, hosted GoTrue/RLS, provider services, UI/browser, production Next server or full build.']};
 let fixture,server,origin,commerce,documents,flow,access,sql,providers,a1Ui;
-let recoveryDefinitionBeforeMigration;
-const recoveryMigration = '20261109000000_resume_exhausted_late_capture_watches.sql';
-const hardenRecoveryMigration = '20261118000000_harden_payment_recovery_and_hold_cleanup.sql';
 evidence.sourceEdition='current source';
 let razorpayRefunds=[];
 let dodoPayment,dodoRefund,paypalOrder,paypalCapture,razorpayPayment,verificationStatus,verificationDisconnect,providerHook;
@@ -258,17 +254,8 @@ try{
   }catch(error){if(!res.destroyed){res.writeHead(500,{'content-type':'application/json'});res.end(JSON.stringify({fixtureError:error.message}));}}});
   server.listen(0,host);await once(server,'listening');origin=`http://${host}:${server.address().port}`;
   const { createSweepPostgresFixture } = await import('./lib/sweep-postgres-fixture.mjs');
-  fixture = await createSweepPostgresFixture({ fullMigrationChain: fullChain,
-    excludedMigrations: fullChain ? [recoveryMigration, hardenRecoveryMigration] : [] });
+  fixture = await createSweepPostgresFixture({ fullMigrationChain: true });
   sql = fixture.sql;
-  if (fullChain) {
-    recoveryDefinitionBeforeMigration = (await sql`select pg_get_functiondef('public.roo_fetch_recovery_payment_documents(text,text[],text,text,text,timestamptz,integer,boolean)'::regprocedure) as value`)[0].value;
-    await fixture.apply(recoveryMigration);
-    await fixture.apply(hardenRecoveryMigration);
-    await new Promise(resolve => setTimeout(resolve, 200));
-  }
-  if (!fullChain) await fixture.apply('20261005000500_project_booking_payment_currency_subunits.sql');
-  if (!fullChain) await fixture.apply('20261013000000_skip_review_only_recovery_rows.sql');
   const providerOrigins=new Set(['https://api-m.sandbox.paypal.com','https://api.razorpay.com','https://test.dodopayments.com','https://api.resend.com']);
   globalThis.fetch=(input,init)=>{const url=new URL(typeof input==='string'||input instanceof URL?String(input):input.url);let target;
     if([fixture.origin,origin].includes(url.origin))target=url.href;else if(providerOrigins.has(url.origin))target=`${origin}${url.pathname}${url.search}`;else{blockedNetwork++;throw new Error(`Nonlocal destination blocked ${url.origin}`);}return originalFetch(target,{...init,redirect:'error',signal:init?.signal||AbortSignal.timeout(30000)});};
@@ -1592,8 +1579,6 @@ try{
     return { flag, unchanged: true };
   });
   if (fullChain) {
-    const definition = async () => (await sql`select pg_get_functiondef('public.roo_fetch_recovery_payment_documents(text,text[],text,text,text,timestamptz,integer,boolean)'::regprocedure) as value`)[0].value;
-    const helper = async () => (await sql`select to_regprocedure('commerce.exhausted_late_capture_watch_needs_resume(jsonb)') as helper`)[0].helper;
     const candidates = async () => {
       const { data, error } = await fixture.client.rpc('roo_fetch_recovery_payment_documents', {
         p_backend: 'supabase', p_statuses: ['started', 'captured_client', 'captured_webhook', 'finalizing', 'email_partial', 'needs_recovery'],
@@ -1603,127 +1588,45 @@ try{
       assert.equal(error, null);
       return data.map(item => item._id);
     };
-    await run('recovery-paypal-watch-migration-rollback', async () => {
-      const name = recoveryMigration;
-      const migrationSql = fs.readFileSync(path.join(process.cwd(), 'supabase/migrations', name), 'utf8');
-      const rollbackSql = fs.readFileSync(path.join(process.cwd(), 'supabase/rollbacks', name), 'utf8');
-      const hardenMigrationSql = fs.readFileSync(path.join(process.cwd(), 'supabase/migrations', hardenRecoveryMigration), 'utf8');
-      const hardenRollbackSql = fs.readFileSync(path.join(process.cwd(), 'supabase/rollbacks', hardenRecoveryMigration), 'utf8');
-      const baselineHash = crypto.createHash('sha256').update(recoveryDefinitionBeforeMigration).digest('hex');
-      await fixture.apply(hardenRecoveryMigration, hardenRollbackSql);
-      await new Promise(resolve => setTimeout(resolve, 200));
-      try {
-        await seed('paypal', 'abandoned', { record: { bookingId: '', providerPaymentId: '',
-          recoveryReason: 'paypal_lookup_failed_404', reconciliationRecoveryTerminal: true,
-          recoveryAttemptCount: 12, recoveryFailureCount: 12,
-          nextRecoveryAt: '9999-12-31T23:59:59.999Z',
-          lateCaptureWatchUntil: new Date(originalNow() + 3600000).toISOString() } });
-        for (let i = 0; i < 50; i++) await commerce.create({ _id: `paymentRecord.due-${i}`, _type: 'paymentRecord', provider: 'paypal', status: 'needs_recovery', backendOwner: 'supabase', cutoverGeneration: 0, providerOrderId: `due-order-${i}`, nextRecoveryAt: '' });
-        const full = await candidates();
-        assert.equal(full.length, 50);
-        assert.ok(!full.includes(recordId));
-        await commerce.delete('paymentRecord.due-49');
-        const spare = await candidates();
-        assert.equal(spare.length, 50);
-        assert.equal(spare.at(-1), recordId);
-        for (let i = 0; i < 49; i++) await commerce.delete(`paymentRecord.due-${i}`);
-        providerHook = async (request, req, res) => {
-          if (request.path !== '/v2/checkout/orders/order-fixture') return false;
-          res.writeHead(404, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ name: 'RESOURCE_NOT_FOUND' }));
-          return true;
-        };
-        const migratedDefinition = await definition();
-        await fixture.apply(name, migrationSql);
-        assert.equal(await definition(), migratedDefinition);
-        const { RESUMABLE_WATCH_REASONS, isExhaustedWatch } = await import('../src/server/api/payment/lateCaptureRecovery.js');
-        const base = await record();
-        for (const reason of RESUMABLE_WATCH_REASONS) {
-          const payload = { ...base, provider: reason.split('_')[0], recoveryReason: reason };
-          const [result] = await sql`select commerce.exhausted_late_capture_watch_needs_resume(${sql.json(payload)}) as value`;
-          assert.equal(result.value, true, reason);
-          assert.equal(isExhaustedWatch(payload), true, reason);
-        }
-        for (const change of [{ recoveryReason: 'paypal_status_VOIDED' }, { recoveryFailureCount: '12' }, { reconciliationRecoveryTerminal: 'true' }, { provider: 'free' }]) {
-          const payload = { ...base, ...change };
-          const [result] = await sql`select commerce.exhausted_late_capture_watch_needs_resume(${sql.json(payload)}) as value`;
-          assert.equal(result.value, false, JSON.stringify(change));
-          assert.equal(isExhaustedWatch(payload), false, JSON.stringify(change));
-        }
-        await fixture.apply(name, rollbackSql);
-        assert.equal(crypto.createHash('sha256').update(await definition()).digest('hex'), baselineHash);
-        assert.equal(await helper(), null);
-        await fixture.apply(name, migrationSql);
-        assert.equal(await definition(), migratedDefinition);
-        await fixture.apply(name, rollbackSql);
-        assert.equal(crypto.createHash('sha256').update(await definition()).digest('hex'), baselineHash);
-        await fixture.apply(hardenRecoveryMigration, hardenMigrationSql);
-        await new Promise(resolve => setTimeout(resolve, 200));
-        const before = await snapshot();
-        const rolledBack = await requestFlow('reconcile');
-        assert.equal(rolledBack.status, 200, JSON.stringify(rolledBack));
-        assert.equal(rolledBack.body.summary.reconcileRunCompleted, true);
-        assert.equal(rolledBack.body.summary.scanned, 0);
-        assert.deepEqual(await snapshot(), before);
-      } finally {
-        await fixture.apply(hardenRecoveryMigration, hardenRollbackSql);
-        await fixture.apply(name, migrationSql);
-        await fixture.apply(hardenRecoveryMigration, hardenMigrationSql);
-        await new Promise(resolve => setTimeout(resolve, 200));
-        assert.notEqual(await helper(), null);
+    await run('recovery-paypal-watch-candidate-selection', async () => {
+      await seed('paypal', 'abandoned', { record: { bookingId: '', providerPaymentId: '',
+        recoveryReason: 'paypal_lookup_failed_404', reconciliationRecoveryTerminal: true,
+        recoveryAttemptCount: 12, recoveryFailureCount: 12,
+        nextRecoveryAt: '9999-12-31T23:59:59.999Z',
+        lateCaptureWatchUntil: new Date(originalNow() + 3600000).toISOString() } });
+      for (let i = 0; i < 50; i++) await commerce.create({ _id: `paymentRecord.due-${i}`, _type: 'paymentRecord', provider: 'paypal', status: 'needs_recovery', backendOwner: 'supabase', cutoverGeneration: 0, providerOrderId: `due-order-${i}`, nextRecoveryAt: '' });
+      const full = await candidates();
+      assert.equal(full.length, 50);
+      assert.ok(!full.includes(recordId));
+      await commerce.delete('paymentRecord.due-49');
+      const spare = await candidates();
+      assert.equal(spare.length, 50);
+      assert.equal(spare.at(-1), recordId);
+      for (let i = 0; i < 49; i++) await commerce.delete(`paymentRecord.due-${i}`);
+      providerHook = async (request, req, res) => {
+        if (request.path !== '/v2/checkout/orders/order-fixture') return false;
+        res.writeHead(404, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ name: 'RESOURCE_NOT_FOUND' }));
+        return true;
+      };
+      const { RESUMABLE_WATCH_REASONS, isExhaustedWatch } = await import('../src/server/api/payment/lateCaptureRecovery.js');
+      const base = await record();
+      for (const reason of RESUMABLE_WATCH_REASONS) {
+        const payload = { ...base, provider: reason.split('_')[0], recoveryReason: reason };
+        const [result] = await sql`select commerce.exhausted_late_capture_watch_needs_resume(${sql.json(payload)}) as value`;
+        assert.equal(result.value, true, reason);
+        assert.equal(isExhaustedWatch(payload), true, reason);
+      }
+      for (const change of [{ recoveryReason: 'paypal_status_VOIDED' }, { recoveryFailureCount: '12' }, { reconciliationRecoveryTerminal: 'true' }, { provider: 'free' }]) {
+        const payload = { ...base, ...change };
+        const [result] = await sql`select commerce.exhausted_late_capture_watch_needs_resume(${sql.json(payload)}) as value`;
+        assert.equal(result.value, false, JSON.stringify(change));
+        assert.equal(isExhaustedWatch(payload), false, JSON.stringify(change));
       }
       const restored = await requestFlow('reconcile');
       assert.equal(restored.body.summary.scanned, 1);
       assert.equal((await record()).reconciliationRecoveryTerminal, false);
-      return { rollbackIgnoredExhaustedRecord: true, migrationResumedWatch: true };
-    });
-    await run('recovery-paypal-watch-sql-autocommit-runner', async () => {
-      const migration = path.join(process.cwd(), 'supabase/migrations', recoveryMigration);
-      const rollback = path.join(process.cwd(), 'supabase/rollbacks', recoveryMigration);
-      const migrationSql = fs.readFileSync(migration, 'utf8');
-      const rollbackSql = fs.readFileSync(rollback, 'utf8');
-      const hardenMigrationSql = fs.readFileSync(path.join(process.cwd(), 'supabase/migrations', hardenRecoveryMigration), 'utf8');
-      const hardenRollbackSql = fs.readFileSync(path.join(process.cwd(), 'supabase/rollbacks', hardenRecoveryMigration), 'utf8');
-      const baselineHash = crypto.createHash('sha256').update(recoveryDefinitionBeforeMigration).digest('hex');
-      await fixture.apply(hardenRecoveryMigration, hardenRollbackSql);
-      await new Promise(resolve => setTimeout(resolve, 200));
-      const migratedDefinition = await definition();
-      try {
-        const driftedMigration = migratedDefinition.replace('updated_at, legacy_sanity_id)', 'updated_at, legacy_sanity_id asc)');
-        assert.notEqual(driftedMigration, migratedDefinition);
-        await sql.unsafe(driftedMigration);
-        const rejectedRollback = psqlFile(fixture, rollback);
-        assert.match(rejectedRollback.stderr, /unexpected payment recovery candidate filter/);
-        assert.equal(await definition(), driftedMigration);
-        assert.notEqual(await helper(), null);
-        await candidates();
-        await sql.unsafe(migratedDefinition);
-        await fixture.apply(recoveryMigration, rollbackSql);
-        assert.equal(crypto.createHash('sha256').update(await definition()).digest('hex'), baselineHash);
-        const driftedBaseline = recoveryDefinitionBeforeMigration.replace('updated_at, legacy_sanity_id)', 'updated_at, legacy_sanity_id asc)');
-        assert.notEqual(driftedBaseline, recoveryDefinitionBeforeMigration);
-        await sql.unsafe(driftedBaseline);
-        const rejectedMigration = psqlFile(fixture, migration);
-        assert.match(rejectedMigration.stderr, /unexpected payment recovery candidate filter/);
-        assert.equal(await definition(), driftedBaseline);
-        assert.equal(await helper(), null);
-        await sql.unsafe(recoveryDefinitionBeforeMigration);
-        const applied = psqlFile(fixture, migration);
-        assert.doesNotMatch(applied.stderr, /ERROR/);
-        assert.equal(await definition(), migratedDefinition);
-        assert.notEqual(await helper(), null);
-        const reverted = psqlFile(fixture, rollback);
-        assert.doesNotMatch(reverted.stderr, /ERROR/);
-        assert.equal(crypto.createHash('sha256').update(await definition()).digest('hex'), baselineHash);
-        assert.equal(await helper(), null);
-      } finally {
-        await sql.unsafe(recoveryDefinitionBeforeMigration);
-        if (await helper()) await sql.unsafe('drop function commerce.exhausted_late_capture_watch_needs_resume(jsonb)');
-        await fixture.apply(recoveryMigration, migrationSql);
-        await fixture.apply(hardenRecoveryMigration, hardenMigrationSql);
-        await new Promise(resolve => setTimeout(resolve, 200));
-      }
-      return { atomicOnError: true };
+      return { exhaustedWatchResumed: true };
     });
   }
   for (const source of ['reconcile', 'webhook']) await run(`recovery-paypal-late-${source}-after-404`, async () => {
@@ -2186,9 +2089,6 @@ try{
   });
   await run('unlink-projected-provider',async()=>{
     const userId='11111111-1111-4111-8111-111111111111',email='fixture@example.invalid';
-    const {functionDefinition}=await import('./lib/sweep-postgres-fixture.mjs');const domain='20260726051500_scope_identity_links_by_domain.sql';
-    await fixture.apply(domain,fs.readFileSync(path.join(process.cwd(),'supabase/migrations',domain),'utf8').split('-- Domain-scoped reconciliation.')[0],'actual current domain identity DDL/indexes/helper prefix');
-    const retired='20260914010000_preserve_retired_tourney_identity_domains.sql';await fixture.apply(retired,functionDefinition(retired,'accounts.principal_domain'),'current actual domain helper; unrelated retired-account saga excluded');
     await sql`insert into auth.users(id,email,email_confirmed_at) values(${userId}::uuid,${email},now())`;
     await sql`insert into public.profiles(user_id,primary_email,display_name,status,legacy_sanity_id) values(${userId}::uuid,${email},'Fixture','active','referral.fixture')`;
     await sql`insert into accounts.creator_profiles(user_id,referral_code,legacy_sanity_id,active) values(${userId}::uuid,'fixture','referral.fixture',true)`;
@@ -2870,7 +2770,7 @@ try{
     await register(ctx);
   assert.ok(evidence.scenarios.length,'Unknown named scenario');if(only)assert.equal(evidence.scenarios.length,new Set(only).size,'Unknown selected payment scenario');assert.equal(blockedNetwork,0);
   evidence.modules=Object.fromEntries(['@supabase/supabase-js','@supabase/ssr','postgres','dodopayments'].map(name=>[name,JSON.parse(fs.readFileSync(path.join(process.cwd(),'node_modules',name,'package.json'),'utf8')).version]));
-  evidence.sourceHashes=Object.fromEntries(['src/server/api/payment/flow.js','src/server/api/payment/providerClients.js','src/server/api/payment/dodoProvider.js','src/server/api/ref/createBooking.js','src/server/api/ref/bookingCommit.js','src/server/api/payment/reconcile.js','src/server/api/ref/bookingEmails.js','src/components/Payment.jsx','src/server/api/ref/bookingRefunds.js','scripts/test-payment-persistence-sweep.mjs','scripts/lib/sweep-postgres-fixture.mjs','supabase/migrations/20261005000500_project_booking_payment_currency_subunits.sql'].map(name=>[name,crypto.createHash('sha256').update(sourceText(name)).digest('hex')]));
+  evidence.sourceHashes=Object.fromEntries(['src/server/api/payment/flow.js','src/server/api/payment/providerClients.js','src/server/api/payment/dodoProvider.js','src/server/api/ref/createBooking.js','src/server/api/ref/bookingCommit.js','src/server/api/payment/reconcile.js','src/server/api/ref/bookingEmails.js','src/components/Payment.jsx','src/server/api/ref/bookingRefunds.js','scripts/test-payment-persistence-sweep.mjs','scripts/lib/sweep-postgres-fixture.mjs','supabase/migrations/20261128000000_expose_migration_history_to_service_role.sql'].map(name=>[name,crypto.createHash('sha256').update(sourceText(name)).digest('hex')]));
   evidence.ok=evidence.scenarios.every(s=>s.passed);
 }catch(error){evidence.ok=false;evidence.failure={message:error.message,stack:error.stack};}
 finally{

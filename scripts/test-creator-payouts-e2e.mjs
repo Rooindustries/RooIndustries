@@ -50,21 +50,6 @@ const baselineSources = baseline
       ])
     )
   : {};
-const migrationPath =
-  'supabase/migrations/20261023090000_preserve_frozen_creator_commissions.sql';
-let baselineMigration;
-if (baseline) {
-  try {
-    baselineMigration = execFileSync(
-      'git',
-      ['show', `${baseline}:${migrationPath}`],
-      {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}
-    );
-  } catch (error) {
-    if (!/does not exist|exists on disk, but not in/.test(String(error.stderr)))
-      throw error;
-  }
-}
 for (const key of Object.keys(process.env)) {
   if (
     /^(SANITY|SUPABASE|PAYPAL|RAZORPAY|DODO|REACT_APP_|NEXT_PUBLIC_|ALLOW_LIVE_|RESEND|BOOKING_EMAIL|FROM_EMAIL|OWNER_EMAIL|DATA_|COMMERCE_|VERCEL_ENV|REF_SESSION|CRON_|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|http_proxy|https_proxy|all_proxy)/.test(
@@ -159,17 +144,12 @@ evidence.source = {
 if (!baseline)
   for (const file of [
     'src/server/referrals/commissionMoney.js',
-    'supabase/migrations/20261023090000_preserve_frozen_creator_commissions.sql',
+    'supabase/migrations/20261128000000_expose_migration_history_to_service_role.sql',
   ])
     evidence.source.files[file] = crypto
       .createHash('sha256')
       .update(fs.readFileSync(file))
       .digest('hex');
-if (baselineMigration)
-  evidence.source.files[migrationPath] = crypto
-    .createHash('sha256')
-    .update(baselineMigration)
-    .digest('hex');
 let fixture, server, origin, commerce, documents, sql, earnings;
 let current,
   sequence = 0,
@@ -508,79 +488,8 @@ try {
   const {createSweepPostgresFixture} = await import(
     './lib/sweep-postgres-fixture.mjs'
   );
-  fixture = await createSweepPostgresFixture({
-    fullMigrationChain: true,
-    excludedMigrations: baseline
-      ? ['20261023090000_preserve_frozen_creator_commissions.sql']
-      : [],
-  });
+  fixture = await createSweepPostgresFixture({ fullMigrationChain: true });
   sql = fixture.sql;
-  const applyCommissionMigration = async ({traceProjections = false} = {}) => {
-    const connection = await sql.reserve();
-    const definitions = [];
-    try {
-      let writerDefinition;
-      if (traceProjections) {
-        await connection`create temporary table payout_projection_calls (kind text, ids text[])`;
-        for (const [signature, kind, ids] of [
-          [
-            'migration.project_commerce_document_ids(text[])',
-            'targeted',
-            'p_document_ids',
-          ],
-          [
-            'public.roo_project_operational_shadow()',
-            'full_project',
-            'null::text[]',
-          ],
-          [
-            'public.roo_refresh_operational_shadow()',
-            'full_refresh',
-            'null::text[]',
-          ],
-        ]) {
-          const [{definition}] =
-            await connection`select pg_get_functiondef(${signature}::regprocedure) as definition`;
-          definitions.push({signature, definition});
-          const traced = definition.replace(
-            /\nbegin\n/i,
-            `\nbegin\n  insert into pg_temp.payout_projection_calls values ('${kind}', ${ids});\n`
-          );
-          assert.notEqual(traced, definition, signature);
-          await connection.unsafe(traced);
-        }
-        const [writer] =
-          await connection`select pg_get_functiondef('migration.roo_apply_commerce_document_mutations_unbounded(text,jsonb,integer)'::regprocedure) as definition`;
-        writerDefinition = writer.definition;
-      }
-      await connection.unsafe(
-        baselineMigration || fs.readFileSync(migrationPath, 'utf8')
-      );
-      return traceProjections
-        ? {
-            calls:
-              await connection`select kind, ids from pg_temp.payout_projection_calls`,
-            definitions,
-            writerDefinition,
-          }
-        : null;
-    } catch (error) {
-      await connection.unsafe('rollback');
-      throw error;
-    } finally {
-      try {
-        for (const {definition} of definitions.reverse()) {
-          await connection.unsafe(definition);
-        }
-        if (traceProjections) {
-          await connection`drop table if exists pg_temp.payout_projection_calls`;
-        }
-      } finally {
-        connection.release();
-      }
-    }
-  };
-  if (baselineMigration) await applyCommissionMigration();
   Object.assign(process.env, {
     SUPABASE_URL: fixture.origin,
     SUPABASE_SERVICE_ROLE_KEY: fixture.token,
@@ -2680,18 +2589,6 @@ try {
     });
 
   await run('R1-migration-preserves-settled-source-and-cron', async () => {
-    const {functionDefinition} = await import(
-      './lib/sweep-postgres-fixture.mjs'
-    );
-    await sql.unsafe(
-      functionDefinition(
-        '20260712092342_close_supabase_port_and_unified_auth.sql',
-        'public.roo_referral_earnings_summary'
-      ).replace(
-        "and (booking.booking_payload->>'commissionAmount')::numeric <> 0",
-        "and ((booking.booking_payload->>'commissionAmount')::numeric <> 0 or booking.booking_payload ? 'dodoOriginalCommissionAmount')"
-      )
-    );
     const cohorts = [];
     for (const settled of [true, false]) {
       const first = await seed('dodo', {amount: 12.51, rate: 0.04});
@@ -2745,12 +2642,10 @@ try {
       await sql`select legacy_sanity_id, source_revision, source_hash, payload from migration.source_documents where legacy_sanity_id=any(${historicalIds}) order by legacy_sanity_id`;
     const versionsBefore =
       await sql`select legacy_sanity_id, payload->>'commissionCalculationVersion' as version from migration.source_documents where document_type='booking' and not tombstoned order by legacy_sanity_id`;
-    const projection = await applyCommissionMigration({traceProjections: true});
+    await cron();
     const versionsAfter =
       await sql`select legacy_sanity_id, payload->>'commissionCalculationVersion' as version from migration.source_documents where document_type='booking' and not tombstoned order by legacy_sanity_id`;
     assert.deepEqual(versionsAfter, versionsBefore);
-    assert.equal(projection.calls.length, 0);
-    await cron();
     const after =
       await sql`select legacy_sanity_id, source_revision, source_hash, payload from migration.source_documents where legacy_sanity_id=any(${historicalIds}) order by legacy_sanity_id`;
     assert.deepEqual(after, before);
@@ -2780,7 +2675,7 @@ try {
     }
     await summary(settled.first.creator, 0.01);
     current = cohorts[1].first;
-    return {before, after, paidCreator, unpaidCreator, newBookings, projection};
+    return {before, after, paidCreator, unpaidCreator, newBookings};
   });
 
   await run('review-r2-unpaid-historical-balance', async () => {
@@ -2798,18 +2693,6 @@ try {
         referralCode: first.key,
       })
       .commit();
-    const {functionDefinition} = await import(
-      './lib/sweep-postgres-fixture.mjs'
-    );
-    await sql.unsafe(
-      functionDefinition(
-        '20260712092342_close_supabase_port_and_unified_auth.sql',
-        'public.roo_referral_earnings_summary'
-      ).replace(
-        "and (booking.booking_payload->>'commissionAmount')::numeric <> 0",
-        "and ((booking.booking_payload->>'commissionAmount')::numeric <> 0 or booking.booking_payload ? 'dodoOriginalCommissionAmount')"
-      )
-    );
     const cron = async () => {
       const response = await fetch(`${origin}/api/ref/cronSyncAll`, {
         headers: {authorization: 'Bearer fixture'},
@@ -2827,7 +2710,6 @@ try {
     assert.equal(before.owedTotal, 0.01);
     const beforeEarnings = await summary(first.creator, 0.01);
     const beforeBookings = await bookings();
-    await applyCommissionMigration();
     const postSync = await cron();
     const after = await documents.getDocument(first.creator._id);
     const afterBookings = await bookings();
@@ -2902,9 +2784,6 @@ try {
   });
 
   await run('empty-code-forward-only-history', async () => {
-    const {functionDefinition} = await import(
-      './lib/sweep-postgres-fixture.mjs'
-    );
     const historical = [await seed('dodo'), await seed('dodo')];
     const creatorId = historical[0].creator._id;
     for (const state of historical) {
@@ -2928,12 +2807,6 @@ try {
         ],
       })
       .commit();
-    await sql.unsafe(
-      functionDefinition(
-        '20260712092342_close_supabase_port_and_unified_auth.sql',
-        'public.roo_referral_earnings_summary'
-      )
-    );
     const cron = async () => {
       const response = await fetch(`${origin}/api/ref/cronSyncAll`, {
         headers: {authorization: 'Bearer fixture'},
@@ -2994,8 +2867,6 @@ try {
     assert.equal(recovered.referral._ref, recovery.creator._id);
     assert.equal(recovered.commissionAmount, 5.5);
     newBookings.push(recovered);
-    const projection = await applyCommissionMigration({traceProjections: true});
-    assert.equal(projection.calls.length, 0);
     const summaries = [];
     for (const code of ['', null, undefined]) {
       const args = {referralId: creatorId, referralCode: code};
@@ -3066,7 +2937,6 @@ try {
       newBookings,
       preSync,
       postSync,
-      projection,
       summaries,
       rebuilt,
       idControl,

@@ -111,7 +111,6 @@ export async function start({ storageSource = path.join(os.tmpdir(), 'roo-storag
     cleanup.databaseScratch = database.scratch;
     cleanup.postgrestPid = database.postgrestPid;
     restoreGuard = installNetworkGuard([supabaseUrl, storageUrl, database.postgrestUrl, database.origin, ...additionalOrigins]);
-    if (!fullMigrationChain) await database.apply('20260710214023_support_private_file_assets.sql');
     if (afterMigrations) await afterMigrations(database);
     const storageMigrations = await database.sql`select id,name,hash from storage.migrations order by id`;
     assert.equal(storageMigrations.at(-1).id, 73, 'Pinned official Storage schema is incomplete');

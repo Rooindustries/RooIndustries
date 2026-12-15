@@ -81,8 +81,7 @@ try {
     where ns.nspname not in ('pg_catalog','information_schema')
       and p.prosrc ~* $re$errcode\s*(:=|=)\s*(?:\(\s*)*'(40001|40P01|serialization_failure|deadlock_detected)'|raise\s+(?:(?:exception|warning|notice|info|log|debug)\s+)?sqlstate\s+'40[a-z0-9]{3}'|raise\s+(?:(?:exception|warning|notice|info|log|debug)\s+)?(serialization_failure|deadlock_detected)\M|errcode\s*(:=|=)\s*(?:\(\s*)*[a-z_]$re$
     order by 1`);
-  const covered = new Set([...scenarios.map((scenario) => scenario.fn),
-    'migration.block_legacy_discord_reauth', 'migration.finalize_inactive_noop_discord_assignments']);
+  const covered = new Set(scenarios.map((scenario) => scenario.fn));
   const missing = census.filter(({ name }) => !covered.has(name));
   let wrong = missing.length;
   const counts = { hang: 0, rerun: 0, conflict: 0 };

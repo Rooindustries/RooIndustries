@@ -1,19 +1,7 @@
 import assert from "node:assert/strict";
-import {
-  captureConsole, fixtureMail, psqlFile, readRollback, sqlFilePath, withEnv,
-} from "./payment-sweep-ads-fixtures.mjs";
+import { captureConsole, fixtureMail, withEnv } from "./payment-sweep-ads-fixtures.mjs";
 
-const uniqueMigration = "20261114000000_require_one_booking_per_payment_record.sql";
-const eventsMigration = "20261114001000_record_booking_paid_events.sql";
-const contactMigration = "20261114003000_record_contact_messages.sql";
 const recordId = "paymentRecord.fixture";
-const bookingId = "booking.fixture";
-const missingFunctionCode = "PGRST202";
-const contactFields = {
-  name: "Fixture Person",
-  email: "person@fixture.invalid",
-  message: "Synthetic contact message before its store exists.",
-};
 
 const withMail = (fn) => () => withEnv(fixtureMail, fn);
 
@@ -45,30 +33,8 @@ export const registerBookingPaidScenarios = async (ctx) => {
       assert.equal((await fixture.client.rpc(rpc)).error, null);
     }
   };
-  const tableExists = async (name) => (await sql`select to_regclass(${name}) is not null as present`)[0].present;
-  const indexExists = (name) => tableExists(`commerce.${name}`);
-  const eventsTableExists = () => tableExists("ops.booking_paid_events");
-  const rpcMissing = async (name, args) => (await fixture.client.rpc(name, args)).error?.code === missingFunctionCode;
-  const awaitSchemaCache = async (missing) => {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      const states = await Promise.all([
-        rpcMissing("roo_claim_booking_paid_events", { p_limit: 1 }),
-        rpcMissing("roo_claim_contact_retries", { p_limit: 1 }),
-      ]);
-      if (states.every((state) => state === missing)) return;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    throw new Error(`PostgREST schema cache did not ${missing ? "drop" : "load"} the ads functions`);
-  };
-  const postContactMessage = async () => {
-    const { POST } = await import("../../app/api/contact/route.js");
-    const response = await POST(new Request(`${origin}/api/contact`, {
-      method: "POST",
-      headers: { "content-type": "application/json", origin },
-      body: JSON.stringify(contactFields),
-    }));
-    return { status: response.status, body: await response.json() };
-  };
+  const indexExists = async (name) =>
+    (await sql`select to_regclass(${`commerce.${name}`}) is not null as present`)[0].present;
 
   const assertOneEvent = async (paymentRecordId, receipt) => {
     const rows = (await events()).filter((event) => event.payment_record_ref === paymentRecordId);
@@ -353,150 +319,26 @@ export const registerBookingPaidScenarios = async (ctx) => {
     return { lostSummary: lost.result.body.summary.bookingPaidEvents, claimed, reported, relogged: logged[0] };
   }));
 
-  await run("ads-booking-paid-baseline", withMail(async () => {
-    await clearEvents();
-    await sql.unsafe(readRollback(eventsMigration));
-    try {
-      await seed("paypal", "booked", { booking: { paymentRecordId: recordId, paymentProvider: "paypal" } });
-      await commerce.create({
-        _id: "booking.ads-free", _type: "booking", backendOwner: "supabase", cutoverGeneration: 0,
-        status: "captured", netAmount: 0, packageTitle: "Vertex Essentials", paymentProvider: "free",
-        paymentRecordId: "paymentRecord.ads-free",
-      });
-    } finally {
-      if (!(await eventsTableExists())) await fixture.apply(eventsMigration);
-    }
-    const baseline = await events();
-    assert.equal(baseline.length, 1, JSON.stringify(baseline));
-    assert.equal(baseline[0].status, "baseline");
-    assert.equal(baseline[0].payment_record_ref, recordId);
-    assert.equal(baseline[0].event_id, bookingEventId(recordId));
-    assert.equal(baseline[0].reported_at, null);
-    await rebuildShadow();
-    await sql`delete from commerce.bookings where legacy_sanity_id = ${bookingId}`;
-    await sql`select migration.project_commerce_document_ids(${[bookingId]}::text[])`;
-    assert.equal((await sql`select count(*)::int as count from commerce.bookings
-      where legacy_sanity_id = ${bookingId}`)[0].count, 1);
-    await commerce.patch(bookingId).set({ adminNotes: "Moved to the afternoon" }).commit();
-    assert.equal((await sql`select * from public.roo_claim_booking_paid_events(50)`).length, 0);
-    assert.deepEqual(await events(), baseline);
-    return { baseline: baseline[0], reprojectedWithoutNewEvent: true };
-  }));
-
   await run("ads-unique-payment-record-guard", withMail(async () => {
     await clearEvents();
-    await sql.unsafe(readRollback(uniqueMigration));
-    let rejection;
-    try {
-      await seed("paypal", "booked");
-      const [payment] = await sql`select id from commerce.payment_records where legacy_sanity_id = ${recordId}`;
-      await sql`update commerce.bookings set payment_record_id = ${payment.id} where legacy_sanity_id = ${bookingId}`;
-      await sql`insert into commerce.bookings (id, legacy_sanity_id, status, package_title, payment_record_id)
-        values (migration.document_uuid('booking', 'booking.ads-duplicate'), 'booking.ads-duplicate',
-          'captured', 'Vertex Essentials', ${payment.id})`;
-      await assert.rejects(fixture.apply(uniqueMigration), (error) => {
-        rejection = error.message;
-        return error.message.includes(`duplicate bookings share a payment record: ${payment.id} `) &&
-          error.message.includes("booking.ads-duplicate") && error.message.includes(bookingId);
-      });
-      assert.equal(await indexExists("bookings_payment_record_id_idx"), true);
-      assert.equal(await indexExists("bookings_payment_record_id_key"), false);
-      const autocommit = psqlFile(fixture, sqlFilePath("migrations", uniqueMigration));
-      assert.match(autocommit.stderr, /duplicate bookings share a payment record/);
-      assert.equal(await indexExists("bookings_payment_record_id_idx"), true);
-      assert.equal(await indexExists("bookings_payment_record_id_key"), false);
-    } finally {
-      await sql`delete from commerce.bookings where legacy_sanity_id = 'booking.ads-duplicate'`;
-      if (!(await indexExists("bookings_payment_record_id_key"))) await fixture.apply(uniqueMigration);
-    }
+    const seeded = await seed("paypal", "booked");
+    await commerce.patch(seeded.bookingId).set({
+      paymentRecordId: recordId,
+      paymentProvider: "paypal",
+    }).commit();
     assert.equal(await indexExists("bookings_payment_record_id_idx"), false);
     const [index] = await sql`select indisunique, pg_get_expr(indpred, indrelid) as predicate from pg_index
       where indexrelid = 'commerce.bookings_payment_record_id_key'::regclass`;
     assert.equal(index.indisunique, true);
     assert.equal(index.predicate, "(payment_record_id IS NOT NULL)");
     const [payment] = await sql`select id from commerce.payment_records where legacy_sanity_id = ${recordId}`;
+    const [booking] = await sql`select payment_record_id from commerce.bookings
+      where legacy_sanity_id = ${seeded.bookingId}`;
+    assert.equal(booking.payment_record_id, payment.id);
     await assert.rejects(sql`insert into commerce.bookings
       (id, legacy_sanity_id, status, package_title, payment_record_id)
       values (gen_random_uuid(), 'booking.ads-second', 'captured', 'Vertex Essentials', ${payment.id})`,
     (error) => error.code === "23505" && error.constraint_name === "bookings_payment_record_id_key");
-    return { rejection, uniqueIndex: index };
-  }));
-  await run("ads-rollbacks-refuse-unreported-rows", withMail(async () => {
-    await clearEvents();
-    const checkout = await a1Start("paypal");
-    assert.equal((await a1Hook("paypal")).status, 200);
-    await finalize(checkout);
-    assert.equal((await assertOneEvent(checkout.id)).status, "pending");
-    const [message] = await sql`select public.roo_record_contact_message(${contactFields.name},
-      ${contactFields.email}, ${contactFields.message}, null, 'pending') as id`;
-    const schema = async () => (await sql`select
-      to_regclass('ops.booking_paid_events') is not null as events,
-      to_regclass('ops.contact_messages') is not null as contact,
-      to_regprocedure('public.roo_claim_booking_paid_events(integer)') is not null as claim_events,
-      to_regprocedure('public.roo_claim_contact_retries(integer)') is not null as claim_contact,
-      exists (select 1 from pg_trigger where tgname = 'commerce_bookings_record_booking_paid_event')
-        as event_trigger`)[0];
-    const before = await schema();
-    assert.ok(Object.values(before).every(Boolean), JSON.stringify(before));
-    let refused;
-    try {
-      refused = {
-        events: psqlFile(fixture, sqlFilePath("rollbacks", eventsMigration)).stderr,
-        contact: psqlFile(fixture, sqlFilePath("rollbacks", contactMigration)).stderr,
-      };
-      assert.match(refused.events, /paid booking events were never reported: 1/);
-      assert.match(refused.contact, /contact messages were never delivered: \d+/);
-      assert.deepEqual(await schema(), before);
-      assert.deepEqual((await events()).map(({ status }) => status), ["pending"]);
-      const [kept] = await sql`select status from ops.contact_messages where id = ${message.id}`;
-      assert.equal(kept?.status, "pending");
-    } finally {
-      await sql`delete from ops.contact_messages where id = ${message.id}`;
-      await clearEvents();
-    }
-    return { refused, schema: before };
-  }));
-  await run("ads-cron-duties-before-migrations", withMail(async () => {
-    await clearEvents();
-    await sql.unsafe(readRollback(contactMigration));
-    await sql.unsafe(readRollback(eventsMigration));
-    let outcome;
-    try {
-      await awaitSchemaCache(true);
-      outcome = await captureConsole("error", async () => ({
-        contact: await postContactMessage(),
-        cron: await reconcileRoute(),
-      }));
-    } finally {
-      if (!(await eventsTableExists())) await fixture.apply(eventsMigration);
-      if (!(await tableExists("ops.contact_messages"))) await fixture.apply(contactMigration);
-      await awaitSchemaCache(false);
-    }
-    const { result: { contact, cron }, lines } = outcome;
-    assert.equal(contact.status, 503, JSON.stringify(contact));
-    assert.equal(contact.body.ok, false, JSON.stringify(contact));
-    const recordFailure = lines.find((line) => line.startsWith("contact_message_record_failed"));
-    assert.ok(recordFailure?.includes(missingFunctionCode), JSON.stringify(lines));
-    assert.equal(cron.status, 200, JSON.stringify(cron.body));
-    const { summary } = cron.body;
-    for (const duty of ["bookingPaidEvents", "contactMessages"]) {
-      assert.deepEqual(summary[duty], { pending: true, errorCode: missingFunctionCode }, JSON.stringify(summary));
-      assert.ok(lines.some((line) => line.startsWith(`${duty} reconciliation failed`)), JSON.stringify(lines));
-    }
-    const independentDuties = [
-      "rateLimitBucketsCleaned", "emailOnlyRecovery", "typedGapSnapshot", "reconciliationCheckpoint",
-    ];
-    for (const duty of independentDuties) {
-      assert.ok(Object.hasOwn(summary, duty), `Independent duty missing: ${duty}`);
-      assert.notEqual(summary[duty]?.pending, true, JSON.stringify(summary));
-    }
-    for (const value of Object.values(contactFields)) {
-      assert.ok(lines.every((line) => !line.includes(value)), JSON.stringify(lines));
-    }
-    const restored = await reconcileRoute();
-    assert.deepEqual(restored.body.summary.bookingPaidEvents, { reported: 0 });
-    assert.deepEqual(restored.body.summary.contactMessages, { claimed: 0, sent: 0, failed: 0 });
-    return { contactStatus: contact.status, failedDuties: { bookingPaidEvents: summary.bookingPaidEvents,
-      contactMessages: summary.contactMessages }, restored: restored.body.summary.contactMessages };
+    return { uniqueIndex: index };
   }));
 };

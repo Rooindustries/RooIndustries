@@ -3,8 +3,13 @@ import path from "node:path";
 import {
   hasBoundedMigrationPrefix,
   hasBrowserDataGrant,
+  hasBrowserGrantRecipient,
   hasServiceRoleOnlyGrant,
 } from "../../scripts/lib/migration-sql-contracts.mjs";
+
+const baselineMigrationPath = path.resolve(
+  "supabase/migrations/20261128000000_expose_migration_history_to_service_role.sql"
+);
 
 describe("migration SQL release contracts", () => {
   test("requires timeout statements before every other statement", () => {
@@ -16,12 +21,30 @@ describe("migration SQL release contracts", () => {
     )).toBe(false);
   });
 
-  test("detects browser roles anywhere in a data grant recipient list", () => {
+  test("detects browser roles and PUBLIC anywhere in a grant recipient list", () => {
     expect(hasBrowserDataGrant(
       "grant select on accounts.private_rows to service_role, authenticated;"
     )).toBe(true);
     expect(hasBrowserDataGrant(
+      "grant select on accounts.private_rows to service_role, PUBLIC;"
+    )).toBe(true);
+    expect(hasBrowserDataGrant(
+      "grant select on accounts.private_rows to anon with grant option;"
+    )).toBe(true);
+    expect(hasBrowserDataGrant(
       "grant execute on function public.private_rpc() to authenticated;"
+    )).toBe(false);
+    expect(hasBrowserGrantRecipient(
+      "GRANT EXECUTE ON FUNCTION public.private_rpc() TO service_role, PUBLIC;"
+    )).toBe(true);
+    expect(hasBrowserGrantRecipient(
+      "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO PUBLIC;"
+    )).toBe(true);
+    expect(hasBrowserGrantRecipient(
+      "GRANT EXECUTE ON FUNCTION public.private_rpc() TO anon WITH GRANT OPTION;"
+    )).toBe(true);
+    expect(hasBrowserGrantRecipient(
+      "GRANT EXECUTE ON FUNCTION public.private_rpc() TO service_role;"
     )).toBe(false);
   });
 
@@ -43,18 +66,7 @@ describe("migration SQL release contracts", () => {
   });
 
   test("expires Supabase holds through the fenced canonical mutation pipeline", () => {
-    const migration = fs.readFileSync(
-      path.resolve(
-        "supabase/migrations/20260716025151_expire_supabase_owned_holds_canonically.sql"
-      ),
-      "utf8"
-    );
-    const canonicalMutation = fs.readFileSync(
-      path.resolve(
-        "supabase/migrations/20260712031331_harden_commerce_integrity_and_recovery.sql"
-      ),
-      "utf8"
-    );
+    const migration = fs.readFileSync(baselineMigrationPath, "utf8");
 
     for (const required of [
       "migration.assert_commerce_write_fence(p_cutover_generation)",
@@ -62,27 +74,16 @@ describe("migration SQL release contracts", () => {
       "public.roo_apply_commerce_document_mutations(",
       "'phase', 'expired'",
       "'holdNonce', gen_random_uuid()::text",
-      "from public, anon, authenticated, service_role",
-      "to service_role",
-    ]) {
-      expect(migration).toContain(required);
-    }
-    for (const required of [
       "migration.project_commerce_document_ids(v_changed_ids)",
       "migration.cleanup_commerce_document_ids(v_changed_ids)",
-      "insert into migration.commerce_mirror_outbox",
+      "TO service_role;",
     ]) {
-      expect(canonicalMutation).toContain(required);
+      expect(migration).toContain(required);
     }
   });
 
   test("serializes holds and bookings through authoritative slot claims", () => {
-    const migration = fs.readFileSync(
-      path.resolve(
-        "supabase/migrations/20260718010000_serialize_commerce_slot_claims.sql"
-      ),
-      "utf8"
-    );
+    const migration = fs.readFileSync(baselineMigrationPath, "utf8");
 
     for (const required of [
       "project_commerce_document_ids_unserialized",
@@ -90,7 +91,7 @@ describe("migration SQL release contracts", () => {
       "pg_catalog.pg_advisory_xact_lock",
       "v_booking_count + v_hold_count > 1",
       "payment start requires an owned slot claim",
-      "deferrable initially deferred",
+      "DEFERRABLE INITIALLY DEFERRED",
       "commerce.slot_holds",
       "commerce.booking_slots",
       "commerce.slot_claims",
@@ -100,12 +101,7 @@ describe("migration SQL release contracts", () => {
   });
 
   test("bounds commerce mutations before the original RPC acquires locks", () => {
-    const migration = fs.readFileSync(
-      path.resolve(
-        "supabase/migrations/20260718011000_bound_commerce_mutations.sql"
-      ),
-      "utf8"
-    );
+    const migration = fs.readFileSync(baselineMigrationPath, "utf8");
 
     for (const required of [
       "jsonb_array_length(p_mutations) > 100",
@@ -121,12 +117,7 @@ describe("migration SQL release contracts", () => {
   });
 
   test("requires active licensing principals and revokes inactive sessions", () => {
-    const migration = fs.readFileSync(
-      path.resolve(
-        "supabase/migrations/20260718012000_require_active_licensing_principals.sql"
-      ),
-      "utf8"
-    );
+    const migration = fs.readFileSync(baselineMigrationPath, "utf8");
 
     for (const required of [
       "accounts.require_active_principal_for_user",
@@ -142,43 +133,6 @@ describe("migration SQL release contracts", () => {
     ]) {
       expect(migration).toContain(required);
     }
-  });
-
-  test("migrates only the current five-route Tourney acceptance contract", () => {
-    const migration = fs.readFileSync(
-      path.resolve(
-        "supabase/migrations/20260718013000_refresh_tourney_shadow_acceptance.sql"
-      ),
-      "utf8"
-    );
-
-    for (const route of [
-      "public_roster",
-      "public_bracket",
-      "admin_players",
-      "appeals",
-      "payouts",
-    ]) {
-      expect(migration).toContain(`'${route}'`);
-    }
-    expect(migration).toContain("coalesce(summary.samples, 0) < 30");
-    expect(migration).toContain("coalesce(summary.mismatches, 0) > 0");
-    expect(migration).toContain("baseline.primary_p95_ms * 1.2");
-    expect(migration).toContain(
-      "metadata.clock_last_reset_reason = 'shadow_acceptance_gate_failed'"
-    );
-  });
-
-  test("allows anonymous feedback jobs in the Tourney email ledger", () => {
-    const migration = fs.readFileSync(
-      path.resolve(
-        "supabase/migrations/20260817080000_allow_tourney_feedback_email_dispatch.sql"
-      ),
-      "utf8"
-    );
-
     expect(hasBoundedMigrationPrefix(migration)).toBe(true);
-    expect(migration).toContain("email_dispatches_dispatch_kind_check");
-    expect(migration).toContain("'feedback'");
   });
 });

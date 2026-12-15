@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { createBookingContactFixture } from './fixtures/booking-contact.mjs';
 
@@ -98,41 +96,6 @@ const assertBookedOnHeldSlot = async ({ payload, record }) => {
   return booking;
 };
 
-const holdMigration = '20261102000000_keep_payment_holds_until_resolved.sql';
-const shadowMigration = '20261111000000_keep_payment_hold_claims_in_shadow_refresh.sql';
-const hardenMigration = '20261118000000_harden_payment_recovery_and_hold_cleanup.sql';
-const migrationText = name => fs.readFileSync(path.join(process.cwd(), 'supabase/migrations', name), 'utf8');
-const rollbackText = () =>
-  `${fs.readFileSync(path.join(process.cwd(), 'supabase/rollbacks', hardenMigration), 'utf8')}\n${fs.readFileSync(path.join(process.cwd(), 'supabase/rollbacks', shadowMigration), 'utf8')}`;
-const originalDefinitions = {
-  'migration.reconcile_slot_claims_for_times': 'b7c6c85622ee8eabfff784c8e4805b88',
-  'migration.assert_slot_claim_integrity': 'd3bc74fa923444bbfda133ad0bcd32e0',
-  'public.roo_fetch_commerce_availability': '1abf74171cbffe29e8a81aec8b8da5cb',
-  'public.roo_cleanup_expired_supabase_holds': '1efbfaa0bc2294f1904484a7b3e318b4',
-  'public.roo_project_operational_shadow': '39c69cc7898c12b1729e58bb25c1a8d6',
-  'public.roo_cleanup_operational_shadow': 'fb8b81cf126eadb7f042f488a2286e39',
-  'migration.project_commerce_document_ids_unserialized': '5bba516f0d0e27ebb094410023a75aca',
-};
-const definitionHashes = async () => {
-  const rows = await fixture.database.sql`
-    select n.nspname || '.' || p.proname as name, md5(pg_get_functiondef(p.oid)) as hash
-    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname || '.' || p.proname = any(${Object.keys(originalDefinitions)})`;
-  assert.equal(rows.length, 7);
-  return Object.fromEntries(rows.map(row => [row.name, row.hash]));
-};
-const expiryFunctions = async () => {
-  const pattern = "phase in \\('active', 'payment'\\)\\s+and hold\\.expires_at";
-  const [result] = await fixture.database.sql`
-    select array_agg(n.nspname || '.' || p.proname order by n.nspname, p.proname) as functions
-    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-    where p.prokind = 'f'
-      and n.nspname not in ('pg_catalog', 'information_schema')
-      and pg_get_functiondef(p.oid) ~ ${pattern}`;
-  return result.functions;
-};
-
-const documentLockMigration = '20261111010000_require_commerce_lock_for_payment_hold_documents.sql';
 const importHold = (id, phase = 'payment_pending') => ({
   legacy_sanity_id: id,
   document_type: 'slotHold',
@@ -272,87 +235,6 @@ test('payment hold documents require the commerce lock on import and update', as
     set payload = jsonb_set(payload, '{phase}', '"payment"'::jsonb)
     where legacy_sanity_id = ${hold.slotHoldId}`, documentLockError);
   assert.equal((await holdFor(hold)).phase, 'active');
-});
-
-test('payment document lock rollback restores the guard after accepting the old import', async () => {
-  const id = 'slotHold.fixture.rollback-import';
-  const stop = new Error('rollback fixture transaction');
-  await assert.rejects(fixture.database.sql.begin(async sql => {
-    await sql.unsafe(fs.readFileSync(path.join(process.cwd(), 'supabase/rollbacks', documentLockMigration), 'utf8'));
-    await sql`set local role service_role`;
-    await sql`select public.roo_import_commerce_shadow_batch(${sql.json([importHold(id)])})`;
-    await sql`reset role`;
-    assert.equal((await sql`select 1 from migration.source_documents where legacy_sanity_id = ${id}`).length, 1);
-    await sql.unsafe(migrationText(documentLockMigration));
-    await assert.rejects(sql.savepoint(async scoped => {
-      await scoped`set local role service_role`;
-      await scoped`select public.roo_import_commerce_shadow_batch(${scoped.json([importHold(id)])})`;
-    }), documentLockError);
-    throw stop;
-  }), error => error === stop);
-  assert.equal((await fixture.database.sql`select 1 from migration.source_documents where legacy_sanity_id = ${id}`).length, 0);
-  const result = await fixture.database.client.rpc('roo_import_commerce_shadow_batch', {
-    p_documents: [importHold(id)],
-  });
-  assert.equal(result.error?.code, '23514');
-  assert.match(result.error.message, documentLockError);
-});
-
-test('payment hold rollback restores and reapplies both migrations', async () => {
-  const before = await definitionHashes();
-  await fixture.database.apply(shadowMigration, rollbackText());
-  try {
-    assert.deepEqual(await definitionHashes(), originalDefinitions);
-    assert.deepEqual(await expiryFunctions(), [
-      'migration.assert_slot_claim_integrity',
-      'migration.project_commerce_document_ids_unserialized',
-      'migration.reconcile_slot_claims_for_times',
-      'public.roo_cleanup_expired_supabase_holds',
-      'public.roo_cleanup_operational_shadow',
-      'public.roo_project_operational_shadow',
-    ]);
-    await fixture.content.create({ _id: 'package.fixture.rollback', _type: 'package', title: 'Rollback' });
-    assert.equal((await fixture.content.getDocument('package.fixture.rollback')).title, 'Rollback');
-  } finally {
-    await fixture.database.apply(shadowMigration, `${migrationText(holdMigration)}\n${migrationText(shadowMigration)}\n${migrationText(hardenMigration)}`);
-  }
-  assert.deepEqual(await definitionHashes(), before);
-  assert.equal(await expiryFunctions(), null);
-});
-
-test('payment hold rollback refuses an in-progress payment without changing definitions', async () => {
-  const checkout = await startCheckoutBeforeExpiry();
-  assert.equal((await holdFor(checkout.payload)).phase, 'payment_pending');
-  const before = await definitionHashes();
-  const refused = async (holds, documents) => {
-    await assert.rejects(fixture.database.apply(shadowMigration, rollbackText()),
-      new RegExp(`payment holds are present \\(slot holds: ${holds}, source documents: ${documents}\\); fix forward`, 'i'));
-    assert.deepEqual(await definitionHashes(), before);
-  };
-  const id = checkout.payload.slotHoldId;
-  const [source] = await fixture.database.sql`select payload from migration.source_documents where legacy_sanity_id = ${id}`;
-  const setState = async (document, phase) => fixture.database.sql.begin(async sql => {
-    await sql`set local session_replication_role = replica`;
-    await sql`update migration.source_documents set payload = ${sql.json(document)} where legacy_sanity_id = ${id}`;
-    await sql`update commerce.slot_holds set phase = ${phase} where legacy_sanity_id = ${id}`;
-  });
-  await refused(1, 1);
-  try {
-    await setState({ ...source.payload, phase: 'active' }, 'payment');
-    await refused(1, 0);
-    await setState(source.payload, 'active');
-    await refused(0, 1);
-    const { expiresAt: _, ...withoutExpiry } = source.payload;
-    await setState(withoutExpiry, 'active');
-    await refused(0, 1);
-  } finally {
-    await setState(source.payload, 'payment');
-  }
-  const paid = await fixture.dodoWebhook(
-    `payment_${checkout.record.providerOrderId}`, 'payment.succeeded', `rollback_${checkout.record._id}`,
-  );
-  assert.equal(paid.status, 200, JSON.stringify(paid));
-  await assertBookedOnHeldSlot(checkout);
 });
 
 test('payment hold payload updates require the commerce lock', async () => {

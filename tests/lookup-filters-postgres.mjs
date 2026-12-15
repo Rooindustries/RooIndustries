@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import path from 'node:path';
 import { test } from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 import { evaluate, parse } from 'groq-js';
-import { createSweepPostgresFixture, root } from '../scripts/lib/sweep-postgres-fixture.mjs';
+import { createSweepPostgresFixture } from '../scripts/lib/sweep-postgres-fixture.mjs';
 import { createSupabaseDocumentClient, inferShadowScope } from '../src/server/supabase/documentClient.js';
 import { matchesShadowFilter } from './fixtures/shadow-filter.mjs';
 
-const MIGRATION_SUFFIX = '_match_lookup_filters_exactly.sql';
 const LIMIT_500_DECOYS = 500;
 const READ_CAP_DECOYS = 1000;
 const TABLE_CHUNK = 400;
@@ -178,22 +176,10 @@ const groqMatches = async (filter, document, value) =>
 
 const filterGroq = ({ path: field, op }) => op === 'ieq' ? `lower(${field}) == $v` : op === 'in' ? `${field} in $v` : `${field} ${GROQ_OPERATORS[op]} $v`;
 
-const functionState = sql => sql`select p.oid::regprocedure::text as signature, md5(p.prosrc) as source, pg_get_userbyid(p.proowner) as owner,
-  p.proacl::text as acl, p.proconfig::text as settings, p.prosecdef as security_definer, p.provolatile as volatility
-  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-  where (n.nspname, p.proname) in (('migration', 'shadow_filter_matches'), ('public', 'roo_fetch_shadow_documents_targeted'), ('public', 'roo_fetch_public_content_documents'))
-  order by 1`;
-
 test('targeted lookups return only real matches', async t => {
-  const migration = fs.readdirSync(path.join(root, 'supabase/migrations')).find(name => name.endsWith(MIGRATION_SUFFIX));
-  const fixture = await createSweepPostgresFixture({ fullMigrationChain: true, excludedMigrations: migration ? [migration] : [] });
+  const fixture = await createSweepPostgresFixture({ fullMigrationChain: true });
   const { sql } = fixture;
   const counts = { wrongLookups: 0, nonMatchingRows: 0, tableDisagreements: 0, tableNulls: 0, pathDisagreements: 0, referralPairWrong: 0, cutBeforeUnseenCondition: 0, standInDisagreements: 0, scopeLosses: 0, unseenPushed: 0 };
-  const applyFile = async file => {
-    const connection = await sql.reserve();
-    try { await connection.unsafe(fs.readFileSync(path.join(root, file), 'utf8')); } finally { connection.release(); }
-    return functionState(sql);
-  };
   const seed = (type, rows) => sql`insert into migration.source_documents ${sql(rows.map(([id, fields]) => ({
     legacy_sanity_id: id, document_type: type, source_hash: 'a'.repeat(64), payload: { _id: id, _type: type, ...fields },
     tombstoned: false, backend_owner: 'supabase' })))}`;
@@ -204,8 +190,6 @@ test('targeted lookups return only real matches', async t => {
     return data;
   };
   try {
-    const before = await functionState(sql);
-    const head = migration ? await applyFile(`supabase/migrations/${migration}`) : before;
     const client = createSupabaseDocumentClient({ shadowClient: fixture.client, allowLegacyFallback: false });
 
     await t.test('every caller finds its document behind one that lacks the filtered field', async () => {
@@ -322,17 +306,6 @@ test('targeted lookups return only real matches', async t => {
           if (ids(indexed) !== ids(general) || ids(indexed) !== ids(pinned)) counts.pathDisagreements += 1;
         }
       } finally { await unseed(prefix); }
-    });
-
-    await t.test('the migration and its rollback each change nothing when run again', async () => {
-      assert.ok(migration, `No migration named *${MIGRATION_SUFFIX}`);
-      assert.notDeepEqual(head, before);
-      assert.deepEqual(await applyFile(`supabase/migrations/${migration}`), head);
-      assert.deepEqual(await applyFile(`supabase/rollbacks/${migration}`), before);
-      assert.deepEqual(await applyFile(`supabase/rollbacks/${migration}`), before);
-      assert.deepEqual(await applyFile(`supabase/migrations/${migration}`), head);
-      const kept = state => state.map(row => [row.owner, row.acl, row.settings, row.security_definer, row.volatility]);
-      assert.deepEqual(kept(head), kept(before));
     });
 
     console.log(JSON.stringify(counts));

@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { freeTcpPort } from "./free-tcp-port.mjs";
 import { spawnContained, stopChild } from "./start-on-port.mjs";
+import { root } from "./sweep-postgres-fixture.mjs";
 import {
   fixtureMail,
   fixturePackage,
@@ -15,7 +16,6 @@ import {
   sandboxOrigin,
   seedFixtureSlot,
   startPayPalCheckout,
-  sweepRoot,
   withEnv,
 } from "./payment-sweep-ads-fixtures.mjs";
 
@@ -93,7 +93,7 @@ export const productionRelease = {
 
 const runValidateRuntimeEnv = (values) => {
   const result = spawnSync(process.execPath, ["scripts/validate-runtime-env.js"], {
-    cwd: sweepRoot,
+    cwd: root,
     env: { PATH: process.env.PATH, ...values },
     encoding: "utf8",
     timeout: 60_000,
@@ -107,7 +107,7 @@ const servePaddedSite = async (check) => {
   const baseURL = `http://127.0.0.1:${port}`;
   const dist = `.next-e2e-padded-${process.pid}`;
   const child = spawnContained(process.execPath, ["scripts/test-tooling-sweep-server.mjs"], {
-    cwd: sweepRoot,
+    cwd: root,
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, ROO_TEST_HOST: "127.0.0.1",
@@ -122,11 +122,11 @@ const servePaddedSite = async (check) => {
   });
   try {
     await ready;
-    const { contentURL } = JSON.parse(fs.readFileSync(path.join(sweepRoot, dist, "tooling-build.json"), "utf8"));
+    const { contentURL } = JSON.parse(fs.readFileSync(path.join(root, dist, "tooling-build.json"), "utf8"));
     return await check(baseURL, contentURL);
   } finally {
     await stopChild(child);
-    const output = path.join(sweepRoot, dist);
+    const output = path.join(root, dist);
     for (const leftover of [output, `${output}.build-lock`]) fs.rmSync(leftover, { recursive: true, force: true });
   }
 };
