@@ -2,6 +2,7 @@
   "name": "serviport",
   "version": "0.1.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "dependencies": {
     "@fontsource-variable/roboto-flex": "^5.2.8",
     "@paypal/react-paypal-js": "^8.9.2",
