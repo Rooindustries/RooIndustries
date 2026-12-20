@@ -93,7 +93,7 @@ export async function start({ storageSource = path.join(os.tmpdir(), 'roo-storag
             STORAGE_BACKEND: 'file', FILE_STORAGE_BACKEND_PATH: filePath, STORAGE_S3_BUCKET: 'roo-local-files',
             FILE_SIZE_LIMIT: '2147483648', FILE_SIZE_LIMIT_STANDARD_UPLOAD: '2147483648',
             UPLOAD_SIGNED_URL_EXPIRATION_TIME: String(signedUploadExpirationSeconds),
-            DB_INSTALL_ROLES: 'true', DB_SUPER_USER: os.userInfo().username,
+            DB_INSTALL_ROLES: 'true', DB_SUPER_USER: 'postgres',
             PG_QUEUE_ENABLE: 'false', S3_PROTOCOL_ENABLED: 'false', MULTI_TENANT: 'false',
             EXPOSE_DOCS: 'false', LOGFLARE_ENABLED: 'false', TRACING_ENABLED: 'false',
             VECTOR_ENABLED: 'false', VECTOR_STORE_MIGRATIONS_ENABLED: 'false',
