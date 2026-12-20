@@ -19,7 +19,7 @@ permissions:
 jobs:
   browser-deps:
     name: Browser system packages (${{ matrix.browsers }})
-    runs-on: ubuntu-24.04
+    runs-on: boat
     timeout-minutes: 20
     strategy:
       fail-fast: false
