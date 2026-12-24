@@ -422,7 +422,7 @@ jobs:
           retention-days: 3
 
   native-payouts:
-    name: Native PostgreSQL 17 payout and recovery suites
+    name: Native PostgreSQL 17 payout, recovery and booking suites
     needs: tested-tree
     if: ${{ !cancelled() && needs.tested-tree.outputs.tested != 'true' }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.TESTS_RUNNER || 'ubuntu-24.04' }}
@@ -450,6 +450,19 @@ jobs:
         uses: ./.github/actions/npm-suites
         with:
           suites: creator-payouts:postgres17 booking-payment-window payment-recovery:postgres17 payment-recovery-hold-sql:postgres17 payment-recovery-capture-gates:postgres17 payment-dodo-failure-retries:postgres17 production-migration-gate:postgres17 conflict-codes:postgrest write-conflicts:postgres17 referral-reset-conflict:postgres17
+      - name: Run booking-contact PostgreSQL 17 suite
+        run: npm run test:booking-contact
+      - name: Run booking hold API suite
+        run: npm run test:booking:holds
+      - name: Run payment persistence sweep on the full migration chain
+        run: node scripts/test-payment-persistence-sweep.mjs --full-chain
+      - name: Run the remaining PostgreSQL 17 suites
+        uses: ./.github/actions/npm-suites
+        with:
+          suites: >-
+            booking-hold upgrade-credit upgrade-credit:ownership emails:postgres17 referral:postgres17
+            referral-email:postgres17 referral-integrity:postgres17
+            referral-email:origins lookup-filters:postgres17
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -459,7 +472,7 @@ jobs:
           retention-days: 3
 
   native-booking:
-    name: Native PostgreSQL 17 booking suites
+    name: Native PostgreSQL 17 booking suites (${{ matrix.shard.name }})
     needs: tested-tree
     if: ${{ !cancelled() && needs.tested-tree.outputs.tested != 'true' }}
     runs-on: >-
@@ -467,13 +480,23 @@ jobs:
       && github.event.pull_request.head.repo.full_name != github.repository
       && 'ubuntu-24.04' || vars.TESTS_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: payments
+            specs: >-
+              tests/booking-payment-recovery.spec.js tests/booking-coupons.spec.js
+              tests/booking-slot-lifecycle.spec.js tests/paypal-refunds.spec.js
+            cases: 58
+          - name: holds
+            specs: tests/booking-hold.spec.js tests/booking-hold-rules.spec.js
+            cases: 55
     env:
       ROO_TEST_HOST: 127.0.0.1
       PW_PORT: "3281"
       PW_SERVER_ID: native-booking
       NEXT_DIST_DIR: .next-e2e-native-booking
-      BOOKING_CONTACT_PORT: "3290"
-      BOOKING_ROUTE_PORT: "3295"
       AT_SPI_BUS_ADDRESS: unix:path=/dev/null
     steps:
       - name: Use the runner temp directory
@@ -490,20 +513,23 @@ jobs:
       - uses: ./.github/actions/hold-ports
         with:
           playwright-ports: "3281"
-      - name: Run native booking-hold, hold rules, payment recovery, coupon, slot lifecycle and PayPal refund cases
+      - name: Run this shard's native booking cases
         env:
+          SPECS: ${{ matrix.shard.specs }}
+          CASES: ${{ matrix.shard.cases }}
           PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/native-booking-hold.json
         run: |
-          xvfb-run -a npx playwright test tests/booking-hold.spec.js tests/booking-hold-rules.spec.js tests/booking-payment-recovery.spec.js tests/booking-coupons.spec.js tests/booking-slot-lifecycle.spec.js tests/paypal-refunds.spec.js --project=chromium --workers=1 --retries=0 --output=test-results/booking-hold-e2e --reporter=line,json
+          xvfb-run -a npx playwright test $SPECS --project=chromium --workers=1 --retries=0 --output=test-results/booking-hold-e2e --reporter=line,json
           node - <<'NODE'
           const assert = require('node:assert/strict');
           const { stats } = require('./test-results/native-booking-hold.json');
           assert.equal(stats.skipped, 0, 'Native booking-hold cases must not skip');
-          assert.equal(stats.expected, 113, 'All native booking cases must pass');
+          assert.equal(stats.expected, Number(process.env.CASES), 'All native booking cases must pass');
           assert.equal(stats.unexpected, 0);
           assert.equal(stats.flaky, 0);
           NODE
       - name: Run all four native booking and email browser cases
+        if: matrix.shard.name == 'payments'
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/native-booking-emails.json
         run: |
@@ -517,6 +543,7 @@ jobs:
           assert.equal(stats.flaky, 0);
           NODE
       - name: Run all eight native lookup browser cases
+        if: matrix.shard.name == 'payments'
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/native-lookup-filters.json
         run: |
@@ -529,26 +556,13 @@ jobs:
           assert.equal(stats.unexpected, 0);
           assert.equal(stats.flaky, 0);
           NODE
-      - name: Run booking-contact PostgreSQL 17 suite
-        run: npm run test:booking-contact
-      - name: Run booking hold API suite
-        run: npm run test:booking:holds
-      - name: Run payment persistence sweep on the full migration chain
-        run: node scripts/test-payment-persistence-sweep.mjs --full-chain
-      - name: Run the remaining PostgreSQL 17 suites
-        uses: ./.github/actions/npm-suites
-        with:
-          suites: >-
-            booking-hold upgrade-credit upgrade-credit:ownership emails:postgres17 referral:postgres17
-            referral-email:postgres17 referral-integrity:postgres17
-            referral-email:origins lookup-filters:postgres17
       - uses: ./.github/actions/save-caches
         with:
           build-dirs: .next-e2e-native-booking/cache/webpack
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: test-results-native-booking
+          name: test-results-native-booking-${{ matrix.shard.name }}
           path: test-results/
           if-no-files-found: error
           retention-days: 3
