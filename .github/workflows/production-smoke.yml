@@ -52,11 +52,12 @@ jobs:
         run: |
           deadline=$((SECONDS + 1200))
           while :; do
+            checked_at=$SECONDS
             status="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
               --jq '.jobs[] | select(.name == "Money-path smoke") | .status')" || status=
             echo "Money-path smoke: ${status:-unknown}"
             case "$status" in in_progress | completed) exit 0 ;; esac
-            [ "$SECONDS" -lt "$deadline" ] || break
+            [ "$checked_at" -lt "$deadline" ] || break
             sleep 30
           done
           if [ -n "$status" ]; then
