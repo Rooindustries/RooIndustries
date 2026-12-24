@@ -171,17 +171,10 @@ jobs:
             booking) echo 'PW_FILES=/booking-flow\.spec\.js$' >> "$GITHUB_ENV" ;;
             *) echo "Unknown browser group $PW_SUITE" >&2; exit 1 ;;
           esac
-      - name: Restore the latest per-file test timings
-        if: startsWith(matrix.suite.name, 'rest-')
-        uses: actions/cache/restore@v4
-        with:
-          path: .playwright-timings
-          key: playwright-timings-latest
-          restore-keys: playwright-timings-
       - name: Pick this group's spec files
         if: startsWith(matrix.suite.name, 'rest-')
         run: |
-          files="$(node scripts/playwright-groups.mjs "$PW_SUITE" .playwright-timings/timings.json)"
+          files="$(node scripts/playwright-groups.mjs "$PW_SUITE")"
           echo "PW_FILES=$files" >> "$GITHUB_ENV"
       - uses: ./.github/actions/hold-ports
         with:
@@ -661,6 +654,16 @@ jobs:
           merge-multiple: true
       - name: Compare the cached build with the clean build from another path
         run: bash scripts/compare-build-fingerprints.sh build-fingerprint/rest-1.txt build-fingerprint/navigation.txt
+      - uses: ./.github/actions/setup
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: test-timings-*
+          path: test-timings
+          merge-multiple: true
+      - name: Check that every spec file ran in exactly one browser group
+        run: node scripts/check-playwright-groups.mjs test-timings
       - id: tree
         run: |
           tree="$(git rev-parse 'HEAD^{tree}')"
