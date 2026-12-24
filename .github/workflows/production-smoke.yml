@@ -51,12 +51,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           deadline=$((SECONDS + 1200))
-          while [ "$SECONDS" -lt "$deadline" ]; do
+          while :; do
             status="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
-              --jq '.jobs[] | select(.name == "Money-path smoke") | .status')" || status=unknown
-            echo "Money-path smoke: ${status:-not listed}"
+              --jq '.jobs[] | select(.name == "Money-path smoke") | .status')" || status=
+            echo "Money-path smoke: ${status:-unknown}"
             case "$status" in in_progress | completed) exit 0 ;; esac
+            [ "$SECONDS" -lt "$deadline" ] || break
             sleep 30
           done
-          echo "::error::The Production smoke has not started within 20 minutes, so this deployment is unchecked."
+          if [ -n "$status" ]; then
+            echo "::error::The Production smoke is still $status after 20 minutes, so this deployment is unchecked."
+          else
+            echo "::error::Couldn't read whether the Production smoke has started. Check this run's Money-path smoke job."
+          fi
           exit 1
