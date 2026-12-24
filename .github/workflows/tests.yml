@@ -174,7 +174,8 @@ jobs:
       - name: Pick this group's spec files
         if: startsWith(matrix.suite.name, 'rest-')
         run: |
-          files="$(node scripts/playwright-groups.mjs "$PW_SUITE")"
+          mkdir -p "$RUNNER_TEMP/build-fingerprint"
+          files="$(node scripts/playwright-groups.mjs "$PW_SUITE" "$RUNNER_TEMP/build-fingerprint/spec-files.txt")"
           echo "PW_FILES=$files" >> "$GITHUB_ENV"
       - uses: ./.github/actions/hold-ports
         with:
@@ -654,16 +655,13 @@ jobs:
           merge-multiple: true
       - name: Compare the cached build with the clean build from another path
         run: bash scripts/compare-build-fingerprints.sh build-fingerprint/rest-1.txt build-fingerprint/navigation.txt
-      - uses: ./.github/actions/setup
-        with:
-          node-version: 22
       - uses: actions/download-artifact@v4
         with:
           pattern: test-timings-*
           path: test-timings
           merge-multiple: true
       - name: Check that every spec file ran in exactly one browser group
-        run: node scripts/check-playwright-groups.mjs test-timings
+        run: diff <(sort build-fingerprint/spec-files.txt) <(jq -r 'keys[]' test-timings/*.json | sort)
       - id: tree
         run: |
           tree="$(git rev-parse 'HEAD^{tree}')"
