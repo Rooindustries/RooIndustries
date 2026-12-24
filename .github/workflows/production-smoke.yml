@@ -45,10 +45,13 @@ jobs:
     timeout-minutes: 25
     permissions:
       actions: read
+      issues: write
     steps:
       - name: Fail if the smoke is still waiting for a runner after 20 minutes
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           deadline=$((SECONDS + 1200))
           while :; do
@@ -61,8 +64,13 @@ jobs:
             sleep 30
           done
           if [ -n "$status" ]; then
-            echo "::error::The Production smoke is still $status after 20 minutes, so this deployment is unchecked."
+            problem="The Production smoke is still $status after 20 minutes, so this deployment is unchecked."
           else
-            echo "::error::Couldn't read whether the Production smoke has started. Check this run's Money-path smoke job."
+            problem="Couldn't read whether the Production smoke has started. Check this run's Money-path smoke job."
+          fi
+          echo "::error::$problem"
+          title="Production smoke did not start in 20 minutes (run $GITHUB_RUN_ID)"
+          if ! gh issue list --state open --limit 1000 --json title --jq '.[].title' | grep -qxF "$title"; then
+            gh issue create --title "$title" --body "@serviroo $problem"$'\n\n'"$RUN_URL"
           fi
           exit 1
