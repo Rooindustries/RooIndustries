@@ -37,3 +37,26 @@ jobs:
           VERCEL_TEAM_ID: ${{ vars.VERCEL_TEAM_ID }}
           VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
         run: npm run --silent deploy:gate
+
+  watch:
+    name: Smoke start watch
+    if: github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'Production'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      actions: read
+    steps:
+      - name: Fail if the smoke is still waiting for a runner after 20 minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          deadline=$((SECONDS + 1200))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            status="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+              --jq '.jobs[] | select(.name == "Money-path smoke") | .status')" || status=unknown
+            echo "Money-path smoke: ${status:-not listed}"
+            case "$status" in in_progress | completed) exit 0 ;; esac
+            sleep 30
+          done
+          echo "::error::The Production smoke has not started within 20 minutes, so this deployment is unchecked."
+          exit 1
