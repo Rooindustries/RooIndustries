@@ -70,7 +70,12 @@ jobs:
           fi
           echo "::error::$problem"
           title="Production smoke did not start in 20 minutes (run $GITHUB_RUN_ID)"
-          if ! gh issue list --state open --limit 1000 --json title --jq '.[].title' | grep -qxF "$title"; then
-            gh issue create --title "$title" --body "@serviroo $problem"$'\n\n'"$RUN_URL"
-          fi
+          for attempt in 1 2 3; do
+            if titles="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" --jq '.[].title')"; then
+              grep -qxF "$title" <<< "$titles" && break
+              gh issue create --title "$title" --body "@serviroo $problem"$'\n\n'"$RUN_URL" && break
+            fi
+            echo "Couldn't open the issue (attempt $attempt)."
+            sleep 20
+          done
           exit 1
