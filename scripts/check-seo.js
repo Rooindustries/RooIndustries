@@ -74,6 +74,9 @@ const llmsTxt = fs.readFileSync(llmsTxtPath, "utf8");
 if (/<\/?[a-z!]/i.test(llmsTxt)) {
   errors.push("public/llms.txt must not contain raw HTML tags.");
 }
+if (!llmsTxt.includes("Use GET with `Accept: text/markdown` on `/`")) {
+  errors.push("public/llms.txt must say how to ask for Markdown.");
+}
 for (const route of MARKDOWN_PATHS) {
   if (!ALL_PUBLIC_ROUTES.includes(route)) {
     errors.push(`[${route}] Markdown route is missing from ALL_PUBLIC_ROUTES.`);
