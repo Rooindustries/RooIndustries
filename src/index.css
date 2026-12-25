@@ -467,14 +467,6 @@ html:not([data-theme="dark"]) .glow-button.fps-boosts-button {
   color: transparent;
   text-shadow: var(--text-shadow-gold);
 }
-.blue-glint-text {
-  background: var(--gradient-glint-text);
-  background-size: 220% 220%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  text-shadow: var(--text-shadow-glint);
-}
 .gold-flair-pill {
   background-color: var(--color-gold-pill-surface);
   background-image: var(--gradient-gold-pill);
@@ -651,8 +643,8 @@ html[data-theme="dark"] h2.text-info-text {
   filter: drop-shadow(0 0 8px rgba(212, 175, 55, 0.2)) !important;
   text-shadow: none;
 }
-.gold-flair-text, .blue-glint-text, .text-gradient-display, .text-metal-display,
-.text-metal-display .text-ink, .bg-clip-text.text-transparent, .ri-hiw-trust-link {
+.gold-flair-text, .text-gradient-display, .text-metal-display, .text-metal-display .text-ink,
+.bg-clip-text.text-transparent, .ri-hiw-trust-link {
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
   padding-bottom: 0.12em;
@@ -1107,7 +1099,7 @@ html.low-performance-mode body {
   background-attachment: scroll;
 }
 html.low-performance-mode .glow-button, html.low-performance-mode .gold-flair-pill,
-html.low-performance-mode .gold-flair-text, html.low-performance-mode .blue-glint-text {
+html.low-performance-mode .gold-flair-text {
   box-shadow: none !important;
   text-shadow: none !important;
 }
@@ -1145,7 +1137,7 @@ html.low-performance-mode #app-shell {
   background-image: none !important;
 }
 html.low-performance-mode .glow-button, html.low-performance-mode .gold-flair-text,
-html.low-performance-mode .gold-flair-pill, html.low-performance-mode .blue-glint-text {
+html.low-performance-mode .gold-flair-pill {
   animation: none !important;
 }
 html.low-performance-mode .site-navbar-glass {
@@ -1213,48 +1205,30 @@ html.is-scrolling .scroll-blur-lite, html.low-performance-mode .scroll-blur-lite
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
-html.is-scrolling .glow-button, html.is-scrolling .gold-flair-text, html.is-scrolling .gold-flair-pill,
-html.is-scrolling .blue-glint-text {
+html.is-scrolling .glow-button, html.is-scrolling .gold-flair-text, html.is-scrolling .gold-flair-pill {
   animation-play-state: paused !important;
 }
-html.perf-no-navbar-blur .site-navbar-glass, html.perf-no-navbar-blur .glass-premium,
-html.perf-reduced-effects-mode .site-navbar-glass, html.perf-reduced-effects-mode .glass-premium {
+html.perf-no-navbar-blur .site-navbar-glass, html.perf-no-navbar-blur .glass-premium {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   background-image: none !important;
   background-color: var(--color-surface-opaque) !important;
 }
-html.perf-no-banner-blur .reservation-banner-surface, html.perf-no-banner-blur .glass-premium,
-html.perf-reduced-effects-mode .reservation-banner-surface, html.perf-reduced-effects-mode .glass-premium {
+html.perf-no-banner-blur .reservation-banner-surface, html.perf-no-banner-blur .glass-premium {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
 html.perf-no-glow .glow-button, html.perf-no-glow .gold-flair-text, html.perf-no-glow .gold-flair-pill,
-html.perf-no-glow .blue-glint-text, html.perf-reduced-effects-mode .glow-button,
-html.perf-reduced-effects-mode .gold-flair-text, html.perf-reduced-effects-mode .gold-flair-pill,
-html.perf-reduced-effects-mode .blue-glint-text, html.perf-reduced-motion-mode .glow-button,
-html.perf-reduced-motion-mode .gold-flair-text, html.perf-reduced-motion-mode .gold-flair-pill,
-html.perf-reduced-motion-mode .blue-glint-text {
+html.perf-reduced-motion-mode .glow-button, html.perf-reduced-motion-mode .gold-flair-text,
+html.perf-reduced-motion-mode .gold-flair-pill {
   animation: none !important;
 }
-html.perf-no-glow .glow-button, html.perf-no-glow .gold-flair-pill, html.perf-no-glow .gold-flair-text,
-html.perf-no-glow .blue-glint-text, html.perf-reduced-effects-mode .glow-button,
-html.perf-reduced-effects-mode .gold-flair-pill, html.perf-reduced-effects-mode .gold-flair-text,
-html.perf-reduced-effects-mode .blue-glint-text {
+html.perf-no-glow .glow-button, html.perf-no-glow .gold-flair-pill, html.perf-no-glow .gold-flair-text {
   box-shadow: none !important;
   text-shadow: none !important;
 }
-html.perf-no-glow .app-bg-grid-layer, html.perf-reduced-effects-mode .app-bg-grid-layer {
+html.perf-no-glow .app-bg-grid-layer {
   opacity: 0.14 !important;
-}
-html.perf-reduced-effects-mode .app-bg-radial-layer {
-  opacity: 0.42 !important;
-}
-html.perf-reduced-effects-mode .scroll-blur-lite {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  filter: none !important;
-  -webkit-filter: none !important;
 }
 html.perf-reduced-motion-mode {
   scroll-behavior: auto;
@@ -1504,7 +1478,7 @@ html.perf-reduced-motion-mode .site-dialog-overlay[data-closing] .site-dialog-pa
   }
 }
 .ri-reveal {
-  animation: riReveal var(--ri-reveal-duration, 0.4s) ease-out var(--ri-reveal-delay, 0s) backwards;
+  animation: riReveal 0.4s ease-out backwards;
 }
 .ri-reveal[data-reveal-wait] {
   animation: none;

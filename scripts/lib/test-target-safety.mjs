@@ -4,7 +4,7 @@ import path from "node:path";
 import http from "node:http";
 import https from "node:https";
 import childProcess from "node:child_process";
-import { createRequire, syncBuiltinESMExports } from "node:module";
+import { syncBuiltinESMExports } from "node:module";
 import { promisify } from "node:util";
 import { getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import { withNodeOption } from "./node-options.mjs";
