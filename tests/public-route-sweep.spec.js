@@ -22,6 +22,7 @@ const fixtureDeniedReads = new Set([
   "/api/ref/sessionStatus",
   "/api/auth/identities?flow=referral",
   "/api/ref/getData",
+  "/api/ref/payouts",
   "/api/admin/content/session",
   "/api/admin/content/documents",
   "/api/admin/referral-creators",
