@@ -214,6 +214,7 @@ const runGate = (env) => new Promise(resolve => {
     HOME: process.env.HOME,
     PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH,
     SMOKE_RETRY_MS: "50",
+    SMOKE_MARKER_TIMEOUT_MS: "400",
     GATE_LIVE_ATTEMPTS: "2",
     GATE_LIVE_WAIT_MS: "20",
     ROLLBACK_VERIFY_INTERVAL_MS: "20",
