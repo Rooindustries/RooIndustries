@@ -8,6 +8,7 @@ const ATTEMPTS = 3;
 const RETRY_MS = Number(process.env.SMOKE_RETRY_MS || 10000);
 const SMOKE_DEADLINE_MS = Number(process.env.SMOKE_DEADLINE_MS || 180000);
 const REQUEST_TIMEOUT_MS = Number(process.env.SMOKE_REQUEST_TIMEOUT_MS || 20000);
+const MARKER_TIMEOUT_MS = Number(process.env.SMOKE_MARKER_TIMEOUT_MS || 15000);
 const PRICE_PATTERN = /^\$\d{1,3}(?:,\d{3})*(?:\.\d{2})?$/;
 
 class Refusal extends Error {}
@@ -162,14 +163,14 @@ const FLOW_MARKERS = {
 const checkPageRenders = (browser, base, pathname) => withSmokePage(browser, base, {}, async (page) => {
     const response = await page.goto(`${base}${pathname}`, { waitUntil: "load", timeout: 30000 });
     if (response?.status() !== 200) throw new Error(`${pathname} answered ${response?.status()}`);
-    await page.waitForFunction(() => document.body.innerText.trim().length >= 20, null, { timeout: 15000 })
+    await page.waitForFunction(() => document.body.innerText.trim().length >= 20, null, { timeout: MARKER_TIMEOUT_MS })
       .catch(() => { throw new Error(`${pathname} rendered no visible content`); });
     const text = await page.evaluate(() => document.body.innerText);
     if (APP_ERROR_PATTERN.test(text)) throw new Error(`${pathname} shows an application error`);
     const marker = FLOW_MARKERS[pathname];
     if (marker) {
       await page.waitForFunction((expected) => document.body.innerText.includes(expected), marker, {
-        timeout: Number(process.env.SMOKE_MARKER_TIMEOUT_MS || 15000),
+        timeout: MARKER_TIMEOUT_MS,
       }).catch(() => { throw new Error(`${pathname} is missing "${marker}"`); });
     }
     return "renders";
@@ -178,7 +179,7 @@ const checkPageRenders = (browser, base, pathname) => withSmokePage(browser, bas
 const checkReferral = (browser, base) => withSmokePage(browser, base, {}, async (page) => {
     const response = await page.goto(`${base}/packages?ref=${REFERRAL_CODE}`, { waitUntil: "load", timeout: 30000 });
     if (response?.status() !== 200) throw new Error(`/packages?ref answered ${response?.status()}`);
-    await page.waitForFunction((code) => window.sessionStorage.getItem("referral_session") === code, REFERRAL_CODE, { timeout: 15000 })
+    await page.waitForFunction((code) => window.sessionStorage.getItem("referral_session") === code, REFERRAL_CODE, { timeout: MARKER_TIMEOUT_MS })
       .catch(() => { throw new Error("the ?ref code was not remembered for checkout"); });
     return "code remembered";
 });
