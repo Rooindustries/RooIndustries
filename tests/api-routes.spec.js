@@ -168,13 +168,16 @@ test.describe("referral reset acknowledgement", () => {
   ]) {
     test(`${pathname} refuses attempt ${max + 1} with one limiter call each`, async ({ baseURL }) => {
       await apiFixture.configureApiFixture(baseURL, { reset: true, clockNow: Date.UTC(2030, 0, 1, 1) });
-      const statuses = [];
-      for (let index = 0; index <= max; index += 1) statuses.push((await apiFixture.requestRoute(baseURL, pathname, { data })).status);
-      expect(statuses).toEqual([...Array(max).fill(allowed), 429]);
-      const { requests, documents } = await apiFixture.readApiFixture(baseURL);
-      expect(requests.filter(call => call.path.endsWith("/roo_consume_rate_limit"))).toHaveLength(max + 1);
-      expect(documents.filter(row => row._type === "rateLimitBucket")).toEqual([]);
-      await apiFixture.configureApiFixture(baseURL, { clockNow: null });
+      try {
+        const statuses = [];
+        for (let index = 0; index <= max; index += 1) statuses.push((await apiFixture.requestRoute(baseURL, pathname, { data })).status);
+        expect(statuses).toEqual([...Array(max).fill(allowed), 429]);
+        const { requests, documents } = await apiFixture.readApiFixture(baseURL);
+        expect(requests.filter(call => call.path.endsWith("/roo_consume_rate_limit"))).toHaveLength(max + 1);
+        expect(documents.filter(row => row._type === "rateLimitBucket")).toEqual([]);
+      } finally {
+        await apiFixture.configureApiFixture(baseURL, { clockNow: null });
+      }
     });
   }
 
