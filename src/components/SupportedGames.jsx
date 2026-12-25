@@ -5,6 +5,7 @@ import { urlFor } from "../lib/cmsImageUrl";
 import { imageSrcSet } from "../lib/imageSizeLadder";
 import { croppedImageSrcSet } from "../lib/croppedImageSrcSet";
 import { fetchHomeSectionData, HOME_SECTION_DATA_KEYS } from "../lib/homeSectionData";
+import GlowLines from "./GlowLines";
 
 const COVER_WIDTH = 450;
 const COVER_HEIGHT = 600;
@@ -209,10 +210,7 @@ export default function SupportedGames({ initialData = null }) {
                 >
                   <ChevronDown className="h-4 w-4" />
                 </span>
-                <span className="glow-line glow-line-top" />
-                <span className="glow-line glow-line-right" />
-                <span className="glow-line glow-line-bottom" />
-                <span className="glow-line glow-line-left" />
+                <GlowLines />
               </button>
             </div>
           )}

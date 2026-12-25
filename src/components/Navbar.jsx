@@ -8,7 +8,7 @@ import { useActiveHomeSection, useSectionNavigation } from "../lib/sectionNaviga
 import { useScrollRuntime } from "../lib/scrollRuntime";
 import { onMediaChange } from "../lib/mediaQuery";
 import { useRouteSwitch } from "../next/PendingMemoryRouter";
-import { readBrowserStorage, writeBrowserStorage } from "../lib/browserStorage";
+import { useSiteTheme } from "../lib/siteTheme";
 
 const canAnimateLogo = () =>
   typeof window !== "undefined" &&
@@ -19,28 +19,6 @@ const DESKTOP_NAV_QUERY = "(min-width: 1024px)";
 const HEADER_BASE =
   "site-nav site-navbar-glass glass-premium glass-scroll-lite fixed top-0 left-0 right-0 z-50 " +
   "flex max-h-[100dvh] flex-col overflow-visible border-b transition-all duration-300";
-
-// Two themes only: "dark" (Blackout Gold, the site default) and "default"
-// (Roo Blue). There is no light mode. Legacy stored values normalize to dark.
-const THEME_STORAGE_KEY = "roo-theme";
-const THEME_LABELS = { default: "Roo Blue", dark: "Blackout Gold" };
-const normalizeTheme = (value) => (value === "default" ? "default" : "dark");
-
-const applyTheme = (theme, { persist = true } = {}) => {
-  const normalized = normalizeTheme(theme);
-  if (typeof document !== "undefined") {
-    document.documentElement.dataset.theme = normalized;
-    const themeMeta = document.querySelector('meta[name="theme-color"]');
-    if (themeMeta) themeMeta.setAttribute("content", normalized === "dark" ? "#070707" : "#000040");
-  }
-  if (persist && typeof window !== "undefined") {
-    writeBrowserStorage("localStorage", THEME_STORAGE_KEY, normalized);
-    window.dispatchEvent(new CustomEvent("roo:theme-change", { detail: { theme: normalized } }));
-  }
-  return normalized;
-};
-
-const readTheme = () => normalizeTheme(readBrowserStorage("localStorage", THEME_STORAGE_KEY));
 
 const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--color-canvas-deep)]";
@@ -120,7 +98,7 @@ export default function Navbar() {
   const [open, setOpen] = useState(false);
   const [proofOpen, setProofOpen] = useState(false);
   const [referralsOpen, setReferralsOpen] = useState(false);
-  const [theme, setTheme] = useState("dark");
+  const { theme, themeLabel, nextThemeLabel, toggleTheme } = useSiteTheme();
   // Keep initial server/client markup identical, then upgrade to animated mode on mount.
   const [smallLogoMode, setSmallLogoMode] = useState("static");
   const proofDropdownRef = useRef(null);
@@ -172,23 +150,6 @@ export default function Navbar() {
       window.removeEventListener("load", schedule);
       if (idleId !== null) window.cancelIdleCallback?.(idleId);
       if (timeoutId !== null) window.clearTimeout(timeoutId);
-    };
-  }, []);
-
-  useEffect(() => {
-    setTheme(applyTheme(readTheme(), { persist: false }));
-    const handleThemeChange = (event) => {
-      const next = event?.detail?.theme;
-      setTheme(next ? normalizeTheme(next) : applyTheme(readTheme(), { persist: false }));
-    };
-    const handleStorage = (event) => {
-      if (event.key === THEME_STORAGE_KEY) setTheme(applyTheme(readTheme(), { persist: false }));
-    };
-    window.addEventListener("roo:theme-change", handleThemeChange);
-    window.addEventListener("storage", handleStorage);
-    return () => {
-      window.removeEventListener("roo:theme-change", handleThemeChange);
-      window.removeEventListener("storage", handleStorage);
     };
   }, []);
 
@@ -246,11 +207,6 @@ export default function Navbar() {
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [proofOpen, referralsOpen]);
-
-  const nextTheme = theme === "dark" ? "default" : "dark";
-  const themeLabel = THEME_LABELS[theme] || THEME_LABELS.default;
-  const nextThemeLabel = THEME_LABELS[nextTheme];
-  const handleThemeToggle = () => setTheme(applyTheme(nextTheme));
 
   const toggleProof = () => setProofOpen((v) => { const next = !v; if (next) setReferralsOpen(false); return next; });
   const toggleReferrals = () => setReferralsOpen((v) => { const next = !v; if (next) setProofOpen(false); return next; });
@@ -473,7 +429,7 @@ export default function Navbar() {
                 theme={theme}
                 themeLabel={themeLabel}
                 nextThemeLabel={nextThemeLabel}
-                onToggle={handleThemeToggle}
+                onToggle={toggleTheme}
                 className="hidden shrink-0 md:inline-flex md:ml-3"
               />
             </div>
@@ -498,7 +454,7 @@ export default function Navbar() {
                   theme={theme}
                   themeLabel={themeLabel}
                   nextThemeLabel={nextThemeLabel}
-                  onToggle={handleThemeToggle}
+                  onToggle={toggleTheme}
                   className="inline-flex"
                 />
               </div>

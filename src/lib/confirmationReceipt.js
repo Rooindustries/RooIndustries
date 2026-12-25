@@ -7,18 +7,26 @@ export const asConfirmationReceipt = (value) =>
     ? { bookingId: value.bookingId.trim(), ...(value.emailDispatchToken ? { emailDispatchToken: value.emailDispatchToken } : {}), ...(value.requiresReschedule === true ? { requiresReschedule: true } : {}) }
     : null;
 
+const RECEIPT_KEY = "booking_confirmation_state";
+
+export const readStoredReceipt = () => {
+  try {
+    return asConfirmationReceipt(JSON.parse(window.sessionStorage.getItem(RECEIPT_KEY)));
+  } catch {
+    return null;
+  }
+};
+
+export const storeReceipt = (receipt) => {
+  try { window.sessionStorage.setItem(RECEIPT_KEY, JSON.stringify(receipt)); } catch {}
+};
+
 const readConfirmationReceipt = (state, hydrated) => {
   if (state) return asConfirmationReceipt(state.bookingConfirmation);
   if (!hydrated || typeof window === "undefined") return null;
 
   const historyReceipt = asConfirmationReceipt(window.history.state?.usr?.bookingConfirmation);
-  if (historyReceipt) return historyReceipt;
-
-  try {
-    return asConfirmationReceipt(JSON.parse(window.sessionStorage.getItem("booking_confirmation_state")));
-  } catch {
-    return null;
-  }
+  return historyReceipt || readStoredReceipt();
 };
 
 export const useConfirmationReceipt = () => {
@@ -32,7 +40,7 @@ export const clearBookingConfirmation = () => {
   try {
     const keys = Object.keys(window.sessionStorage).filter(key => key.startsWith(summaryPrefix));
     for (const key of keys) window.sessionStorage.removeItem(key);
-    window.sessionStorage.removeItem("booking_confirmation_state");
+    window.sessionStorage.removeItem(RECEIPT_KEY);
   } catch {}
 };
 
@@ -45,7 +53,7 @@ export const createBookingConfirmation = body => {
   try {
     window.sessionStorage.removeItem(`${summaryPrefix}${bookingId}`);
     window.sessionStorage.setItem(`${summaryPrefix}${bookingId}`, JSON.stringify(requiresReschedule ? null : bookingSummary));
-    window.sessionStorage.setItem("booking_confirmation_state", JSON.stringify(receipt));
+    window.sessionStorage.setItem(RECEIPT_KEY, JSON.stringify(receipt));
   } catch {}
   return receipt;
 };

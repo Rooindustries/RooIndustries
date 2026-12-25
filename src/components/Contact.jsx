@@ -3,6 +3,7 @@ import { getPublicContent } from "../lib/publicContentClient";
 import companyContent from "../lib/companyContent";
 import { requestDeadline } from "../lib/clientRequest";
 import { contactFieldErrors, contactMessageValues } from "../lib/contactMessageRules";
+import GlowLines from "./GlowLines";
 
 const { CONTACT_GUIDANCE, CONTACT_EMAIL } = companyContent;
 const INPUT_CLASS =
@@ -164,10 +165,7 @@ export default function Contact({ initialData = null }) {
             className="glow-button w-full text-white font-semibold py-3 rounded transition duration-200 inline-flex items-center justify-center gap-2"
           >
             {sending ? "Sending..." : "Send Message"}
-            <span className="glow-line glow-line-top" />
-            <span className="glow-line glow-line-right" />
-            <span className="glow-line glow-line-bottom" />
-            <span className="glow-line glow-line-left" />
+            <GlowLines />
           </button>
 
           <p className="text-sm text-ink-muted text-center pt-2">

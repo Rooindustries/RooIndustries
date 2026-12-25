@@ -42,6 +42,7 @@ import { trackEvent } from "../lib/analytics";
 import { useBookingPackage, useBookingPackageView } from "../lib/bookingPackageParam";
 import { isValidEmail } from "../lib/emailValidation";
 import { classifyHoldResponse } from "../lib/holdResponse";
+import GlowLines from "./GlowLines";
 
 const { applyPackageContentOverrides, getPackageFeatureItems } = packageContent;
 const { applyPackagePricing, getPackageTitleAliases, isTopPackageTitle, resolveKnownPackageTitle } = packagePricing;
@@ -232,15 +233,6 @@ const indexBookedAndHeldSlots = (bookedSlots) => {
   return { bookedSet, heldMap };
 };
 
-const GlowLines = () => (
-  <>
-    <span className="glow-line glow-line-top" />
-    <span className="glow-line glow-line-right" />
-    <span className="glow-line glow-line-bottom" />
-    <span className="glow-line glow-line-left" />
-  </>
-);
-
 function BookingStepTracker({ step }) {
   return (
     <div className="ri-booking-progress mb-6" data-testid="booking-step-tracker">
@@ -429,7 +421,6 @@ export default function BookingForm() {
   const [settingsError, setSettingsError] = useState("");
   const [settingsReloadKey, setSettingsReloadKey] = useState(0);
   const [availabilityLoading, setAvailabilityLoading] = useState(true);
-  const availabilityFetchMountedRef = useRef(false);
   const availabilityFetchInFlightRef = useRef(false);
   const lastAvailabilityFetchAtRef = useRef(0);
   const reloadAvailability = useCallback(() => {
@@ -891,11 +882,6 @@ export default function BookingForm() {
     return Array.isArray(slots) && slots.length > 0;
   };
 
-  useEffect(() => {
-    availabilityFetchMountedRef.current = true;
-    return () => { availabilityFetchMountedRef.current = false; };
-  }, []);
-
   const fetchAvailability = useCallback(async () => {
     if (availabilityFetchInFlightRef.current) return;
     availabilityFetchInFlightRef.current = true;
@@ -913,13 +899,13 @@ export default function BookingForm() {
         packageDateSlotMaps: normalizePackageDateSlots(data.settings.packageDateSlots),
         bookedSlots: Array.isArray(data.bookedSlots) ? data.bookedSlots : [],
       };
-      if (availabilityFetchMountedRef.current) setSettings(s);
+      if (mountedRef.current) setSettings(s);
     } catch (error) {
       reportRequestError(error);
-      if (availabilityFetchMountedRef.current) setSettingsError("Booking availability took too long to load.");
+      if (mountedRef.current) setSettingsError("Booking availability took too long to load.");
     } finally {
       availabilityFetchInFlightRef.current = false;
-      if (availabilityFetchMountedRef.current) setAvailabilityLoading(false);
+      if (mountedRef.current) setAvailabilityLoading(false);
     }
   }, []);
 
