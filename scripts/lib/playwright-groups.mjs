@@ -4,7 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 
-export const FIXED_GROUPS = { navigation: ["section-nav.spec.js"], booking: ["booking-flow.spec.js"] };
+export const FIXED_GROUPS = {
+  navigation: ["section-nav.spec.js"],
+  booking: ["booking-flow.spec.js"],
+  sweep: ["public-route-sweep.spec.js"],
+};
 export const REST_GROUPS = ["rest-1", "rest-2", "rest-3", "rest-4"];
 export const REST_1_EXTRA_SECONDS = 70;
 
@@ -94,12 +98,4 @@ export const assignRestGroups = (specFiles, timings, seed = 0) => {
 export const groupPattern = (files) => {
   const names = files.map((file) => escape(file.replace(/\.spec\.js$/, "")));
   return `/tests/(${names.join("|")})\\.spec\\.js$`;
-};
-
-export const readTimings = (timingsFile) => {
-  const candidates = [timingsFile, path.join(".github", "playwright-timings.json")];
-  for (const candidate of candidates) {
-    if (candidate && fs.existsSync(candidate)) return JSON.parse(fs.readFileSync(candidate, "utf8"));
-  }
-  throw new Error(`No Playwright timings file found in ${candidates.filter(Boolean).join(", ")}`);
 };

@@ -39,11 +39,19 @@ jobs:
         run: bash scripts/tested-tree.sh
 
   monitoring:
-    name: Production-only monitoring
+    name: Production-only monitoring (${{ matrix.part.name }})
     needs: tested-tree
     if: ${{ !cancelled() && needs.tested-tree.outputs.tested != 'true' }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.TESTS_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - name: deployments
+            scripts: test:monitoring:deployments
+          - name: runtime
+            scripts: test:monitoring test:monitoring:startup test:monitoring:startup
     env:
       SENTRY_CLI_NO_TELEMETRY: "1"
     steps:
@@ -61,24 +69,19 @@ jobs:
           command -v ip
           command -v cc
       - name: Check monitoring
+        env:
+          SCRIPTS: ${{ matrix.part.scripts }}
         run: |
-          if command -v heavy >/dev/null; then
-            heavy npm run test:monitoring
-            heavy npm run test:monitoring:startup
-            heavy npm run test:monitoring:startup
-            heavy npm run test:monitoring:deployments
-          else
-            npm run test:monitoring
-            npm run test:monitoring:startup
-            npm run test:monitoring:startup
-            npm run test:monitoring:deployments
-          fi
+          heavy="$(command -v heavy || true)"
+          for script in $SCRIPTS; do
+            $heavy npm run "$script"
+          done
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: monitoring-deployments
+          name: monitoring-${{ matrix.part.name }}
           path: test-results/
-          if-no-files-found: error
+          if-no-files-found: ${{ matrix.part.name == 'deployments' && 'error' || 'ignore' }}
           retention-days: 3
 
   checks:
@@ -145,6 +148,7 @@ jobs:
           - name: navigation
             relocate: true
           - name: booking
+          - name: sweep
           - name: rest-1
           - name: rest-2
           - name: rest-3
@@ -179,20 +183,15 @@ jobs:
         run: |
           case "$PW_SUITE" in
             navigation) echo 'PW_FILES=/section-nav\.spec\.js$' >> "$GITHUB_ENV" ;;
+            sweep) echo 'PW_FILES=/public-route-sweep\.spec\.js$' >> "$GITHUB_ENV" ;;
             booking) echo 'PW_FILES=/booking-flow\.spec\.js$' >> "$GITHUB_ENV" ;;
             *) echo "Unknown browser group $PW_SUITE" >&2; exit 1 ;;
           esac
-      - name: Restore the latest per-file test timings
-        if: startsWith(matrix.suite.name, 'rest-')
-        uses: actions/cache/restore@v4
-        with:
-          path: .playwright-timings
-          key: playwright-timings-latest
-          restore-keys: playwright-timings-
       - name: Pick this group's spec files
         if: startsWith(matrix.suite.name, 'rest-')
         run: |
-          files="$(node scripts/playwright-groups.mjs "$PW_SUITE" .playwright-timings/timings.json)"
+          mkdir -p "$RUNNER_TEMP/build-fingerprint"
+          files="$(node scripts/playwright-groups.mjs "$PW_SUITE" "$RUNNER_TEMP/build-fingerprint/spec-files.txt")"
           echo "PW_FILES=$files" >> "$GITHUB_ENV"
       - uses: ./.github/actions/hold-ports
         with:
@@ -252,11 +251,24 @@ jobs:
           retention-days: 3
 
   routes:
-    name: Playwright creator portal and API routes
+    name: Playwright routes (${{ matrix.part.name }})
     needs: tested-tree
     if: ${{ !cancelled() && needs.tested-tree.outputs.tested != 'true' }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.TESTS_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - name: api-webhooks
+            build-dirs: |
+              .next-e2e-routes-api/cache/webpack
+              .next-e2e-routes-webhooks/cache/webpack
+          - name: portal-contact-pixel
+            build-dirs: |
+              .next-e2e-routes-portal/cache/webpack
+              .next-e2e-routes-contact/cache/webpack
+              .next-e2e-pixel/cache/webpack
     env:
       ROO_TEST_HOST: 127.0.0.1
     steps:
@@ -267,62 +279,52 @@ jobs:
         with:
           node-version: 22
           browsers: chromium
-          build-dirs: |
-            .next-e2e-routes-api/cache/webpack
-            .next-e2e-routes-portal/cache/webpack
-            .next-e2e-routes-contact/cache/webpack
-            .next-e2e-routes-webhooks/cache/webpack
-            .next-e2e-pixel/cache/webpack
+          build-dirs: ${{ matrix.part.build-dirs }}
       - uses: ./.github/actions/hold-ports
         with:
           playwright-ports: "3231 3241 3251 3261 3271"
       - name: Run API route suite
-        id: api-routes
+        if: matrix.part.name == 'api-webhooks'
         env:
           PW_PORT: "3231"
           PW_SERVER_ID: routes-api
         run: xvfb-run -a npm run test:api:routes -- --output=test-results/api-routes
       - name: Run creator portal suite
-        if: ${{ !cancelled() && (success() || steps.api-routes.outcome == 'failure') }}
+        if: matrix.part.name == 'portal-contact-pixel'
         env:
           PW_PORT: "3241"
           PW_SERVER_ID: routes-portal
         run: xvfb-run -a npm run test:creator:portal -- --output=test-results/creator-portal
       - name: Run contact form suite
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part.name == 'portal-contact-pixel' }}
         env:
           PW_PORT: "3251"
           PW_SERVER_ID: routes-contact
         run: xvfb-run -a npm run test:contact -- --output=test-results/contact
       - name: Run consent suite against a build with the Meta pixel set
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part.name == 'portal-contact-pixel' }}
         env:
           PW_PORT: "3261"
         run: xvfb-run -a npm run test:consent:pixel -- --output=test-results/consent-pixel
       - name: Run payment webhook log suite with providers configured
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part.name == 'api-webhooks' }}
         env:
           PW_PORT: "3271"
           PW_SERVER_ID: routes-webhooks
         run: xvfb-run -a npm run test:payment-webhook-log -- --output=test-results/payment-webhook-log
       - name: Run payment webhook log suite with providers unconfigured
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part.name == 'api-webhooks' }}
         env:
           PW_PORT: "3271"
           PW_SERVER_ID: routes-webhooks
         run: xvfb-run -a npm run test:payment-webhook-log:unconfigured -- --output=test-results/payment-webhook-log-unconfigured
       - uses: ./.github/actions/save-caches
         with:
-          build-dirs: |
-            .next-e2e-routes-api/cache/webpack
-            .next-e2e-routes-portal/cache/webpack
-            .next-e2e-routes-contact/cache/webpack
-            .next-e2e-routes-webhooks/cache/webpack
-            .next-e2e-pixel/cache/webpack
+          build-dirs: ${{ matrix.part.build-dirs }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: test-results-routes
+          name: test-results-routes-${{ matrix.part.name }}
           path: test-results/
           if-no-files-found: ignore
           retention-days: 3
@@ -501,8 +503,11 @@ jobs:
               tests/booking-slot-lifecycle.spec.js tests/paypal-refunds.spec.js
             cases: 58
           - name: holds
-            specs: tests/booking-hold.spec.js tests/booking-hold-rules.spec.js
-            cases: 55
+            specs: tests/booking-hold.spec.js
+            cases: 27
+          - name: hold-rules
+            specs: tests/booking-hold-rules.spec.js
+            cases: 28
     env:
       ROO_TEST_HOST: 127.0.0.1
       PW_PORT: "3281"
@@ -686,6 +691,13 @@ jobs:
           merge-multiple: true
       - name: Compare the cached build with the clean build from another path
         run: bash scripts/compare-build-fingerprints.sh build-fingerprint/rest-1.txt build-fingerprint/navigation.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: test-timings-*
+          path: test-timings
+          merge-multiple: true
+      - name: Check that every spec file ran in exactly one browser group
+        run: diff <(sort build-fingerprint/spec-files.txt) <(jq -r 'keys[]' test-timings/*.json | sort)
       - id: tree
         run: |
           tree="$(git rev-parse 'HEAD^{tree}')"
@@ -760,7 +772,7 @@ jobs:
                   if $fork then "skipped" else "success" end
                 elif $shortcut then "skipped" else "success" end)
               ) | "\(.name)=\(.status)/\(.conclusion // "null")"]
-            + (if any($jobs[]; (.name | startswith("Playwright ")) and .name != "Playwright creator portal and API routes" and .name != "Playwright revalidation") then [] else ["No Playwright matrix jobs listed"] end)
+            + (if any($jobs[]; (.name | startswith("Playwright ")) and (.name | startswith("Playwright routes ") | not) and .name != "Playwright revalidation") then [] else ["No Playwright matrix jobs listed"] end)
             | join(", ")
           ' <<< "$jobs")"
           if [ -n "$failed" ]; then
