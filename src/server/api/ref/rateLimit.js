@@ -10,6 +10,7 @@ const COMMERCE_KEY_PREFIXES = [
   "admin-content-key:", "admin-content-login:", "payment-start:", "payment-quote:",
   "hold-slot:", "release-hold:", "create-booking:", "send-booking-emails:",
   "validate-referral:", "validate-coupon:", "get-upgrade-info:", "download-validate:", "contact-message:",
+  "payment-providers:", "ref-login:",
 ];
 
 const isCommerceKey = (key) => COMMERCE_KEY_PREFIXES.some((prefix) => String(key || "").startsWith(prefix));
