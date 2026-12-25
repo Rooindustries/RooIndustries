@@ -44,7 +44,7 @@ const prefetchSectionData = (hash) => {
   if (missing.length > 0) prefetchHomeSectionData(missing).catch(() => {});
 };
 
-export function SectionNavigationProvider({ routeShell = "browser", children }) {
+export function SectionNavigationProvider({ children }) {
   const routeLocation = useLocation();
   const location = routeLocation.state?.backgroundLocation || routeLocation;
   const navigate = useNavigate();
@@ -144,35 +144,22 @@ export function SectionNavigationProvider({ routeShell = "browser", children }) 
     intentRef.current = normalizedHash;
     const nextHref = buildHomeSectionHref(normalizedHash);
     const trip = tripRef.current?.superseded ? null : tripRef.current;
-    const {
-      key = `section-${tripDocumentKey}-${++nextTripKey}`,
-      via = routeShell === "memory"
-        ? "memory"
-        : window.location.pathname !== locationRef.current.pathname ? "document" : "router",
-    } = trip || {};
-    if (!trip) {
-      tripRef.current = { key, via, from: window.location.href, fromKey: locationRef.current.key };
-    }
-    if (via === "memory") {
-      if (trip) {
-        replaceBrowserUrl(nextHref);
-      } else {
-        const entry = window.history.state?.[SECTION_TRIP_ENTRY];
-        const method = ownsTripEntry(entry) && entry.superseded ? "replaceState" : "pushState";
-        window.history[method]({ ...window.history.state, [SECTION_TRIP_ENTRY]: { key } }, "", nextHref);
-      }
+    const key = trip?.key || `section-${tripDocumentKey}-${++nextTripKey}`;
+    if (trip) {
+      replaceBrowserUrl(nextHref);
+    } else {
+      tripRef.current = { key, from: window.location.href, fromKey: locationRef.current.key };
+      const entry = window.history.state?.[SECTION_TRIP_ENTRY];
+      const method = ownsTripEntry(entry) && entry.superseded ? "replaceState" : "pushState";
+      window.history[method]({ ...window.history.state, [SECTION_TRIP_ENTRY]: { key } }, "", nextHref);
     }
     writePendingSectionTarget(normalizedHash, "/", key);
     writeRouteTransitionIntent(normalizedHash);
     document.documentElement.classList.add("route-transition-out");
     prefetchSectionData(normalizedHash);
-    if (via === "document") {
-      window.location.assign(nextHref);
-      return true;
-    }
     navigate({ pathname: "/", hash: normalizedHash }, { replace: Boolean(trip), state: { sectionTrip: key } });
     return true;
-  }, [alignTo, navigate, routeShell, supersedePendingNavigation]);
+  }, [alignTo, navigate, supersedePendingNavigation]);
 
   const isOwnSectionArrival = useCallback(
     (target) => Boolean(tripRef.current && !tripRef.current.superseded) && target.state?.sectionTrip === tripRef.current.key,

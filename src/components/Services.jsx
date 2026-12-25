@@ -138,7 +138,7 @@ export default function Services({ initialData = null, initialAboutData = null }
             );
           })}
         </ul>
-        <About initialData={initialAboutData} compact />
+        <About initialData={initialAboutData} />
       </div>
 
       {showBenchmarks && (

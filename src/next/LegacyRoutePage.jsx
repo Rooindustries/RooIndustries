@@ -35,7 +35,6 @@ export default function LegacyRoutePage({
         initialHomeComponent={initialHomeComponent}
         initialBookingModalComponent={initialBookingModalComponent}
         initialRoutePath={pathname}
-        routeShell="memory"
         notFound={notFound}
       />
     </PendingMemoryRouter>

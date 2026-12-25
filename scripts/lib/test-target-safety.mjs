@@ -4,12 +4,10 @@ import path from "node:path";
 import http from "node:http";
 import https from "node:https";
 import childProcess from "node:child_process";
-import { createRequire, syncBuiltinESMExports } from "node:module";
+import { syncBuiltinESMExports } from "node:module";
 import { promisify } from "node:util";
 import { getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import { withNodeOption } from "./node-options.mjs";
-
-const { readOutsideEnvValue } = createRequire(import.meta.url)("../../src/server/supabase/envValue.cjs");
 
 const connect = net.createConnection;
 const isPrivateTestHost = value => {
@@ -323,57 +321,6 @@ export function installNetworkGuard(origins) {
   };
 }
 
-export function prepareTestTarget({ browser = false } = {}) {
-  refuseEnvFiles();
-  if (!process.env.TEST_TARGET_FIXTURE) fail("TEST_TARGET_FIXTURE is required before any test I/O.");
-  const fixture = JSON.parse(fs.readFileSync(process.env.TEST_TARGET_FIXTURE, "utf8"));
-  const keys = new Set(["version", "runId", "baseUrl", "sanityApiUrl", "paypalApiUrl", "razorpayApiUrl"]);
-  if (!fixture || fixture.version !== 1 || typeof fixture.runId !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(fixture.runId) || fixture.runId.length > 48 ||
-      Object.keys(fixture).some(key => !keys.has(key))) fail("Invalid fixture schema or run ownership.");
-  const origins = [fixture.baseUrl, fixture.sanityApiUrl, fixture.paypalApiUrl, fixture.razorpayApiUrl].map(localOrigin);
-  const token = `fixture-${fixture.runId}`;
-  const dataset = `test-${fixture.runId}`;
-  for (const [name, value] of Object.entries(process.env)) {
-    if (!value) continue;
-    if (/(?:TOKEN|SECRET|API_KEY|WRITE_KEY|DATABASE_URL)$/.test(name) && value !== token) fail(`Non-fixture credentials in ${name}.`);
-    if (/(?:KEY_ID|CLIENT_ID|SERVICE_ROLE_KEY|SECRET_KEY|PUBLISHABLE_KEY|ANON_KEY)$/.test(name) && value !== token) fail(`Non-fixture credentials in ${name}.`);
-    if (/^(?:NODE_ENV|VERCEL_ENV|NEXT_PUBLIC_VERCEL_ENV|REACT_APP_VERCEL_ENV)$/.test(name) && !["test", "development"].includes(value)) fail("Live runtime refused.");
-    if (/ALLOW_LIVE|ENABLE_LIVE|LIVE_PAYMENTS/.test(name) && !["0", "false"].includes(value)) fail("Live payment overrides refused.");
-    if (/^(?:NEXT_PUBLIC_)?PAYPAL_ENV$/.test(name) && readOutsideEnvValue(process.env, name) !== "sandbox") {
-      fail("Live PayPal mode refused.");
-    }
-    if (name === "DODO_PAYMENTS_ENVIRONMENT" && value !== "test_mode") fail("Live Dodo mode refused.");
-    if (/^(?:NEXT_PUBLIC_|REACT_APP_)?SANITY_DATASET$/.test(name) && value !== dataset) fail("Sanity dataset is not owned by this fixture.");
-    if (/^(?:NEXT_PUBLIC_|REACT_APP_)?SANITY_PROJECT_ID$/.test(name) && value !== "toolingfixture") fail("Sanity project is not a fixture.");
-    if (/(?:_URL|_API_BASE|_API_HOST)$/.test(name) && name !== "TEST_TARGET_FIXTURE") {
-      if (!origins.includes(localOrigin(value))) fail(`Target mismatch in ${name}.`);
-    }
-  }
-  if (process.env.IMPORT_CDP_COOKIES && process.env.IMPORT_CDP_COOKIES !== "0") fail("Shared browser cookie import is refused.");
-  if (process.env.CDP_ENDPOINT || (process.env.PLAYWRIGHT_BROWSER_MODE && process.env.PLAYWRIGHT_BROWSER_MODE !== "launch")) fail("Shared CDP browser access is refused.");
-  for (const name of ["FREE_BOOKING_RUN_ID", "PAID_BOOKING_RUN_ID"]) {
-    if (process.env[name] && process.env[name] !== fixture.runId) fail("Browser run ownership mismatch.");
-    process.env[name] = fixture.runId;
-  }
-  process.env.SANITY_PROJECT_ID = "toolingfixture";
-  process.env.SANITY_DATASET = dataset;
-  process.env.SANITY_WRITE_TOKEN = token;
-  process.env.BASE_URL = fixture.baseUrl;
-  process.env.PAYPAL_ENV = "sandbox";
-  process.env.PAYPAL_API_BASE = fixture.paypalApiUrl;
-  process.env.IMPORT_CDP_COOKIES = "0";
-  process.env.PLAYWRIGHT_BROWSER_MODE = "launch";
-  for (const name of ["TEST_USER_EMAIL", "FREE_BOOKING_EMAIL", "PAID_BOOKING_EMAIL"]) {
-    if (process.env[name] && !/^[a-z0-9._+-]+@fixture\.invalid$/i.test(process.env[name])) fail("Only fixture email recipients are allowed.");
-  }
-  installNetworkGuard(origins);
-  if (process.env.TEST_TARGET_VALIDATE_ONLY === "1") {
-    console.log(JSON.stringify({ runId: fixture.runId, origins, browser: browser ? "fresh-context" : null }));
-    process.exit(0);
-  }
-  return { ...fixture, dataset, token };
-}
-
 export async function guardBrowserContext(context, origins) {
   const allowed = new Set(browserOrigins(origins));
   if ([...allowed].some(origin => new URL(origin).hostname === productionHost)) await requireLoopbackMapping(context);
@@ -408,20 +355,6 @@ export async function guardBrowserContext(context, origins) {
   });
   await context.routeWebSocket(/.*/, socket => socket.close());
   return evidence;
-}
-
-export async function verifyFixtureOwnership(fixture) {
-  const origins = [...new Set([fixture.baseUrl, fixture.sanityApiUrl, fixture.paypalApiUrl, fixture.razorpayApiUrl].map(localOrigin))];
-  for (const origin of origins) {
-    const response = await fetch(`${origin}/.well-known/roo-test-fixture`);
-    const marker = await response.json().catch(() => null);
-    if (response.status !== 200 || marker?.version !== 1 || marker.runId !== fixture.runId || marker.isolated !== true ||
-        Object.keys(marker).some(key => !["version", "runId", "isolated", "origins"].includes(key)) ||
-        !Array.isArray(marker.origins) || marker.origins.length !== origins.length ||
-        marker.origins.some(value => !origins.includes(value)) || new Set(marker.origins).size !== origins.length) {
-      fail("Local service does not attest ownership of this isolated fixture run.");
-    }
-  }
 }
 
 if (process.env.TOOLING_NETWORK_GUARD === "1" || process.env.ROO_TEST_NETWORK_ORIGINS) {

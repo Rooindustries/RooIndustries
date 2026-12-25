@@ -1,7 +1,6 @@
 import { onMediaChange } from "./mediaQuery";
 
 const LOW_PERFORMANCE_CLASS = "low-performance-mode";
-const REDUCED_EFFECTS_CLASS = "perf-reduced-effects-mode";
 const REDUCED_MOTION_CLASS = "perf-reduced-motion-mode";
 
 let reducedMotionPreferred = false;
@@ -14,7 +13,6 @@ const applyRootClasses = () => {
   const root = typeof document !== "undefined" ? document.documentElement : null;
   if (!root) return;
   root.classList.toggle(LOW_PERFORMANCE_CLASS, true);
-  root.classList.toggle(REDUCED_EFFECTS_CLASS, false);
   root.classList.toggle(REDUCED_MOTION_CLASS, reducedMotionPreferred);
 };
 
@@ -35,10 +33,4 @@ export const initializePerformanceProfile = () => {
     }
     applyRootClasses();
   }
-  return {
-    profile: "lite",
-    source: "auto",
-    reason: "default-lite-mode",
-    prefersReducedMotion: reducedMotionPreferred,
-  };
 };
