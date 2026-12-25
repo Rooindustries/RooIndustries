@@ -4,7 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 
-export const FIXED_GROUPS = { navigation: ["section-nav.spec.js"], booking: ["booking-flow.spec.js"] };
+export const FIXED_GROUPS = {
+  navigation: ["section-nav.spec.js"],
+  booking: ["booking-flow.spec.js"],
+  sweep: ["public-route-sweep.spec.js"],
+};
 export const REST_GROUPS = ["rest-1", "rest-2", "rest-3", "rest-4"];
 export const REST_1_EXTRA_SECONDS = 70;
 
