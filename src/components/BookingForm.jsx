@@ -149,13 +149,13 @@ const createLocalSlotFormatters = (timeZone) => {
     return {
       time: new Intl.DateTimeFormat(undefined, { ...options, hour: "numeric", minute: "2-digit" }),
       timeWithZone: new Intl.DateTimeFormat(undefined, { ...options, hour: "numeric", minute: "2-digit", timeZoneName: "short" }),
-      date: new Intl.DateTimeFormat("en-US", { ...options, year: "numeric", month: "2-digit", day: "2-digit" }),
     };
   } catch {
     return {};
   }
 };
 
+const HOUR_MS = 60 * 60 * 1000;
 const formatLocalTime = (utcDate, formatter) => {
   try {
     return formatter.format(utcDate);
@@ -174,29 +174,10 @@ const disambiguateSlotLabels = (slots, formatters) => {
   }));
 };
 
-const getLocalDateKey = (utcDate, formatter) => {
-  try {
-    const parts = formatter.formatToParts(utcDate).reduce((acc, cur) => {
-      acc[cur.type] = cur.value;
-      return acc;
-    }, {});
-    const year = Number(parts.year);
-    const month = Number(parts.month);
-    const day = Number(parts.day);
-    if (!year || !month || !day) return "";
-    return new Date(year, month - 1, day).toDateString();
-  } catch {
-    const fallback = new Date(utcDate);
-    if (Number.isNaN(fallback.getTime())) return "";
-    fallback.setHours(0, 0, 0, 0);
-    return fallback.toDateString();
-  }
-};
-
-const getSlotLocalLabel = (utcDate, slotMap, formatters) => {
-  const dateKey = getLocalDateKey(utcDate, formatters.date);
-  return slotMap?.[dateKey]?.find((slot) => slot.slotId === utcDate.toISOString())?.localLabel ||
-    formatLocalTime(utcDate, formatters.time);
+const getSlotLocalLabel = (utcDate, formatters) => {
+  const label = formatLocalTime(utcDate, formatters.time);
+  const repeats = [-HOUR_MS, HOUR_MS].some((shift) => formatLocalTime(new Date(utcDate.getTime() + shift), formatters.time) === label);
+  return repeats ? formatLocalTime(utcDate, formatters.timeWithZone) : label;
 };
 
 const formatLocalDate = (utcDate, timeZone) => {
@@ -742,12 +723,9 @@ export default function BookingForm() {
     const samePackage = !myHold.packageTitle || !selectedPackage.title || myHold.packageTitle === selectedPackage.title;
     const utcDate = getUtcDateFromHold(myHold);
     if (utcDate && !Number.isNaN(utcDate.getTime())) {
-      const localDateKey = getLocalDateKey(utcDate, localSlotFormatters.date);
-      const localDate = localDateKey ? new Date(localDateKey) : null;
-      if (localDate && !Number.isNaN(localDate.getTime())) {
-        localDate.setHours(0, 0, 0, 0);
-        setSelectedDate(localDate);
-      }
+      const localDate = new Date(utcDate);
+      localDate.setHours(0, 0, 0, 0);
+      setSelectedDate(localDate);
     }
     if (samePackage && utcDate) {
       const slotId = utcDate.toISOString();
@@ -873,31 +851,15 @@ export default function BookingForm() {
     Object.entries(dateSlotMap).forEach(([hostDateKey, minutes]) => {
       const hostDate = new Date(hostDateKey);
       if (Number.isNaN(hostDate.getTime())) return;
-      const allowedMinutes = new Set((minutes || []).filter(Number.isFinite));
-      const visibleMinutes = new Set([...allowedMinutes, ...Array.from({ length: 24 }, (_, hour) => hour * 60)]);
-      visibleMinutes.forEach((minute) => {
-        if (!Number.isFinite(minute)) return;
+      (minutes || []).forEach((minute) => {
         const utcStart = getUtcFromHostLocal(hostDate.getFullYear(), hostDate.getMonth(), hostDate.getDate(), minute);
         if (Number.isNaN(utcStart.getTime())) return;
-        const localDateKey = getLocalDateKey(utcStart, localSlotFormatters.date);
-        if (!localDateKey) return;
-        const list = map[localDateKey] || [];
-        list.push({
-          slotId: utcStart.toISOString(),
-          utcStart,
-          localLabel: formatLocalTime(utcStart, localSlotFormatters.time),
-          isAllowed: allowedMinutes.has(minute),
-        });
-        map[localDateKey] = list;
+        (map[utcStart.toDateString()] ||= []).push({ slotId: utcStart.toISOString(), utcStart });
       });
     });
-    Object.entries(map).forEach(([key, list]) => {
-      map[key] = disambiguateSlotLabels(list, localSlotFormatters)
-        .filter((slot) => slot.isAllowed)
-        .sort((a, b) => a.utcStart - b.utcStart);
-    });
+    Object.values(map).forEach((list) => list.sort((a, b) => a.utcStart - b.utcStart));
     return map;
-  }, [dateSlotMap, localSlotFormatters]);
+  }, [dateSlotMap]);
 
   const availabilityReady = localSlotMap !== null && !availabilityLoading;
 
@@ -917,19 +879,14 @@ export default function BookingForm() {
   const earliestAvailableSlot = useMemo(() => {
     const earliest = availableSlots[0];
     if (!earliest) return null;
-    const localDateKey = getLocalDateKey(earliest.utcStart, localSlotFormatters.date);
-    const localDate = localDateKey ? new Date(localDateKey) : null;
-    if (!localDate || Number.isNaN(localDate.getTime())) return null;
+    const localDate = new Date(earliest.utcStart);
     localDate.setHours(0, 0, 0, 0);
-    return { ...earliest, localDate };
+    return { ...earliest, localLabel: getSlotLocalLabel(earliest.utcStart, localSlotFormatters), localDate };
   }, [availableSlots, localSlotFormatters]);
 
   const availableMonths = useMemo(() => [
-    ...new Set(availableSlots.map((slot) => {
-      const date = new Date(getLocalDateKey(slot.utcStart, localSlotFormatters.date));
-      return new Date(date.getFullYear(), date.getMonth(), 1).getTime();
-    })),
-  ], [availableSlots, localSlotFormatters]);
+    ...new Set(availableSlots.map((slot) => new Date(slot.utcStart.getFullYear(), slot.utcStart.getMonth(), 1).getTime())),
+  ], [availableSlots]);
   const shownMonth = new Date(month.getFullYear(), month.getMonth(), 1).getTime();
   const nextAvailableMonth = availableMonths.find((value) => value > shownMonth);
 
@@ -1214,13 +1171,12 @@ export default function BookingForm() {
           if (availSet.has(h * 60)) continue;
           const utcStart = getUtcFromHostLocal(hostDate.getFullYear(), hostDate.getMonth(), hostDate.getDate(), h * 60);
           if (Number.isNaN(utcStart.getTime())) continue;
-          if (getLocalDateKey(utcStart, localSlotFormatters.date) !== dateKey) continue;
+          if (utcStart.toDateString() !== dateKey) continue;
           const slotId = `unavail-${hostDateKey}-${h}`;
           if (availableSlotIds.has(slotId)) continue;
           unavailableSlots.push({
             slotId,
             utcStart,
-            localLabel: formatLocalTime(utcStart, localSlotFormatters.time),
             disabled: true,
             isBooked: false,
             isHeldOther: false,
@@ -1302,8 +1258,8 @@ export default function BookingForm() {
 
   const holdLocalTimeLabel = useMemo(() => {
     const utcDate = getUtcDateFromHold(myHold);
-    return utcDate ? getSlotLocalLabel(utcDate, localSlotMap, localSlotFormatters) : "";
-  }, [myHold, localSlotMap, localSlotFormatters]);
+    return utcDate ? getSlotLocalLabel(utcDate, localSlotFormatters) : "";
+  }, [myHold, localSlotFormatters]);
   const hasActiveHold = Boolean(myHold && holdCountdownMs !== null && (holdCountdownMs > 0 || isPaymentPendingHold));
   hasActiveHoldRef.current = hasActiveHold;
   const selectedSlotAvailable = Boolean(
@@ -1327,9 +1283,9 @@ export default function BookingForm() {
     if (!selectedSlot?.utcStart) return "";
     const utcStart = new Date(selectedSlot.utcStart);
     if (Number.isNaN(utcStart.getTime())) return "";
-    const timeLabel = getSlotLocalLabel(utcStart, localSlotMap, localSlotFormatters) || selectedSlot.localLabel;
+    const timeLabel = getSlotLocalLabel(utcStart, localSlotFormatters) || selectedSlot.localLabel;
     return `${formatShortLocalDate(utcStart, userTimeZone)} · ${timeLabel} (${userTimeZone})`;
-  }, [selectedSlot, userTimeZone, localSlotMap, localSlotFormatters]);
+  }, [selectedSlot, userTimeZone, localSlotFormatters]);
 
   const reviewBaseAmount = Math.max(0, toMoney(selectedPackage.price));
   const reviewStartTime = selectedSlot?.utcStart ? selectedSlot.utcStart.toISOString() : "";
@@ -1870,7 +1826,7 @@ export default function BookingForm() {
     const displayDate =
       formatLocalDate(selectedSlot.utcStart, userTimeZone) ||
       selectedDate.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
-    const displayTime = getSlotLocalLabel(selectedSlot.utcStart, localSlotMap, localSlotFormatters) || selectedSlot.localLabel;
+    const displayTime = getSlotLocalLabel(selectedSlot.utcStart, localSlotFormatters) || selectedSlot.localLabel;
     const finalReferralCode = String(appliedReferral?.code || "").trim();
     const finalCouponCode = String(appliedCoupon?.code || "").trim();
     const reviewAmount = toMoney(reviewDiscounts.finalAmount, reviewCurrency);
