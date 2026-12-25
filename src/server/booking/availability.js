@@ -5,55 +5,13 @@ import {
 } from "./slotPolicy.js";
 import { holdOwnsSlot } from "./holdOwnership.js";
 
-const BOOKINGS_QUERY = `*[_type == "booking"]{
-  _id,
-  startTimeUTC,
-  packageTitle,
-  originalOrderId,
-  status
-}`;
-const HOLDS_QUERY = `*[_type == "slotHold"]{
-  startTimeUTC,
-  _id,
-  phase,
-  expiresAt
-}`;
-const SLOT_LOCKS_QUERY = `*[_type == "bookingSlot" && status != "released"]{
-  _id,
-  bookingId,
-  startTimeUTC,
-  status
-}`;
-
-const HOLD_STATES = Object.freeze({
-  ACTIVE: "active",
-});
-
-
-const fetchBackendAvailability = async (readClient) => {
-  if (typeof readClient.fetchAvailability === "function") {
-    return readClient.fetchAvailability({
-      bookingsQuery: BOOKINGS_QUERY,
-      holdsQuery: HOLDS_QUERY,
-      slotLocksQuery: SLOT_LOCKS_QUERY,
-    });
-  }
-  const [bookings, holds, slotLocks] = await Promise.all([
-    readClient.fetch(BOOKINGS_QUERY),
-    readClient.fetch(HOLDS_QUERY),
-    readClient.fetch(SLOT_LOCKS_QUERY),
-  ]);
-  return { bookings, holds, slotLocks };
-};
-
 export async function getBookingAvailability({ client } = {}) {
   const primaryClient = client || createCommerceReadClient({backendOverride:"supabase"});
-  const [settings, occupancy] = await Promise.all([getBookingSettings({client:primaryClient}),fetchBackendAvailability(primaryClient)]);
-  const backendResults = [occupancy];
+  const [settings, { bookings, holds, slotLocks }] = await Promise.all([
+    getBookingSettings({ client: primaryClient }),
+    primaryClient.fetchAvailability(),
+  ]);
   const now = Date.now();
-  const bookings = backendResults.flatMap((result) => result.bookings || []);
-  const holds = backendResults.flatMap((result) => result.holds || []);
-  const slotLocks = backendResults.flatMap((result) => result.slotLocks || []);
   const occupied = new Map();
 
   filterActiveBookings(bookings).forEach((booking) => {
@@ -80,8 +38,6 @@ export async function getBookingAvailability({ client } = {}) {
         holdId,
         phase: String(hold?.phase || "").trim(),
         expiresAt: String(hold?.expiresAt || "").trim(),
-        isExpiredHold: false,
-        holdState: HOLD_STATES.ACTIVE,
       });
     });
 

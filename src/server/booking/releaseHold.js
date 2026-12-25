@@ -1,7 +1,7 @@
 import { createDataClient as createClient } from "../data/documentClient.js";
-import crypto from "crypto";
 import { verifyHoldToken } from "./holdToken.js";
 import { selectHoldAuthority } from "./holdAuthority.js";
+import { patchAtRevision, releasedHoldPatch } from "./holdOwnership.js";
 import { resolveSupabaseRuntimePolicy } from "../supabase/runtime.js";
 import { getClientAddress, requireRateLimit } from "../api/ref/rateLimit.js";
 import { logSafeError } from "../safeErrorLog.js";
@@ -11,18 +11,6 @@ const createReleaseClient = (backendOverride) =>
     {},
     { backendOverride, domain: "commerce" }
   );
-
-const fetchHoldById = async (client, holdId) => {
-  if (typeof client.getDocumentsByIds === "function") {
-    const docs = await client.getDocumentsByIds([holdId], {
-      documentTypes: ["slotHold"],
-    });
-    return docs.find((doc) => doc?._id === holdId) || null;
-  }
-  return client.fetch(`*[_type == "slotHold" && _id == $id][0]`, {
-    id: holdId,
-  });
-};
 
 export default async function handler(req, res) {
   if (String(req?.method || "").toUpperCase() !== "POST") {
@@ -58,7 +46,8 @@ export default async function handler(req, res) {
   const client = createReleaseClient(backend);
 
   try {
-    const hold = await fetchHoldById(client, holdId);
+    const docs = await client.getDocumentsByIds([holdId], { documentTypes: ["slotHold"] });
+    const hold = docs.find((doc) => doc?._id === holdId);
     if (!hold) {
       return res.status(404).json({ ok: false, message: "Hold not found" });
     }
@@ -81,19 +70,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const releasedAt = new Date().toISOString();
-    let patch = client.patch(holdId);
-    if (hold._rev && typeof patch.ifRevisionId === "function") {
-      patch = patch.ifRevisionId(hold._rev);
-    }
-    await patch
-      .set({
-        phase: "released",
-        releasedAt,
-        expiresAt: releasedAt,
-        holdNonce: crypto.randomUUID(),
-      })
-      .commit({ baseDocument: hold });
+    await patchAtRevision(client, hold, releasedHoldPatch(new Date().toISOString()));
     return res.status(200).json({ ok: true, message: "Hold released" });
   } catch (error) {
     if (Number(error?.statusCode || error?.status || 0) === 409) {

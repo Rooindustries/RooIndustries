@@ -1,4 +1,3 @@
-import { createRefReadClient } from "../api/ref/documentStore.js";
 import packagePricing from "../../lib/packagePricing.js";
 import { isBookingBlockingStatus } from "./bookingStatus.js";
 import { isExactWholeMinute } from "./slotIdentity.js";
@@ -178,21 +177,17 @@ export const isSlotAllowedForPackage = ({ settings, packageTitle = "", startTime
   };
 };
 
-export const hydrateBookingSettings = async ({ settingsDoc, client } = {}) => {
+export const hydrateBookingSettings = async ({ settingsDoc, client }) => {
   if (!settingsDoc) throw new Error("Missing booking settings.");
   const rawPackageDateSlots = Array.isArray(settingsDoc.packageDateSlots) ? settingsDoc.packageDateSlots : [];
   const targetIds = [
     ...new Set(rawPackageDateSlots.map((e) => e?.package?._ref).filter((v) => typeof v === "string" && v.trim())),
   ];
   if (!targetIds.length) return normalizeBookingSettings(settingsDoc);
-  const readClient = client || createRefReadClient();
   const packages = [];
   for (let i = 0; i < targetIds.length; i += 1000) {
     const chunk = targetIds.slice(i, i + 1000);
-    const fetched = typeof readClient.getDocumentsByIds === "function"
-      ? await readClient.getDocumentsByIds(chunk, { documentTypes: ["package"] })
-      : await readClient.fetch(`*[_type == "package" && _id in $ids]{_id,title}`, { ids: chunk });
-    if (Array.isArray(fetched)) packages.push(...fetched);
+    packages.push(...await client.getDocumentsByIds(chunk, { documentTypes: ["package"] }));
   }
   const byId = new Map(packages.map((pkg) => [pkg?._id, pkg]));
   return normalizeBookingSettings({
@@ -206,8 +201,8 @@ export const hydrateBookingSettings = async ({ settingsDoc, client } = {}) => {
   });
 };
 
-export const getBookingSettings = async ({ client } = {}) => {
-  const settings = await (client || createRefReadClient()).fetch(SETTINGS_QUERY, { id: BOOKING_SETTINGS_ID });
+export const getBookingSettings = async ({ client }) => {
+  const settings = await client.fetch(SETTINGS_QUERY, { id: BOOKING_SETTINGS_ID });
   if (!settings) throw new Error("Missing booking settings.");
   return normalizeBookingSettings(settings);
 };

@@ -17,10 +17,6 @@ export const requireEnvValue = (key, message = "") => {
   return value;
 };
 
-export const createRefReadClient = ({ perspective = "published" } = {}) => {
-  return createDocumentReadClient({ perspective });
-};
-
 export const createRefWriteClient = ({ backendOverride = "" } = {}) =>
   createDocumentWriteClient({ backendOverride });
 
