@@ -31,16 +31,6 @@ const getHeaderValue = (store, name) => {
   return key === "set-cookie" || values.length !== 1 ? [...values] : values[0];
 };
 
-const buildQueryObject = (searchParams) => {
-  const query = Object.create(null);
-  for (const [key, value] of searchParams.entries()) {
-    if (!(key in query)) query[key] = value;
-    else if (Array.isArray(query[key])) query[key].push(value);
-    else query[key] = [query[key], value];
-  }
-  return query;
-};
-
 const hasDuplicateQueryKeys = (searchParams) => {
   const seen = new Set();
   for (const key of searchParams.keys()) {
@@ -238,7 +228,7 @@ export const runLegacyApiHandler = async ({
   const req = {
     method,
     url: request.url,
-    query: { ...buildQueryObject(url.searchParams), ...query },
+    query: { ...Object.fromEntries(url.searchParams), ...query },
     body,
     headers,
     rawBody,

@@ -85,10 +85,6 @@ export default function FaqSection({
   }, [initialFaqCopy, initialQuestions]);
 
   useEffect(() => {
-    if (typeof window === "undefined") {
-      setActiveHash((location.hash || "").replace(/^#/, ""));
-      return undefined;
-    }
     const syncHash = (event) => {
       pendingPageScrollRef.current = null;
       const nextHash = String(event?.detail?.hash || window.location.hash || location.hash || "").replace(/^#/, "");

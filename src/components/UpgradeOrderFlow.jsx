@@ -50,7 +50,6 @@ export default function UpgradeOrderFlow({
   getTargetPackage,
   getFullPriceLabel,
   getFooterTargetLabel,
-  onEligibilityLoaded,
 }) {
   const navigate = useNavigate();
   const [orderId, setOrderId] = useState("");
@@ -107,7 +106,6 @@ export default function UpgradeOrderFlow({
         return;
       }
       setUpgradeInfo({ ...data, requestInput: snapshot.input });
-      onEligibilityLoaded?.(data);
     } catch (err) {
       if (!snapshot.isCurrent()) return;
       reportRequestError(err);
