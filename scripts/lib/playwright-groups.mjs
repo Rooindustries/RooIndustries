@@ -95,11 +95,3 @@ export const groupPattern = (files) => {
   const names = files.map((file) => escape(file.replace(/\.spec\.js$/, "")));
   return `/tests/(${names.join("|")})\\.spec\\.js$`;
 };
-
-export const readTimings = (timingsFile) => {
-  const candidates = [timingsFile, path.join(".github", "playwright-timings.json")];
-  for (const candidate of candidates) {
-    if (candidate && fs.existsSync(candidate)) return JSON.parse(fs.readFileSync(candidate, "utf8"));
-  }
-  throw new Error(`No Playwright timings file found in ${candidates.filter(Boolean).join(", ")}`);
-};
