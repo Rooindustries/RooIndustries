@@ -6,17 +6,16 @@ on:
 permissions:
   contents: read
 
-# Every queued smoke waits its turn in order (queue: max), so an older event can't push out the newest
-# deployment's smoke. Keying on environment and state keeps Preview and unfinished events in their own queues.
-concurrency:
-  group: production-smoke-${{ github.event.deployment.environment }}-${{ github.event.deployment_status.state }}
-  queue: max
-  cancel-in-progress: false
-
 jobs:
   smoke:
     name: Money-path smoke
     if: github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'Production'
+    # Every queued smoke waits its turn in order (queue: max), so an older event can't push out the newest
+    # deployment's smoke. Keying on environment and state keeps Preview and unfinished events in their own queues.
+    concurrency:
+      group: production-smoke-${{ github.event.deployment.environment }}-${{ github.event.deployment_status.state }}
+      queue: max
+      cancel-in-progress: false
     runs-on: ${{ vars.SMOKE_RUNNER || 'depot-ubuntu-24.04' }}
     timeout-minutes: 30
     env:
@@ -42,7 +41,7 @@ jobs:
     name: Smoke start watch
     if: github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'Production'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     permissions:
       actions: read
       issues: write
@@ -56,7 +55,7 @@ jobs:
           deadline=$((SECONDS + 1200))
           while :; do
             checked_at=$SECONDS
-            status="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+            status="$(timeout 30 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
               --jq '.jobs[] | select(.name == "Money-path smoke") | .status')" || status=
             echo "Money-path smoke: ${status:-unknown}"
             case "$status" in in_progress | completed) exit 0 ;; esac
@@ -71,9 +70,9 @@ jobs:
           echo "::error::$problem"
           title="Production smoke did not start in 20 minutes (run $GITHUB_RUN_ID)"
           for attempt in 1 2 3; do
-            if titles="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" --jq '.[] | select(.pull_request == null) | .title')"; then
+            if titles="$(timeout 30 gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" --jq '.[] | select(.pull_request == null) | .title')"; then
               grep -qxF "$title" <<< "$titles" && break
-              gh issue create --title "$title" --body "@serviroo $problem"$'\n\n'"$RUN_URL" && break
+              timeout 30 gh issue create --title "$title" --body "@serviroo $problem"$'\n\n'"$RUN_URL" && break
             fi
             echo "Couldn't open the issue (attempt $attempt)."
             sleep 20
