@@ -493,6 +493,9 @@ export async function createToolingContentFixture({
         if (failure === 'metric_write') throw Object.assign(new Error('Synthetic metric write outage.'), { status: 503, code: 'FIXTURE_METRIC_UNAVAILABLE' });
         call.status = 200;
         json(res, 200, {});
+      } else if (apiRoutes && req.method === 'POST' && url.pathname === '/rest/v1/rpc/roo_resolve_account_alias') {
+        call.status = 200;
+        json(res, 200, null);
       } else if (apiRoutes && req.method === 'POST' && url.pathname === '/rest/v1/rpc/roo_validate_referral_session') {
         if (session === 'unavailable') throw Object.assign(new Error('Synthetic account verification outage.'), { status: 503, code: 'FIXTURE_ACCOUNT_UNAVAILABLE' });
         if (session === 'network_error') {
