@@ -1,10 +1,10 @@
 import TourneyFooter from "./TourneyFooter";
 import TourneyThemeToggle from "./TourneyThemeToggle";
 
-export const Section = ({ id, eyebrow, title, children, wide = false }) => (
+export const Section = ({ id, eyebrow, title, children }) => (
   <section
     id={id}
-    className={wide ? "tourney-section tourney-section-wide" : "tourney-section"}
+    className="tourney-section"
     aria-labelledby={`${id}-title`}
   >
     <p className="tourney-eyebrow">{eyebrow}</p>
@@ -49,13 +49,10 @@ const TourneyStyles = () => (
       left: 0;
       right: 0;
       z-index: 50;
-      isolation: isolate;
       overflow: visible;
       border-bottom: 1px solid var(--tourney-border);
-      background: var(--gradient-glass);
-      box-shadow: var(--highlight-glass-top), var(--shadow-navbar-scrolled);
-      backdrop-filter: saturate(135%) blur(14px);
-      -webkit-backdrop-filter: saturate(135%) blur(14px);
+      background-color: var(--tourney-surface-strong);
+      box-shadow: var(--highlight-glass-top);
     }
     .tourney-nav-grid {
       position: absolute;
@@ -112,7 +109,6 @@ const TourneyStyles = () => (
       width: 56px;
       height: 56px;
       object-fit: contain;
-      filter: drop-shadow(0 0 18px color-mix(in srgb, var(--tourney-accent-glow) 26%, transparent));
     }
     .tourney-brand strong {
       display: block;
@@ -234,8 +230,6 @@ const TourneyStyles = () => (
       background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.035)), rgba(67, 20, 7, 0.48);
       padding: 0.72rem 1.15rem;
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 12px 28px rgba(2, 6, 23, 0.2);
-      backdrop-filter: blur(24px) saturate(150%);
-      -webkit-backdrop-filter: blur(24px) saturate(150%);
     }
     .tourney-registration-status strong {
       color: #fed7aa;
@@ -264,7 +258,6 @@ const TourneyStyles = () => (
     }
     .tourney-grid {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 1.125rem;
     }
     .tourney-section {
@@ -275,11 +268,6 @@ const TourneyStyles = () => (
       padding: 1.75rem;
       text-align: center;
       box-shadow: var(--tourney-card-shadow);
-      backdrop-filter: blur(4px);
-      -webkit-backdrop-filter: blur(4px);
-    }
-    .tourney-section-wide {
-      grid-column: 1 / -1;
     }
     .tourney-section h2 {
       margin: 0 auto;
@@ -305,20 +293,6 @@ const TourneyStyles = () => (
       font-size: 0.98rem;
       line-height: 1.62;
       text-align: left;
-    }
-    .tourney-section-body ul {
-      display: grid;
-      gap: 10px;
-      margin: 0;
-      padding-left: 20px;
-    }
-    .tourney-page .app-bg-grid-layer {
-      background-image: linear-gradient(45deg, var(--color-grid-line) 1px, transparent 1px);
-      background-size: 40px 40px;
-      opacity: var(--app-grid-opacity);
-    }
-    .tourney-page .app-bg-radial-layer {
-      background-image: radial-gradient(circle at center, rgba(14, 165, 233, 0.16), rgba(0, 31, 90, 0.12) 42%, transparent 74%);
     }
     .tourney-footer {
       color: var(--tourney-text-soft);
@@ -384,9 +358,6 @@ const TourneyStyles = () => (
       --tourney-card-shadow: var(--highlight-glass-top), var(--shadow-surface);
       background-image: var(--gradient-app-bg);
     }
-    html[data-theme="dark"] .tourney-page .app-bg-radial-layer {
-      background-image: var(--gradient-app-radial);
-    }
     html[data-theme="dark"] .tourney-nav-grid {
       opacity: 0.08;
     }
@@ -412,12 +383,9 @@ const TourneyStyles = () => (
         margin-left: 0;
       }
       .tourney-hero {
-        grid-template-columns: 1fr;
         min-height: 18rem;
       }
       .tourney-hero h1 { font-size: 3rem; }
-      .tourney-grid { grid-template-columns: 1fr; }
-      .tourney-section-wide { grid-column: auto; }
     }
     @media (max-width: 640px) {
       .tourney-page { --tourney-nav-offset: 5rem; }
@@ -454,41 +422,6 @@ const TourneyStyles = () => (
       }
       .tourney-section { padding: 22px; }
     }
-    html.low-performance-mode .tourney-page,
-    html.low-performance-mode #app-shell.tourney-page.is-performance-mode,
-    .tourney-page.is-performance-mode {
-      background-attachment: scroll !important;
-    }
-    .tourney-page.is-performance-mode { overflow: visible; }
-    html.low-performance-mode .tourney-nav,
-    .tourney-page.is-performance-mode .tourney-nav {
-      -webkit-backdrop-filter: none !important;
-      backdrop-filter: none !important;
-      background-image: none !important;
-      background-color: var(--tourney-surface-strong) !important;
-      box-shadow: var(--highlight-glass-top) !important;
-      isolation: auto !important;
-    }
-    html.low-performance-mode .app-bg-grid-layer,
-    html.low-performance-mode .app-bg-radial-layer,
-    .tourney-page.is-performance-mode .app-bg-grid-layer,
-    .tourney-page.is-performance-mode .app-bg-radial-layer {
-      display: none !important;
-    }
-    .tourney-page.is-performance-mode .tourney-registration-status,
-    .tourney-page.is-performance-mode .tourney-section {
-      -webkit-backdrop-filter: none !important;
-      backdrop-filter: none !important;
-    }
-    .tourney-page.is-performance-mode .tourney-brand-logo img {
-      filter: none !important;
-      text-shadow: none !important;
-    }
-    html.low-performance-mode .tourney-brand-logo img {
-      filter: none !important;
-      text-shadow: none !important;
-      box-shadow: none !important;
-    }
   `}</style>
 );
 
@@ -521,10 +454,8 @@ export const TourneyShell = ({ children }) => (
     <TourneyStyles />
     <div
       id="app-shell"
-      className="tourney-page relative min-h-screen flex flex-col overflow-hidden bg-scroll is-performance-mode"
+      className="tourney-page relative min-h-screen flex flex-col bg-scroll"
     >
-      <div className="app-bg-grid-layer absolute inset-0" />
-      <div className="app-bg-radial-layer absolute inset-0" />
       <TourneyNav />
       <main id="main-content" data-tourney-state="results" tabIndex={-1} className="relative z-10 flex flex-col flex-1">
         <div className="tourney-shell">{children}</div>

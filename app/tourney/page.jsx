@@ -49,7 +49,7 @@ export default function TourneyResultsPage() {
         </div>
       </section>
       <div className="tourney-grid">
-        <Section id="results" eyebrow="Final results" title="Our winners" wide>
+        <Section id="results" eyebrow="Final results" title="Our winners">
           <ol className="tourney-podium" aria-label="Tournament podium" role="list">
             <PodiumFinish place={1} label="Champions" team={results.champion} medal="gold" />
             <PodiumFinish place={2} label="Runners-up" team={results.runnerUp} medal="silver" />
@@ -64,7 +64,7 @@ export default function TourneyResultsPage() {
             </div>
           </div>
         </Section>
-        <Section id="faq" eyebrow="Tournament Q&A" title="Quick answers" wide>
+        <Section id="faq" eyebrow="Tournament Q&A" title="Quick answers">
           <dl className="tourney-faq-list">
             {tourneyFaqItems.map((item) => (
               <div key={item.question} className="tourney-faq-item">
@@ -74,7 +74,7 @@ export default function TourneyResultsPage() {
             ))}
           </dl>
         </Section>
-        <Section id="next" eyebrow="The next tournament" title="Stay Tuned." wide>
+        <Section id="next" eyebrow="The next tournament" title="Stay Tuned.">
           <p>Keep an eye out for what comes next.</p>
         </Section>
       </div>

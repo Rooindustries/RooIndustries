@@ -7,6 +7,7 @@ import packagePricing from "../lib/packagePricing";
 import { classifyHoldResponse } from "../lib/holdResponse";
 import { CHECKOUT_CONFIRMATION_EVENT, isHoldProtectedFromExpiry } from "../lib/checkoutConfirmation";
 import { CLIENT_REQUEST_TIMEOUT_MS } from "../lib/clientRequest";
+import { onMediaChange } from "../lib/mediaQuery";
 import { scrollWindowTo } from "../lib/scrollWindowTo";
 
 const { getPublicPackageTitle } = packagePricing;
@@ -17,19 +18,10 @@ const MOBILE_MAX_WIDTH = 780;
 const useIsMobileWidth = (maxWidth = MOBILE_MAX_WIDTH) => {
   const [isMobileWidth, setIsMobileWidth] = useState(false);
   useEffect(() => {
-    if (typeof window === "undefined") return undefined;
     const mediaQuery = window.matchMedia(`(max-width: ${maxWidth}px)`);
     const handleChange = (event) => setIsMobileWidth(event.matches);
     handleChange(mediaQuery);
-    if (typeof mediaQuery.addEventListener === "function") {
-      mediaQuery.addEventListener("change", handleChange);
-      return () => mediaQuery.removeEventListener("change", handleChange);
-    }
-    if (typeof mediaQuery.addListener === "function") {
-      mediaQuery.addListener(handleChange);
-      return () => mediaQuery.removeListener(handleChange);
-    }
-    return undefined;
+    return onMediaChange(mediaQuery, handleChange);
   }, [maxWidth]);
   return isMobileWidth;
 };

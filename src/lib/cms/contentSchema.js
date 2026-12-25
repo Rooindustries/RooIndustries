@@ -374,7 +374,6 @@ const definitions = [
     str("loginPath", "Login Path", { initialValue: "/login" }),
   ], {
     preview: { title: "heading" },
-    previewRule: "prepare({title}) {\n      return {title: title || 'Referral Box'}\n    }",
   }),
   doc("review", "Reviews", "site", false, [
     str("title", "Title"),
@@ -471,7 +470,6 @@ const definitions = [
     }),
   ], {
     preview: { siteMode: "siteMode" },
-    previewRule: "({siteMode}) => ({\n      title: 'Site Control',\n      subtitle: siteMode === 'live' ? 'Site Live' : 'Site Maintenance',\n    })",
   }),
   doc("supportedGames", "Supported Games Section", "site", true, [
     str("title", "Title", { initialValue: "Supported Games" }),
@@ -544,7 +542,6 @@ const definitions = [
     text("intro", "Short Intro Text", { rows: 3, description: "short line shown under the heading if u want." }),
   ], {
     preview: { title: "title", packageTitle: "targetPackage.title", slug: "slug.current" },
-    previewRule: "prepare({title, packageTitle, slug}) {\n      return {\n        title: title || 'Upgrade Link',\n        subtitle: [packageTitle, slug ? `/${slug}` : ''].filter(Boolean).join(' - '),\n      }\n    }",
   }),
 ];
 
@@ -708,7 +705,6 @@ export const validateContentDocument = (typeName, document, { current } = {}) =>
   return { ok: errors.length === 0, errors };
 };
 
-export const CMS_SERVER_VALIDATIONS = Object.freeze(["couponReferralCodeNamespace", "packageLookupNamespace", "liveReferenceTargets", "inboundReferences", "singletons", "verifiedAssets", "couponOperationalFields"]);
 export const createContentDefaults = (typeName) => {
   const schema = CONTENT_TYPES.find(type => type.name === typeName);
   const defaults = fields => Object.fromEntries(fields.filter(field => field.initialValue !== undefined).map(field => [field.name, JSON.parse(JSON.stringify(field.initialValue))]));

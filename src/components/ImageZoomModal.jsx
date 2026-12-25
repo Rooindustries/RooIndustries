@@ -1,38 +1,18 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Minus, Plus, X } from "lucide-react";
-import { useLowPerformanceMode } from "../lib/performanceMode";
 import { useDialogFocus } from "../lib/useDialogFocus";
 
 export default function ImageZoomModal({ src, alt, onClose, setIsModalOpen }) {
-  const lowPerformanceMode = useLowPerformanceMode();
   const [zoom, setZoom] = useState(1);
-  const [targetOffset, setTargetOffset] = useState({ x: 0, y: 0 });
-  const [currentOffset, setCurrentOffset] = useState({ x: 0, y: 0 });
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [dragStart, setDragStart] = useState(null);
-  const animationRef = useRef(null);
   const scrollLockRef = useRef(null);
   const closeButtonRef = useRef(null);
   const dialogRef = useRef(null);
   const [fadeIn, setFadeIn] = useState(false);
 
   useDialogFocus({ open: true, dialogRef, initialFocusRef: closeButtonRef, onClose });
-
-  useEffect(() => {
-    if (lowPerformanceMode) {
-      setCurrentOffset(targetOffset);
-      return undefined;
-    }
-    const animate = () => {
-      setCurrentOffset((prev) => ({
-        x: prev.x + (targetOffset.x - prev.x) * 0.2,
-        y: prev.y + (targetOffset.y - prev.y) * 0.2,
-      }));
-      animationRef.current = requestAnimationFrame(animate);
-    };
-    animationRef.current = requestAnimationFrame(animate);
-    return () => cancelAnimationFrame(animationRef.current);
-  }, [lowPerformanceMode, targetOffset]);
 
   useEffect(() => {
     setIsModalOpen?.(true);
@@ -58,8 +38,7 @@ export default function ImageZoomModal({ src, alt, onClose, setIsModalOpen }) {
     e.stopPropagation();
     setZoom((z) => Math.max(z - 0.12, 1));
     if (zoom <= 1.12) {
-      setTargetOffset({ x: 0, y: 0 });
-      setCurrentOffset({ x: 0, y: 0 });
+      setOffset({ x: 0, y: 0 });
     }
   };
 
@@ -100,7 +79,7 @@ export default function ImageZoomModal({ src, alt, onClose, setIsModalOpen }) {
         onMouseMove={(e) => {
           if (!dragStart || zoom <= 1) return;
           e.preventDefault();
-          setTargetOffset({ x: e.clientX - dragStart.x, y: e.clientY - dragStart.y });
+          setOffset({ x: e.clientX - dragStart.x, y: e.clientY - dragStart.y });
         }}
         onMouseUp={(e) => {
           e.preventDefault();
@@ -118,13 +97,11 @@ export default function ImageZoomModal({ src, alt, onClose, setIsModalOpen }) {
             if (zoom <= 1) return;
             e.preventDefault();
             e.stopPropagation();
-            setDragStart({ x: e.clientX - targetOffset.x, y: e.clientY - targetOffset.y });
+            setDragStart({ x: e.clientX - offset.x, y: e.clientY - offset.y });
           }}
-          className={`rounded-lg shadow-lg select-none object-contain max-h-[85vh] w-auto ${
-            lowPerformanceMode ? "" : "transition-transform duration-75 ease-linear"
-          }`}
+          className="rounded-lg shadow-lg select-none object-contain max-h-[85vh] w-auto"
           style={{
-            transform: `translate(${currentOffset.x / 1.2}px, ${currentOffset.y / 1.2}px) scale(${zoom})`,
+            transform: `translate(${offset.x / 1.2}px, ${offset.y / 1.2}px) scale(${zoom})`,
             cursor: zoom > 1 ? (dragStart ? "grabbing" : "grab") : "default",
           }}
           draggable="false"

@@ -100,8 +100,6 @@
   --gradient-gold-pill: linear-gradient( 90deg, rgba(245, 158, 11, 0.35) 0%, rgba(251, 191, 36, 0.22) 45%, rgba(245, 158, 11, 0.35) 100% );
   --shadow-gold-pill: 0 0 16px rgba(245, 158, 11, 0.9), 0 0 30px rgba(217, 119, 6, 0.65);
   --color-gold-border: rgba(252, 211, 77, 0.7);
-  --gradient-glint-text: linear-gradient( 90deg, #7dd3fc 0%, #22d3ee 38%, #dbeafe 52%, #38bdf8 70%, #2563eb 100% );
-  --text-shadow-glint: 0 0 12px rgba(56, 189, 248, 0.75), 0 0 28px rgba(14, 165, 233, 0.52), 0 0 52px rgba(37, 99, 235, 0.36);
   --text-shadow-heading: 0 0 15px rgba(56, 189, 248, 0.5);
   --text-shadow-heading-soft: 0 0 18px rgba(34, 211, 238, 0.25);
   --shadow-step-badge: 0 0 12px rgba(14, 165, 233, 0.3);
@@ -202,8 +200,6 @@ html[data-theme="dark"] {
   --gradient-gold-pill: linear-gradient( 90deg, rgba(255, 215, 110, 0.24) 0%, rgba(255, 232, 163, 0.14) 45%, rgba(255, 215, 110, 0.24) 100% );
   --shadow-gold-pill: 0 0 9px rgba(255, 215, 110, 0.44), 0 0 18px rgba(246, 200, 76, 0.24);
   --color-gold-border: rgba(255, 215, 110, 0.58);
-  --gradient-glint-text: linear-gradient( 90deg, #fff8e7 0%, #ffe8a3 32%, #ffd76e 52%, #f6c84c 72%, #fff0bd 100% );
-  --text-shadow-glint: 0 0 8px rgba(255, 232, 163, 0.3), 0 0 18px rgba(255, 215, 110, 0.2);
   --text-shadow-heading: 0 0 10px rgba(255, 232, 163, 0.28);
   --text-shadow-heading-soft: 0 0 12px rgba(255, 232, 163, 0.16);
   --shadow-step-badge: 0 0 12px rgba(255, 215, 110, 0.22);

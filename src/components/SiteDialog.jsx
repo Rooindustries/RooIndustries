@@ -2,7 +2,6 @@
 
 import React from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { useLowPerformanceMode } from "../lib/performanceMode";
 import SiteDialogFrame from "./SiteDialogFrame";
 
 const overlayVariants = {
@@ -17,30 +16,7 @@ const overlayVariants = {
   },
 };
 
-const modalContainerVariants = {
-  hidden: { opacity: 0, scale: 0.95, y: 15 },
-  visible: {
-    opacity: 1,
-    scale: 1,
-    y: 0,
-    transition: {
-      type: "spring",
-      damping: 25,
-      stiffness: 300,
-      mass: 0.8,
-      staggerChildren: 0.08,
-      delayChildren: 0.1,
-    },
-  },
-  exit: {
-    opacity: 0,
-    scale: 0.95,
-    y: 15,
-    transition: { duration: 0.2 },
-  },
-};
-
-const lowPerformanceVariants = {
+const panelVariants = {
   hidden: { opacity: 0, y: 6 },
   visible: {
     opacity: 1,
@@ -57,8 +33,6 @@ const lowPerformanceVariants = {
 const animatePresence = (content) => <AnimatePresence>{content}</AnimatePresence>;
 
 export default function SiteDialog(props) {
-  const lowPerformanceMode = useLowPerformanceMode();
-
   return (
     <SiteDialogFrame
       {...props}
@@ -69,7 +43,7 @@ export default function SiteDialog(props) {
         animate: "visible",
         exit: "exit",
         initial: "hidden",
-        variants: lowPerformanceMode ? lowPerformanceVariants : modalContainerVariants,
+        variants: panelVariants,
       }}
       presence={animatePresence}
     />

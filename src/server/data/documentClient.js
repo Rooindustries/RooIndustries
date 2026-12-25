@@ -10,6 +10,3 @@ export const createDocumentReadClient = ({ env = process.env, supabaseClient, ba
 };
 export const createDocumentWriteClient = createDocumentReadClient;
 export const createDataClient = (options = {}, connection = {}) => createDocumentWriteClient({...options,...connection});
-export const createOptionalDocumentWriteClient = (options = {}) => {
-  try { return createDocumentWriteClient(options); } catch { return null; }
-};
