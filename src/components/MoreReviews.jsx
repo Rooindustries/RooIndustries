@@ -6,8 +6,6 @@ import { reportRequestError } from "../lib/clientRequest";
 import { getPublicContent } from "../lib/publicContentClient";
 import ImageZoomModal from "./ImageZoomModal";
 
-const localDiscordReviews = [];
-
 const buildReviewImageUrl = (image, width) =>
   urlFor(image).width(width).format("webp").quality(85).url();
 
@@ -33,9 +31,7 @@ export default function Reviews({ initialData = null }) {
         __placeholder: true,
         key: `placeholder-${index}`,
       }))
-    : Array.isArray(reviews)
-    ? [...localDiscordReviews, ...reviews]
-    : [];
+    : reviews;
 
   const handleOpenZoom = (src, altText) => {
     setSelectedImage(src);

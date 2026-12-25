@@ -81,11 +81,10 @@ function ArrayInput({ field, path, value, onChange, readOnly, inputId, inputAria
   const primitive = ofTypes.every((item) => ["string", "number", "text", "url", "date"].includes(item.type));
   const listOptions = field.options?.list;
 
-  const replace = (next) => onChange(next.length ? next : []);
   const setAt = (index, next) => {
     const copy = items.slice();
     copy[index] = next;
-    replace(copy);
+    onChange(copy);
   };
   const move = (index, delta) => {
     const target = index + delta;
@@ -93,12 +92,12 @@ function ArrayInput({ field, path, value, onChange, readOnly, inputId, inputAria
     const copy = items.slice();
     const [entry] = copy.splice(index, 1);
     copy.splice(target, 0, entry);
-    replace(copy);
+    onChange(copy);
   };
   const remove = (index) => {
     const copy = items.slice();
     copy.splice(index, 1);
-    replace(copy);
+    onChange(copy);
   };
   const add = (itemType) => {
     const item = itemType.type === "object"
@@ -111,7 +110,7 @@ function ArrayInput({ field, path, value, onChange, readOnly, inputId, inputAria
             ? 0
             : "";
     if (item && typeof item === "object") setOpenKeys((keys) => new Set([...keys, item._key]));
-    replace([...items, item]);
+    onChange([...items, item]);
   };
 
   if (listOptions && primitive) {
@@ -127,7 +126,7 @@ function ArrayInput({ field, path, value, onChange, readOnly, inputId, inputAria
                 checked={items.includes(optionVal)}
                 disabled={readOnly}
                 onChange={(event) =>
-                  replace(event.target.checked ? [...items, optionVal] : items.filter((entry) => entry !== optionVal))
+                  onChange(event.target.checked ? [...items, optionVal] : items.filter((entry) => entry !== optionVal))
                 }
               />
               {optionTitle(option)}
@@ -450,7 +449,7 @@ export function ValueInput({ field, path, value, parent, onChange, readOnly = fa
       {...sharedInput}
       type={type === "url" && !field.allowRelative ? "url" : type === "email" ? "email" : "text"}
       value={typeof value === "string" ? value : value == null ? "" : String(value)}
-      maxLength={typeof field.max === "number" && type !== "number" ? field.max : undefined}
+      maxLength={typeof field.max === "number" ? field.max : undefined}
       onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)}
       onBlur={(e) => {
         if (readOnly || (type !== "url" && type !== "email")) return;

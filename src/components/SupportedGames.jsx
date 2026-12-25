@@ -148,50 +148,48 @@ export default function SupportedGames({ initialData = null }) {
             )}
           </div>
 
-          {(featuredGames.length > 0 || hasMore) && (
-            <div className="scroll-blur-lite rounded-2xl bg-surface-card ring-1 ring-line-soft backdrop-blur-sm p-4 sm:p-5 shadow-surface">
-              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2 sm:gap-3 md:gap-4">
-                {featuredGames.map((game, index) => (
-                  <GameCard
-                    key={game?._key || index}
-                    game={game}
-                    index={index}
-                  />
-                ))}
-              </div>
-
-              {hasMore && (
-                <div
-                  id="supported-games-more"
-                  className={
-                    "expand-section overflow-hidden " +
-                    (showAll
-                      ? "max-h-[8000px] opacity-100 mt-4"
-                      : "max-h-0 opacity-0 mt-0 pointer-events-none")
-                  }
-                  aria-hidden={!showAll}
-                >
-                  <div className="flex items-center gap-4 mb-4">
-                    <div className="flex-1 h-px bg-gradient-to-r from-transparent via-[color:var(--color-accent-soft)] to-transparent" />
-                    <span className="text-xs font-medium text-ink-muted uppercase tracking-widest">
-                      More Games
-                    </span>
-                    <div className="flex-1 h-px bg-gradient-to-r from-transparent via-[color:var(--color-accent-soft)] to-transparent" />
-                  </div>
-
-                  <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2 sm:gap-3 md:gap-4">
-                    {moreGames.map((game, index) => (
-                      <GameCard
-                        key={game?._key || index}
-                        game={game}
-                        index={index + featuredGames.length}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
+          <div className="scroll-blur-lite rounded-2xl bg-surface-card ring-1 ring-line-soft backdrop-blur-sm p-4 sm:p-5 shadow-surface">
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2 sm:gap-3 md:gap-4">
+              {featuredGames.map((game, index) => (
+                <GameCard
+                  key={game?._key || index}
+                  game={game}
+                  index={index}
+                />
+              ))}
             </div>
-          )}
+
+            {hasMore && (
+              <div
+                id="supported-games-more"
+                className={
+                  "expand-section overflow-hidden " +
+                  (showAll
+                    ? "max-h-[8000px] opacity-100 mt-4"
+                    : "max-h-0 opacity-0 mt-0 pointer-events-none")
+                }
+                aria-hidden={!showAll}
+              >
+                <div className="flex items-center gap-4 mb-4">
+                  <div className="flex-1 h-px bg-gradient-to-r from-transparent via-[color:var(--color-accent-soft)] to-transparent" />
+                  <span className="text-xs font-medium text-ink-muted uppercase tracking-widest">
+                    More Games
+                  </span>
+                  <div className="flex-1 h-px bg-gradient-to-r from-transparent via-[color:var(--color-accent-soft)] to-transparent" />
+                </div>
+
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2 sm:gap-3 md:gap-4">
+                  {moreGames.map((game, index) => (
+                    <GameCard
+                      key={game?._key || index}
+                      game={game}
+                      index={index + featuredGames.length}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
 
           {hasMore && (
             <div className="mt-8 sm:mt-10 flex items-center justify-center">

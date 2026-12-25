@@ -176,7 +176,7 @@ export default function Tools({ initialData = null }) {
                     </div>
                     {category && (
                       <span className="px-3 py-1 rounded-full text-[10px] tracking-[0.18em] uppercase border border-info-border bg-info-soft text-info-text">
-                        {category || "Tool"}
+                        {category}
                       </span>
                     )}
                   </div>

@@ -274,15 +274,13 @@ export default function MeetTheTeam({ onSeoData, initialData = null }) {
     [resolved.sections]
   );
 
-  const hasFooterCta = Boolean(resolved.footer.note || resolved.footer.buttonText || resolved.footer.buttonUrl);
-
   return (
     <section className="w-full text-ink">
       <div className="w-full bg-panel">
         <div className="px-5">
           <div className="mx-auto max-w-6xl text-center page-top pb-16 relative">
             <h1 className="section-title">{resolved.heroTitle}</h1>
-            {resolved.heroSubtitle && <p className="section-lede">{resolved.heroSubtitle}</p>}
+            <p className="section-lede">{resolved.heroSubtitle}</p>
           </div>
         </div>
 
@@ -376,23 +374,21 @@ export default function MeetTheTeam({ onSeoData, initialData = null }) {
           </div>
         ))}
 
-        {hasFooterCta && (
-          <div className="px-5">
-            <div className="mx-auto max-w-6xl py-16 text-center">
-              {resolved.footer.note && <p className="text-sm text-ink-muted">{resolved.footer.note}</p>}
-              {resolved.footer.buttonText && resolved.footer.buttonUrl && (
-                <a
-                  href={resolved.footer.buttonUrl}
-                  {...getLinkProps(resolved.footer.buttonUrl)}
-                  className="mt-5 inline-flex items-center gap-2 rounded-lg bg-gradient-to-br from-accent to-accent-strong px-7 py-3 text-sm font-semibold text-accent-contrast transition-all duration-200 hover:-translate-y-1 hover:shadow-glow-soft"
-                >
-                  {resolved.footer.showDiscordIcon && <SocialIcon type="discord" />}
-                  {resolved.footer.buttonText}
-                </a>
-              )}
-            </div>
+        <div className="px-5">
+          <div className="mx-auto max-w-6xl py-16 text-center">
+            <p className="text-sm text-ink-muted">{resolved.footer.note}</p>
+            {resolved.footer.buttonText && resolved.footer.buttonUrl && (
+              <a
+                href={resolved.footer.buttonUrl}
+                {...getLinkProps(resolved.footer.buttonUrl)}
+                className="mt-5 inline-flex items-center gap-2 rounded-lg bg-gradient-to-br from-accent to-accent-strong px-7 py-3 text-sm font-semibold text-accent-contrast transition-all duration-200 hover:-translate-y-1 hover:shadow-glow-soft"
+              >
+                {resolved.footer.showDiscordIcon && <SocialIcon type="discord" />}
+                {resolved.footer.buttonText}
+              </a>
+            )}
           </div>
-        )}
+        </div>
       </div>
     </section>
   );

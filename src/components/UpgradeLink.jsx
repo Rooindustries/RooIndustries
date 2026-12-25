@@ -88,15 +88,6 @@ export default function UpgradeLink() {
       getTargetPackage={(info) => info.targetPackage}
       getFullPriceLabel={(pkg) => `Full ${pkg?.title || "package"} price`}
       getFooterTargetLabel={(pkg) => pkg?.title || "the new package"}
-      onEligibilityLoaded={(data) => {
-        if (!linkInfo && data.upgradeLink) {
-          setLinkInfo({
-            title: normalizePackageText(data.upgradeLink.title),
-            intro: normalizePackageText(data.upgradeLink.intro),
-            targetPackage: data.targetPackage,
-          });
-        }
-      }}
       beforeForm={
         <>
           {linkLoading && <p className="mt-4 text-center text-sm text-ink-muted">Loading upgrade link...</p>}
