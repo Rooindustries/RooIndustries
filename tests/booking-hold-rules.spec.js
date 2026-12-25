@@ -1,55 +1,17 @@
 const { test: base, expect } = require("./fixtures/booking-flow.cjs");
-const { fork } = require("node:child_process");
-const { once } = require("node:events");
-const { nativeBinariesMissing } = require("./fixtures/native-fixture.cjs");
+const { nativeFixture, nativeBinariesMissing } = require("./fixtures/native-fixture.cjs");
 
 const test = base.extend({
-  native: [async ({}, use) => {
-    const child = fork(require.resolve("./fixtures/booking-hold.mjs"), ["--worker"], {
-      execArgv: [], stdio: ["ignore", "inherit", "inherit", "ipc"],
-    });
-    const pending = new Map();
-    let nextId = 0;
-    const ready = new Promise((resolve, reject) => {
-      child.on("message", message => {
-        if (message.ready) return resolve();
-        const request = pending.get(message.id);
-        if (!request) return;
-        pending.delete(message.id);
-        message.error ? request.reject(new Error(message.error)) : request.resolve(message.value);
-      });
-      child.on("exit", code => {
-        const error = new Error(`Booking fixture exited (${code})`);
-        reject(error);
-        for (const request of pending.values()) request.reject(error);
-        pending.clear();
-      });
-    });
-    const call = (method, ...args) => new Promise((resolve, reject) => {
-      const id = ++nextId;
-      pending.set(id, { resolve, reject });
-      child.send({ id, method, args });
-    });
-    try {
-      await ready;
-      await use({ post: (...args) => call("post", ...args), get: route => call("get", route), nextSlotDate: () => call("nextSlotDate"),
-        getHold: id => call("getHold", id), verifyHold: hold => call("verifyHold", hold),
-        expireHold: id => call("expireHold", id),
-        setPackageSlots: date => call("setPackageSlots", date), restoreSettings: () => call("restoreSettings"),
-        createBooking: start => call("createBooking", start), setHoldPhase: (id, phase) => call("setHoldPhase", id, phase),
-        snapshot: start => call("snapshot", start), evidence: () => call("evidence"),
-        resetRateLimits: () => call("resetRateLimits"),
-        rateWindow: () => call("rateWindow"), extraSlot: () => call("extraSlot"), nearSlot: () => call("nearSlot"),
-        setSlots: (date, times) => call("setSlots", date, times), setFault: mode => call("setFault", mode),
-        clearFault: mode => call("clearFault", mode) });
-    } finally {
-      if (child.exitCode === null) {
-        const exited = once(child, "exit");
-        await call("stop");
-        await exited;
-      }
-    }
-  }, { scope: "worker" }],
+  native: nativeFixture(require.resolve("./fixtures/booking-hold.mjs"), ["--worker"], call => ({ post: (...args) => call("post", ...args), get: route => call("get", route), nextSlotDate: () => call("nextSlotDate"),
+    getHold: id => call("getHold", id), verifyHold: hold => call("verifyHold", hold),
+    expireHold: id => call("expireHold", id),
+    setPackageSlots: date => call("setPackageSlots", date), restoreSettings: () => call("restoreSettings"),
+    createBooking: start => call("createBooking", start), setHoldPhase: (id, phase) => call("setHoldPhase", id, phase),
+    snapshot: start => call("snapshot", start), evidence: () => call("evidence"),
+    resetRateLimits: () => call("resetRateLimits"),
+    rateWindow: () => call("rateWindow"), extraSlot: () => call("extraSlot"), nearSlot: () => call("nearSlot"),
+    setSlots: (date, times) => call("setSlots", date, times), setFault: mode => call("setFault", mode),
+    clearFault: mode => call("clearFault", mode) })),
 });
 
 test.use({ javaScriptEnabled: true, timezoneId: "Asia/Kolkata", reducedMotion: "reduce", trace: "off" });
