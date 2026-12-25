@@ -18,7 +18,6 @@ import {
   BOOKING_DRAFT_STORAGE_KEY,
   CHECKOUT_BOOKING_STORAGE_KEY,
   migrateCheckoutStorageToSession,
-  persistBookingPackageSelection,
   readLinkReferralFromSession,
   readStoredCheckoutBooking,
   stripReservedCode,
@@ -40,7 +39,6 @@ import {
   toMoney,
 } from "../lib/checkoutCodes";
 import { trackEvent } from "../lib/analytics";
-import { bookingPackagePath } from "../lib/bookingPackagePath";
 import { useBookingPackage, useBookingPackageView } from "../lib/bookingPackageParam";
 import { isValidEmail } from "../lib/emailValidation";
 import { classifyHoldResponse } from "../lib/holdResponse";
@@ -54,7 +52,6 @@ const loadPackage = (title, apply) =>
     .catch(reportRequestError);
 
 const IST_OFFSET_MINUTES = 330;
-const FORM_PREFILL_KEY = "booking_form_prefill";
 const HOLD_STORAGE_KEY = "my_slot_hold";
 const BOOKING_DRAFT_KEY = BOOKING_DRAFT_STORAGE_KEY;
 let bookingPopHref = "";
@@ -240,13 +237,12 @@ const formatCountdown = (ms) => {
   return `${String(Math.floor(totalSeconds / 60)).padStart(2, "0")}:${String(totalSeconds % 60).padStart(2, "0")}`;
 };
 
-const indexBookedAndHeldSlots = (bookedSlots, { includeExpiredHolds = false } = {}) => {
+const indexBookedAndHeldSlots = (bookedSlots) => {
   const bookedSet = new Set();
   const heldMap = new Map();
   (bookedSlots || []).forEach((slot) => {
     if (!slot.startTimeUTC) return;
     if (slot.isHold) {
-      if (!includeExpiredHolds && slot.isExpiredHold) return;
       heldMap.set(slot.startTimeUTC, slot.holdId || "");
     } else {
       bookedSet.add(slot.startTimeUTC);
@@ -464,7 +460,6 @@ export default function BookingForm() {
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [slotAvailabilityNotice, setSlotAvailabilityNotice] = useState("");
   const [month, setMonth] = useState(new Date());
-  const [loading, setLoading] = useState(false);
   const [errorStep1, setErrorStep1] = useState("");
   const [errorStep2, setErrorStep2] = useState("");
   const [emailError, setEmailError] = useState("");
@@ -505,10 +500,8 @@ export default function BookingForm() {
     setShowVertexModal(false);
   }, []);
   useDialogFocus({ open: showVertexModal, dialogRef: planDialogRef, initialFocusRef: planCloseRef, onClose: closePlan });
-  const [vertexPackage, setVertexPackage] = useState(null);
   const [planPackage, setPlanPackage] = useState(null);
   const [modalPackage, setModalPackage] = useState(null);
-  const [modalMode, setModalMode] = useState("switch");
   const hydrating = useHydrating();
   const [pageFadeIn, setPageFadeIn] = useState(hydrating);
   const hydratedLocationKeyRef = useRef(hydrating ? location.key : null);
@@ -811,8 +804,7 @@ export default function BookingForm() {
   const normalizedPackageTitle = normalizePackageKey(selectedPackage.title);
   const isXoc = isTopPackageTitle(selectedPackage.title || selectedPackage.sourceTitle);
   const isVertexEssentials = normalizedPackageTitle.includes("vertex essential");
-  const displayPackage = modalPackage || vertexPackage;
-  const displayFeatureItems = getPackageFeatureItems(displayPackage || {});
+  const displayFeatureItems = getPackageFeatureItems(modalPackage || {});
   const isStep2Complete = useMemo(() => REQUIRED_DETAIL_FIELDS.every((k) => form[k].trim()), [form]);
 
   const detailMissing = (name) => errorStep2 === REQUIRED_DETAILS_ERROR && !form[name].trim();
@@ -1001,20 +993,6 @@ export default function BookingForm() {
     return () => clearTimeout(t);
   }, [location.key]);
 
-  // Prefill form if coming from XOC switch
-  useEffect(() => {
-    if (new URLSearchParams(location.search).get("prefillFromXoc") !== "1") return;
-    try {
-      const stored = readBrowserStorage("sessionStorage", FORM_PREFILL_KEY);
-      if (stored) {
-        setForm((prev) => normalizeForm({ ...prev, ...JSON.parse(stored) }));
-        removeBrowserStorage("sessionStorage", FORM_PREFILL_KEY);
-      }
-    } catch {
-      console.error("Failed to prefill booking form");
-    }
-  }, [location.search]);
-
   // Load persisted booking draft (keeps form + package when returning)
   useEffect(() => {
     try {
@@ -1156,17 +1134,10 @@ export default function BookingForm() {
 
   // Hide booking modal close button while viewing current plan modal
   useEffect(() => {
-    const body = document.body;
-    if (!body) return undefined;
-    if (showVertexModal && modalMode === "view") {
-      body.classList.add("view-plan-open");
-      return () => body.classList.remove("view-plan-open");
-    }
-    body.classList.remove("view-plan-open");
-    return undefined;
-  }, [showVertexModal, modalMode]);
-
-  useEffect(() => { loadPackage("Performance Vertex Overhaul", setVertexPackage); }, []);
+    if (!showVertexModal) return undefined;
+    document.body.classList.add("view-plan-open");
+    return () => document.body.classList.remove("view-plan-open");
+  }, [showVertexModal]);
 
   useEffect(() => {
     if (!selectedPackage.title) return undefined;
@@ -1195,7 +1166,6 @@ export default function BookingForm() {
         disabled: isBooked || isHeldOther || isPast,
         isBooked,
         isHeldOther,
-        isExpiredHold: false,
         isAllowed: true,
         isPast,
         isUnavailable: false,
@@ -1243,7 +1213,7 @@ export default function BookingForm() {
     if (d < startOfToday) return null;
     const daySlots = localSlotMap[d.toDateString()] || [];
     if (!daySlots.length) return null;
-    const { bookedSet, heldMap } = indexBookedAndHeldSlots(settings.bookedSlots, { includeExpiredHolds: true });
+    const { bookedSet, heldMap } = indexBookedAndHeldSlots(settings.bookedSlots);
     const now = new Date();
     let availableCount = 0;
     daySlots.forEach((slot) => {
@@ -1935,10 +1905,8 @@ export default function BookingForm() {
   };
 
   const handlePay = () => {
-    if (loading || validatingCode || restoredCodeCandidates) return;
-    setLoading(true);
+    if (validatingCode || restoredCodeCandidates) return;
     handleSubmit();
-    setLoading(false);
   };
 
   const warrantyCallout = getWarrantyCallout(selectedPackage);
@@ -2162,8 +2130,6 @@ export default function BookingForm() {
                                 const isMyHold = myHold && myHold.startTimeUTC === t.slotId;
                                 const slotClass = t.isUnavailable
                                   ? "bg-surface-input border-line-soft text-ink-muted cursor-not-allowed opacity-60"
-                                  : t.isExpiredHold
-                                    ? "bg-surface-input border-line-soft text-ink-muted cursor-not-allowed line-through opacity-50"
                                     : t.isBooked
                                       ? "bg-danger-soft border-danger-border text-danger-text cursor-not-allowed"
                                       : t.isHeldOther
@@ -2208,7 +2174,6 @@ export default function BookingForm() {
                         type="button"
                         onClick={() => {
                           if (lockingSlot) return;
-                          setModalMode("view");
                           setModalPackage(planPackage || selectedPackage);
                           setShowVertexModal(true);
                         }}
@@ -2516,14 +2481,10 @@ export default function BookingForm() {
                             onClick={handlePay}
                             disabled={validatingCode || Boolean(restoredCodeCandidates)}
                             className={`ri-booking-primary glow-button inline-flex w-full min-w-0 items-center justify-center gap-2 rounded-lg py-3 font-semibold transition ${
-                              loading || validatingCode || restoredCodeCandidates ? "cursor-wait opacity-60" : ""
+                              validatingCode || restoredCodeCandidates ? "cursor-wait opacity-60" : ""
                             }`}
                           >
-                            {loading
-                              ? "Preparing payment..."
-                              : validatingCode || restoredCodeCandidates
-                                ? "Checking code..."
-                                : "Continue to payment"}
+                            {validatingCode || restoredCodeCandidates ? "Checking code..." : "Continue to payment"}
                             <GlowLines />
                           </button>
                         </>
@@ -2548,7 +2509,7 @@ export default function BookingForm() {
           <AnimatePresence>
             {showVertexModal && (
               <motion.div
-                className={`ri-booking fixed inset-0 z-[100] ${modalMode === "view" ? "bg-transparent" : "bg-black/60"} backdrop-blur-lg flex items-center justify-center px-4`}
+                className="ri-booking fixed inset-0 z-[100] bg-transparent backdrop-blur-lg flex items-center justify-center px-4"
                 variants={OVERLAY_VARIANTS}
                 initial="hidden"
                 animate="visible"
@@ -2581,16 +2542,16 @@ export default function BookingForm() {
 
                   <motion.div variants={ITEM_VARIANTS}>
                     <div className="inline-flex items-center px-4 py-1.5 rounded-full text-xs font-semibold text-accent-contrast bg-info shadow-info-soft mb-4">
-                      {displayPackage?.tag || "For All Budget, Mid-Ranged and High End PCs"}
+                      {modalPackage.tag || "For All Budget, Mid-Ranged and High End PCs"}
                     </div>
                   </motion.div>
 
                   <motion.h3 id="booking-plan-title" variants={ITEM_VARIANTS} className="text-2xl font-bold text-info-text">
-                    {displayPackage.title}
+                    {modalPackage.title}
                   </motion.h3>
 
                   <motion.div variants={ITEM_VARIANTS} className="mt-2">
-                    <PriceDisplay pkg={displayPackage} size="modal" />
+                    <PriceDisplay pkg={modalPackage} size="modal" />
                   </motion.div>
 
                   <motion.ul className="mx-auto mt-4 w-fit max-w-full space-y-2 text-left text-sm text-info-text">
@@ -2608,47 +2569,6 @@ export default function BookingForm() {
                       </motion.li>
                     ))}
                   </motion.ul>
-
-                  {modalMode !== "view" && (
-                    <motion.div variants={ITEM_VARIANTS}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (lockingSlot) return;
-                          closePlan();
-                          setErrorStep2("");
-                          setPreventHoldAutoload(true);
-                          setStep(1);
-                          setSelectedDate(null);
-                          setSelectedSlot(null);
-                          const nextPackage = {
-                            title: displayPackage.title,
-                            price: displayPackage.price,
-                            tag: displayPackage?.tag || "",
-                          };
-                          try {
-                            persistDraft({ form: { ...form }, selectedPackage: nextPackage });
-                            persistBookingPackageSelection(nextPackage);
-                          } catch {
-                            console.error("Failed to store booking form draft");
-                          }
-                          const backgroundLocation = location.state?.backgroundLocation;
-                          navigate(bookingPackagePath(displayPackage.title), {
-                            state: {
-                              ...(backgroundLocation ? { backgroundLocation } : {}),
-                              bookingPackage: nextPackage,
-                            },
-                          });
-                        }}
-                        disabled={lockingSlot}
-                        className="ri-booking-primary glow-button w-full mt-6 py-3 rounded-lg font-semibold text-white shadow-[0_0_20px_rgba(56,189,248,0.4)] inline-flex items-center justify-center gap-2 opacity-90 hover:opacity-100 disabled:cursor-wait disabled:opacity-60"
-                        style={{ transition: "opacity 0.9s ease-in-out" }}
-                      >
-                        {displayPackage?.buttonText || "Book Now"}
-                        <GlowLines />
-                      </button>
-                    </motion.div>
-                  )}
                 </motion.div>
               </motion.div>
             )}

@@ -120,17 +120,12 @@ const normalizeBookingSettings = (settings = {}) => {
 };
 
 const resolvePackageSlotMap = (settings, packageTitle = "") => {
-  const normalized =
-    settings?.dateSlotMap && settings?.xocDateSlotMap &&
-    settings?.vertexEssentialsDateSlotMap && settings?.packageDateSlotMaps
-      ? settings
-      : normalizeBookingSettings(settings);
   const packageMap = getPackageTitleAliases(packageTitle)
     .map(normalizePackageKey)
-    .map((key) => (key ? normalized.packageDateSlotMaps?.[key] : null))
+    .map((key) => (key ? settings.packageDateSlotMaps[key] : null))
     .find(Boolean);
   const nonEmpty = (m) => Boolean(m && Object.keys(m).length > 0);
-  const { dateSlotMap: base, xocDateSlotMap: xoc, vertexEssentialsDateSlotMap: ess } = normalized;
+  const { dateSlotMap: base, xocDateSlotMap: xoc, vertexEssentialsDateSlotMap: ess } = settings;
   const isXoc = isTopPackageTitle(packageTitle);
   const isEss = normalizePackageKey(packageTitle).includes("vertex essential");
   if (nonEmpty(packageMap)) return packageMap;
@@ -167,14 +162,10 @@ export const isSlotAllowedForPackage = ({ settings, packageTitle = "", startTime
   const ownerSlot = getOwnerSlotDetails(startTimeUTC);
   const allowedMinutes = slotMap?.[ownerSlot.dateKey] || [];
   const minuteOfDay = ownerSlot.hour * 60 + ownerSlot.minute;
-  const exactWholeMinute = isExactWholeMinute(startTimeUTC);
   return {
     ...ownerSlot,
     slotMap,
-    allowedMinute: exactWholeMinute,
-    exactWholeMinute,
-    minuteOfDay,
-    allowed: Array.isArray(allowedMinutes) ? exactWholeMinute && allowedMinutes.includes(minuteOfDay) : false,
+    allowed: Array.isArray(allowedMinutes) && isExactWholeMinute(startTimeUTC) && allowedMinutes.includes(minuteOfDay),
   };
 };
 

@@ -22,20 +22,16 @@ const sizeClasses = {
 };
 
 export default function PriceDisplay({
-  pkg = null,
-  price = "",
-  compareAtPrice = "",
+  pkg,
   size = "card",
   className = "",
 }) {
-  const resolved = pkg
-    ? getPackagePricePresentation(
-        pkg.title,
-        pkg.price || price || pkg.compareAtPrice || pkg.originalPrice
-      )
-    : { price, compareAtPrice };
-  const currentPrice = resolved.price || price || "";
-  const oldPrice = resolved.compareAtPrice || compareAtPrice || "";
+  const resolved = getPackagePricePresentation(
+    pkg.title,
+    pkg.price || pkg.compareAtPrice || pkg.originalPrice
+  );
+  const currentPrice = resolved.price || "";
+  const oldPrice = resolved.compareAtPrice || "";
   const classes = sizeClasses[size] || sizeClasses.card;
 
   if (!currentPrice) return null;

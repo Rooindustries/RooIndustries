@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { HOME_SECTION_PREFETCH_BY_HASH, prefetchHomeSectionData, readHomeSectionData } from "./homeSectionData";
-import { alignToHashTarget, getCssHeaderOffsetPx } from "./scrollCoordinator";
+import { alignToHashTarget } from "./scrollCoordinator";
 import { useIsomorphicLayoutEffect } from "./useIsomorphicLayoutEffect";
 import { sanitizeBrowserSearch } from "./browserSearch";
 import {
@@ -27,7 +27,6 @@ let nextTripKey = 0;
 export const ownsTripEntry = (entry) =>
   typeof entry?.key === "string" && entry.key.startsWith(`section-${tripDocumentKey}-`);
 
-const getHeaderOffsetPx = () => getCssHeaderOffsetPx(110);
 const isPlainPrimaryClick = (event, link = event.currentTarget) =>
   !event.defaultPrevented &&
   !event.button &&
@@ -82,17 +81,7 @@ export function SectionNavigationProvider({ children }) {
 
   const alignTo = useCallback((hash, options = {}) => {
     cancelAlignment();
-    alignmentCleanupRef.current = alignToHashTarget({
-      hash,
-      behavior: "auto",
-      getOffsetPx: getHeaderOffsetPx,
-      stableFramesRequired: 8,
-      preAlignStableFramesRequired: 8,
-      maxWaitMs: 4200,
-      minRuntimeMs: 0,
-      observeMutations: true,
-      ...options,
-    });
+    alignmentCleanupRef.current = alignToHashTarget({ hash, ...options });
   }, [cancelAlignment]);
 
   const cancelSectionNavigation = useCallback((superseded = false) => {
