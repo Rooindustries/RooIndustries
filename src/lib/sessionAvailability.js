@@ -45,6 +45,8 @@ const findNextAvailableSession = (availability, now) => {
 
   getScheduleGroups(availability?.settings).forEach((slots) => {
     (slots || []).forEach((slot) => {
+      const lastStart = toUtcStart(slot?.date, "23:59");
+      if (lastStart && lastStart.getTime() < now) return;
       (slot?.times || []).forEach((time) => {
         const start = toUtcStart(slot?.date, time);
         if (!start) return;
