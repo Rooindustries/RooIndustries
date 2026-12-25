@@ -162,6 +162,21 @@ test.describe("referral reset acknowledgement", () => {
     expect(delivered.requests.find(call => call.path.endsWith("/roo_complete_referral_email_dispatch")).body.p_success).toBe(true);
   });
 
+  for (const [pathname, max, data] of [
+    ["/api/ref/login", 10, { code: "unknown-creator", password: "wrong-password" }],
+    ["/api/payment/providers", 60, undefined],
+  ]) {
+    test(`${pathname} refuses attempt ${max + 1} with one limiter call each`, async ({ baseURL }) => {
+      await apiFixture.configureApiFixture(baseURL, { reset: true });
+      const statuses = [];
+      for (let index = 0; index <= max; index += 1) statuses.push((await apiFixture.requestRoute(baseURL, pathname, { data })).status);
+      expect(statuses.indexOf(429)).toBe(max);
+      const { requests, documents } = await apiFixture.readApiFixture(baseURL);
+      expect(requests.filter(call => call.path.endsWith("/roo_consume_rate_limit"))).toHaveLength(max + 1);
+      expect(documents.filter(row => row._type === "rateLimitBucket")).toEqual([]);
+    });
+  }
+
   for (const offset of [15 * 60 * 1000, 1]) {
     test(`rejects malformed emails and preserves the admission limit ${offset}ms before reset`, async ({ baseURL }, testInfo) => {
       const boundary = Date.UTC(2030, 0, 1, 1);
