@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 
 export const FIXED_GROUPS = { navigation: ["section-nav.spec.js"], booking: ["booking-flow.spec.js"] };
 export const REST_GROUPS = ["rest-1", "rest-2", "rest-3", "rest-4"];
-export const REST_1_EXTRA_SECONDS = 250;
+export const REST_1_EXTRA_SECONDS = 70;
 
 const playwrightCli = createRequire(import.meta.url).resolve("@playwright/test/cli");
 const nativeOnly = new Set(["booking-hold.spec.js", "booking-hold-rules.spec.js", "booking-email-browser.spec.js", "booking-payment-recovery.spec.js", "booking-coupons.spec.js", "lookup-filters-browser.spec.js", "booking-slot-lifecycle.spec.js"]);
