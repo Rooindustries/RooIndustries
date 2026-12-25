@@ -4,7 +4,6 @@
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "dependencies": {
-    "@fontsource-variable/roboto-flex": "^5.2.8",
     "@paypal/react-paypal-js": "^8.9.2",
     "@portabletext/react": "^4.0.3",
     "@sentry/nextjs": "^11.7.0",
@@ -26,7 +25,6 @@
     "posthog-js": "1.441.2",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "react-helmet-async": "^2.0.5",
     "react-icons": "^5.5.0",
     "react-router": "7.18.3",
     "react-router-dom": "7.18.3",

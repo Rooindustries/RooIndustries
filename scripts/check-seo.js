@@ -66,7 +66,6 @@ for (const route of strictRoutes) {
 }
 
 const reviewsPath = path.join(process.cwd(), "src", "legacyPages", "Reviews.jsx");
-const seoConfigPath = path.join(process.cwd(), "src", "seoConfig.js");
 const seoLibPath = path.join(process.cwd(), "src", "lib", "seo.js");
 const biosGuideHtmlPath = path.join(process.cwd(), "public", "BIOSGuide", "index.html");
 const llmsTxtPath = path.join(process.cwd(), "public", "llms.txt");
@@ -287,10 +286,6 @@ if (/AggregateRating/i.test(reviewsContents)) {
   errors.push("Reviews page still contains AggregateRating markup.");
 }
 
-const seoConfigContents = fs.readFileSync(seoConfigPath, "utf8");
-if (/buildAggregateRatingJsonLd/.test(seoConfigContents)) {
-  errors.push("seoConfig still exports buildAggregateRatingJsonLd.");
-}
 const seoLibContents = fs.readFileSync(seoLibPath, "utf8");
 if (/"x-default"/.test(seoLibContents)) {
   errors.push("Invalid x-default meta usage is still present.");

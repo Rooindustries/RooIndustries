@@ -42,7 +42,7 @@ const revealWhenInView = (node) => {
   };
 };
 
-export default function About({ initialData = null, compact = false }) {
+export default function About({ initialData = null }) {
   const [aboutData, setAboutData] = useState(() => initialData);
 
   useEffect(() => {
@@ -58,11 +58,11 @@ export default function About({ initialData = null, compact = false }) {
     return (
       <section
         id="about"
-        className={compact ? "mx-auto h-full w-full max-w-sm text-center" : "mx-auto max-w-6xl pt-4 sm:pt-6 pb-16 px-4 sm:px-6 text-center"}
+        className="mx-auto h-full w-full max-w-sm text-center"
         aria-hidden="true"
       >
         <div
-          className={`${compact ? "h-full min-h-[280px]" : "mt-6 min-h-[360px]"} rounded-2xl`}
+          className="h-full min-h-[280px] rounded-2xl"
           style={{ ...RC, background: "var(--rc-bg)", border: "1px solid var(--rc-border-sub)" }}
         />
       </section>
@@ -73,7 +73,6 @@ export default function About({ initialData = null, compact = false }) {
   const recordTitle = aboutData.recordTitle || "3DMark Hall of Fame";
   const recordSubtitle = aboutData.recordSubtitle || "CPU Profile Global Hall of Fame - Official Entry";
   const recordButtonText = aboutData.recordButtonText || "See Official Leaderboard";
-  const recordNote = aboutData.recordNote || "Former #16 global CPU profile";
   const recordDetailsRaw = Array.isArray(aboutData.recordDetails)
     ? aboutData.recordDetails.filter((item) => item && (item.label || item.value || item.sub))
     : [];
@@ -90,127 +89,43 @@ export default function About({ initialData = null, compact = false }) {
     </svg>
   );
 
-  if (compact) {
-    const summaryStats = recordDetails.filter((detail) => !/^(cpu|gpu)$/i.test(String(detail.label || "").trim()));
-    return (
-      <section id="about" className="mx-auto h-full w-full max-w-sm text-center">
-        <div
-          ref={revealWhenInView}
-          className="ri-proof-card ri-reveal relative flex h-full flex-col overflow-hidden rounded-2xl p-5 sm:p-6"
-          style={{ ...cardSurface, "--ri-reveal-from": "translateY(16px)" }}
-        >
-          <p className="text-xs font-bold uppercase leading-4 tracking-[0.18em]" style={{ color: "var(--rc-accent)" }}>{recordBadgeText}</p>
-          <h3 className="mt-2 text-xl font-bold leading-7 tracking-tight">
-            <span className="ri-proof-title gold-flair-text">{recordTitle}</span>
-          </h3>
-          <p className="mt-1 text-sm leading-5 text-ink-secondary">{recordSubtitle.replace(/\s*[-–—]\s*Official Entry\s*$/i, "")}</p>
-
-          <dl className="ri-proof-summary my-5 grid grid-cols-3 gap-2 border-y border-line-soft py-4">
-            {summaryStats.map((detail, index) => (
-              <div key={detail?._key || `${detail.label}-${index}`} className="flex min-w-0 flex-col items-center text-center">
-                <dt className="text-xs uppercase leading-4 tracking-wider text-ink-muted">{detail.label}</dt>
-                <dd className="mt-1 whitespace-nowrap text-base font-semibold leading-6 tabular-nums text-ink min-[350px]:text-lg">{detail.value}</dd>
-              </div>
-            ))}
-          </dl>
-
-          <div className="mt-auto flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
-            <a
-              href={leaderboardHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="ri-proof-cta glow-button relative inline-flex min-h-10 whitespace-nowrap items-center justify-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold text-white hover:brightness-110"
-              style={{ background: "linear-gradient(135deg, var(--rc-cta), var(--rc-cta-end))", border: "1px solid var(--rc-border)" }}
-            >
-              {recordButtonText}
-              {arrowIcon("h-3 w-3", "true")}
-            </a>
-            <span className="ri-proof-note shrink-0 text-xs font-semibold">Former #16</span>
-          </div>
-        </div>
-      </section>
-    );
-  }
-
-  const [heroStat, ...specStats] = recordDetails;
+  const summaryStats = recordDetails.filter((detail) => !/^(cpu|gpu)$/i.test(String(detail.label || "").trim()));
   return (
-    <section id="about" className="mx-auto max-w-6xl pt-4 sm:pt-6 pb-16 px-4 sm:px-6 text-center">
-      <div className="mt-6">
-        <div
-          ref={revealWhenInView}
-          className="ri-proof-card ri-reveal relative mx-auto max-w-6xl overflow-hidden rounded-2xl"
-          style={{ ...cardSurface, "--ri-reveal-from": "translateY(20px)" }}
-        >
-          <div className="absolute inset-x-0 top-0 h-px" style={{ background: "linear-gradient(to right, transparent, var(--rc-accent), transparent)", opacity: 0.35 }} />
-          <div className="relative px-5 sm:px-8 py-5 sm:py-7">
-            <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-              <div className="space-y-1.5 text-center lg:text-left">
-                <p className="text-[11px] font-bold uppercase tracking-[0.3em]" style={{ color: "var(--rc-accent)" }}>{recordBadgeText}</p>
-                <h3 className="text-2xl sm:text-3xl lg:text-[2.25rem] font-bold tracking-tight leading-tight">
-                  <span className="ri-proof-title gold-flair-text">{recordTitle}</span>
-                </h3>
-                <p className="text-xs sm:text-sm" style={{ color: "var(--rc-text-muted)" }}>{recordSubtitle}</p>
-              </div>
+    <section id="about" className="mx-auto h-full w-full max-w-sm text-center">
+      <div
+        ref={revealWhenInView}
+        className="ri-proof-card ri-reveal relative flex h-full flex-col overflow-hidden rounded-2xl p-5 sm:p-6"
+        style={{ ...cardSurface, "--ri-reveal-from": "translateY(16px)" }}
+      >
+        <p className="text-xs font-bold uppercase leading-4 tracking-[0.18em]" style={{ color: "var(--rc-accent)" }}>{recordBadgeText}</p>
+        <h3 className="mt-2 text-xl font-bold leading-7 tracking-tight">
+          <span className="ri-proof-title gold-flair-text">{recordTitle}</span>
+        </h3>
+        <p className="mt-1 text-sm leading-5 text-ink-secondary">{recordSubtitle.replace(/\s*[-–—]\s*Official Entry\s*$/i, "")}</p>
 
-              <a
-                href={leaderboardHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="ri-proof-cta glow-button relative inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-xs sm:text-sm font-semibold text-white hover:brightness-110 active:translate-y-px transition-all duration-300 self-center shrink-0 lg:self-start"
-                style={{ background: "linear-gradient(135deg, var(--rc-cta), var(--rc-cta-end))", border: "1px solid var(--rc-border)", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.08)" }}
-              >
-                {recordButtonText}
-                {arrowIcon("h-3.5 w-3.5")}
-                <span className="glow-line glow-line-top" />
-                <span className="glow-line glow-line-right" />
-                <span className="glow-line glow-line-bottom" />
-                <span className="glow-line glow-line-left" />
-              </a>
+        <dl className="ri-proof-summary my-5 grid grid-cols-3 gap-2 border-y border-line-soft py-4">
+          {summaryStats.map((detail, index) => (
+            <div key={detail?._key || `${detail.label}-${index}`} className="flex min-w-0 flex-col items-center text-center">
+              <dt className="text-xs uppercase leading-4 tracking-wider text-ink-muted">{detail.label}</dt>
+              <dd className="mt-1 whitespace-nowrap text-base font-semibold leading-6 tabular-nums text-ink min-[350px]:text-lg">{detail.value}</dd>
             </div>
+          ))}
+        </dl>
 
-            <div className="mt-6 flex flex-col lg:flex-row gap-4 lg:gap-8 items-center lg:items-start">
-              {heroStat && (
-                <div className="flex flex-col items-center justify-center px-6 sm:px-10 py-3 lg:min-w-[160px]">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.3em]" style={{ color: "var(--rc-accent)" }}>{heroStat.label}</p>
-                  <p className="mt-1.5 text-5xl sm:text-6xl font-black tracking-tight tabular-nums leading-none" style={{ color: "var(--rc-text)" }}>{heroStat.value}</p>
-                </div>
-              )}
-
-              {specStats.length > 0 && (
-                <div className="flex max-w-full flex-1 flex-col justify-center">
-                  {specStats.map((detail, index) => (
-                    <div
-                      key={detail?._key || `${detail?.label || "detail"}-${index}`}
-                      ref={revealWhenInView}
-                      className="ri-reveal flex items-baseline gap-2 sm:gap-4 py-2.5"
-                      style={{
-                        ...(index > 0 ? { borderTop: "1px solid var(--rc-border-sub)" } : {}),
-                        "--ri-reveal-from": "translateX(-12px)",
-                        "--ri-reveal-duration": "0.3s",
-                        "--ri-reveal-delay": `${0.1 + index * 0.06}s`,
-                      }}
-                    >
-                      <span className="w-14 shrink-0 text-left text-[11px] font-semibold uppercase tracking-[0.2em]" style={{ color: "var(--rc-text-muted)" }}>
-                        {detail?.label || ""}
-                      </span>
-                      <span className="min-w-0 text-left text-sm sm:text-base font-semibold lg:truncate" style={{ color: "var(--rc-text)" }}>
-                        {detail?.value || ""}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {recordNote && (
-              <p className="mt-5 text-center text-[11px] sm:text-xs pt-4 font-semibold lg:text-left" style={{ borderTop: "1px solid var(--rc-border-sub)" }}>
-                <span className="ri-proof-note blue-glint-text">{recordNote}</span>
-              </p>
-            )}
-          </div>
+        <div className="mt-auto flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+          <a
+            href={leaderboardHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="ri-proof-cta glow-button relative inline-flex min-h-10 whitespace-nowrap items-center justify-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold text-white hover:brightness-110"
+            style={{ background: "linear-gradient(135deg, var(--rc-cta), var(--rc-cta-end))", border: "1px solid var(--rc-border)" }}
+          >
+            {recordButtonText}
+            {arrowIcon("h-3 w-3", "true")}
+          </a>
+          <span className="ri-proof-note shrink-0 text-xs font-semibold">Former #16</span>
         </div>
       </div>
-      <div className="h-3" />
     </section>
   );
 }
