@@ -2,10 +2,10 @@ import crypto from "crypto";
 import { createCommerceWriteClient } from "../api/ref/documentStore.js";
 import { issueHoldToken, verifyHoldToken } from "./holdToken.js";
 import { selectHoldAuthority } from "./holdAuthority.js";
-import { holdOwnsSlot } from "./holdOwnership.js";
+import { holdOwnsSlot, patchAtRevision, releasedHoldPatch } from "./holdOwnership.js";
 import { buildBookingSlotId, buildSlotHoldId, isExactWholeMinute, normalizeStartTimeUTC } from "./slotIdentity.js";
 import {
-  BOOKING_SETTINGS_ID, getBookingSettings, hydrateBookingSettings, isBookingBlockingStatus, isSlotAllowedForPackage,
+  BOOKING_SETTINGS_ID, hydrateBookingSettings, isBookingBlockingStatus, isSlotAllowedForPackage,
 } from "./slotPolicy.js";
 import { getClientAddress, requireRateLimit } from "../api/ref/rateLimit.js";
 import { logSafeError } from "../safeErrorLog.js";
@@ -16,7 +16,6 @@ import { normalizePaymentFailureCount } from "../api/payment/paymentFailureReaso
 export const HOLD_DURATION_MS = 20 * 60 * 1000;
 const BOOKING_BY_START_QUERY = `*[_type == "booking" && startTimeUTC == $startTimeUTC]{_id,status,originalOrderId}`;
 
-const createHoldClient = (backendOverride) => createCommerceWriteClient({ backendOverride });
 const statusOf = (error) => Number(error?.statusCode || error?.status || 0);
 const normalizeBookingList = (bookings) => (Array.isArray(bookings) ? bookings : bookings ? [bookings] : []);
 const hasBlockingBooking = (bookings) =>
@@ -25,16 +24,6 @@ const settle = (promise) => Promise.resolve(promise).then((value) => ({ ok: true
 const unwrapSettled = (result) => {
   if (!result?.ok) throw result?.error;
   return result.value;
-};
-
-const releasedHoldPatch = (releasedAt) => ({
-  phase: "released", releasedAt, expiresAt: releasedAt, holdNonce: crypto.randomUUID(),
-});
-
-const patchAtRevision = async (client, document, values, options = {}) => {
-  let patch = client.patch(document._id);
-  if (document?._rev && typeof patch.ifRevisionId === "function") patch = patch.ifRevisionId(document._rev);
-  return patch.set(values).commit({ ...options, ...(document?._rev ? { baseDocument: document } : {}) });
 };
 
 const verifyOwnedHoldToken = (hold, holdId, token, fallbackStartTimeUTC) =>
@@ -57,24 +46,6 @@ export const selectHoldBackend = ({ previousHoldId, previousHoldToken }) => {
   const previous = verifyHoldToken({ token: previousHoldToken, holdId: previousHoldId, ignoreExpiry: true });
   const policy = resolveSupabaseRuntimePolicy();
   return selectHoldAuthority({ tokenPayload: previous, fallbackBackend: policy.commercePrimaryBackend, policy });
-};
-
-const releasePreviousHold = async ({ previousHoldId, previousHoldToken, currentHoldId, prefetchedHold, prefetchedBackend }) => {
-  if (!previousHoldId || previousHoldId === currentHoldId || !previousHoldToken) return;
-  try {
-    const previousBackend = selectHoldBackend({ previousHoldId, previousHoldToken });
-    const client = createHoldClient(previousBackend);
-    const previousHold = prefetchedHold !== undefined && prefetchedBackend === previousBackend
-      ? prefetchedHold
-      : await client.fetch(`*[_type == "slotHold" && _id == $id][0]`, { id: previousHoldId });
-    if (!previousHold?._id) return;
-    const phase = String(previousHold.phase || "").trim().toLowerCase();
-    if (phase === "payment_pending" || phase === "released") return;
-    if (!verifyOwnedHoldToken(previousHold, previousHoldId, previousHoldToken)) return;
-    await patchAtRevision(client, previousHold, releasedHoldPatch(new Date().toISOString()), {});
-  } catch {
-    return;
-  }
 };
 
 const isStaleReleasedLock = (slotLock, bookingList) => {
@@ -116,25 +87,12 @@ export default async function handler(req, res) {
 
   let prefetchedBatch = null;
   let prefetchedBookings = null;
-  let prefetchedLegacy = null;
   if (validStartTime) {
     try {
-      client = createHoldClient(backend);
-      if (typeof client.getDocumentsByIds === "function") {
-        const batchIds = [BOOKING_SETTINGS_ID, slotLockId, holdId, ...(wantsPreviousHold ? [previousHoldId] : [])];
-        prefetchedBatch = settle(client.getDocumentsByIds(batchIds, { documentTypes: ["bookingSettings", "bookingSlot", "slotHold"] }));
-        prefetchedBookings = settle(client.fetch(BOOKING_BY_START_QUERY, { startTimeUTC: normalizedStartTimeUTC }));
-      } else {
-        prefetchedLegacy = {
-          settings: settle(getBookingSettings({ client })),
-          slotLock: settle(client.fetch(`*[_type == "bookingSlot" && _id == $id][0]`, { id: slotLockId })),
-          bookings: settle(client.fetch(BOOKING_BY_START_QUERY, { startTimeUTC: normalizedStartTimeUTC })),
-          existingHold: settle(client.fetch(`*[_type == "slotHold" && _id == $id][0]`, { id: holdId })),
-          previousHold: wantsPreviousHold
-            ? settle(client.fetch(`*[_type == "slotHold" && _id == $id][0]`, { id: previousHoldId }))
-            : null,
-        };
-      }
+      client = createCommerceWriteClient({ backendOverride: backend });
+      const batchIds = [BOOKING_SETTINGS_ID, slotLockId, holdId, ...(wantsPreviousHold ? [previousHoldId] : [])];
+      prefetchedBatch = settle(client.getDocumentsByIds(batchIds, { documentTypes: ["bookingSettings", "bookingSlot", "slotHold"] }));
+      prefetchedBookings = settle(client.fetch(BOOKING_BY_START_QUERY, { startTimeUTC: normalizedStartTimeUTC }));
     } catch (error) {
       clientError = error;
     }
@@ -156,26 +114,14 @@ export default async function handler(req, res) {
   const cutoverGeneration = controlResult.value.generation;
   try {
     if (clientError) throw clientError;
-    let settings, slotLock, existingHold, previousHold = null, matchingBookings;
-    let snapshotIncludesBarrier = false;
-
-    if (prefetchedBatch) {
-      const [batchResult, bookingsResult] = await Promise.all([prefetchedBatch, prefetchedBookings]);
-      const docs = unwrapSettled(batchResult);
-      matchingBookings = unwrapSettled(bookingsResult);
-      const byId = new Map(docs.map((doc) => [doc?._id, doc]));
-      slotLock = byId.get(slotLockId) || null;
-      existingHold = byId.get(holdId) || null;
-      previousHold = wantsPreviousHold ? byId.get(previousHoldId) || null : null;
-      settings = await hydrateBookingSettings({ settingsDoc: byId.get(BOOKING_SETTINGS_ID) || null, client });
-      snapshotIncludesBarrier = true;
-    } else {
-      const results = await Promise.all([
-        prefetchedLegacy.settings, prefetchedLegacy.slotLock, prefetchedLegacy.bookings,
-        prefetchedLegacy.existingHold, prefetchedLegacy.previousHold || Promise.resolve({ ok: true, value: null }),
-      ]);
-      [settings, slotLock, matchingBookings, existingHold, previousHold] = results.map(unwrapSettled);
-    }
+    const [batchResult, bookingsResult] = await Promise.all([prefetchedBatch, prefetchedBookings]);
+    const docs = unwrapSettled(batchResult);
+    const matchingBookings = unwrapSettled(bookingsResult);
+    const byId = new Map(docs.map((doc) => [doc?._id, doc]));
+    const slotLock = byId.get(slotLockId) || null;
+    let existingHold = byId.get(holdId) || null;
+    const previousHold = wantsPreviousHold ? byId.get(previousHoldId) || null : null;
+    const settings = await hydrateBookingSettings({ settingsDoc: byId.get(BOOKING_SETTINGS_ID) || null, client });
 
     const slot = isSlotAllowedForPackage({ settings, packageTitle, startTimeUTC: normalizedStartTimeUTC });
     if (!slot.allowed) return res.status(400).json({ ok: false, message: "This time is not available for the selected package." });
@@ -215,25 +161,15 @@ export default async function handler(req, res) {
       return res.status(409).json({ ok: false, message: "This slot is already booked." });
     }
 
-    if (staleReleasedLock || !snapshotIncludesBarrier) {
-      let currentSlotLock, currentMatchingBookings;
-      if (staleReleasedLock && typeof client.getDocumentsByIds === "function") {
-        const [recheckDocs, recheckBookings] = await Promise.all([
-          client.getDocumentsByIds([slotLockId, holdId], { documentTypes: ["bookingSlot", "slotHold"] }),
-          client.fetch(BOOKING_BY_START_QUERY, { startTimeUTC: normalizedStartTimeUTC }),
-        ]);
-        const recheckById = new Map(recheckDocs.map((doc) => [doc?._id, doc]));
-        currentSlotLock = recheckById.get(slotLockId) || null;
-        existingHold = recheckById.get(holdId) || null;
-        currentMatchingBookings = recheckBookings;
-      } else {
-        if (staleReleasedLock) existingHold = await client.fetch(`*[_type == "slotHold" && _id == $id][0]`, { id: holdId });
-        [currentSlotLock, currentMatchingBookings] = await Promise.all([
-          client.fetch(`*[_type == "bookingSlot" && _id == $id][0]`, { id: slotLockId }),
-          client.fetch(BOOKING_BY_START_QUERY, { startTimeUTC: normalizedStartTimeUTC }),
-        ]);
-      }
-      if ((currentSlotLock && currentSlotLock.status !== "released") || hasBlockingBooking(currentMatchingBookings)) {
+    if (staleReleasedLock) {
+      const [recheckDocs, recheckBookings] = await Promise.all([
+        client.getDocumentsByIds([slotLockId, holdId], { documentTypes: ["bookingSlot", "slotHold"] }),
+        client.fetch(BOOKING_BY_START_QUERY, { startTimeUTC: normalizedStartTimeUTC }),
+      ]);
+      const recheckById = new Map(recheckDocs.map((doc) => [doc?._id, doc]));
+      const currentSlotLock = recheckById.get(slotLockId) || null;
+      existingHold = recheckById.get(holdId) || null;
+      if ((currentSlotLock && currentSlotLock.status !== "released") || hasBlockingBooking(recheckBookings)) {
         return res.status(409).json({ ok: false, message: "This slot is already booked." });
       }
     }
@@ -285,16 +221,11 @@ export default async function handler(req, res) {
     const shouldReleasePrevious = Boolean(
       ownsPreviousHold && previousHold?._id && previousHold._rev && previousPhase !== "released" && previousPhase !== "payment_pending"
     );
-    const canBundlePreviousRelease = Boolean(
-      shouldReleasePrevious && typeof client.transaction === "function" && (!existingHold || existingHold._rev)
-    );
     const writeTargetHoldOnly = () => (existingHold ? patchAtRevision(client, existingHold, holdValues) : client.create(holdValues));
 
     let created;
-    let releasedPreviousAtomically = false;
-    let atomicReleaseFailed = false;
     try {
-      if (canBundlePreviousRelease) {
+      if (shouldReleasePrevious) {
         const tx = client.transaction();
         if (existingHold) tx.patch(holdId, (p) => p.ifRevisionId(existingHold._rev).set(holdValues));
         else tx.create(holdValues);
@@ -302,10 +233,8 @@ export default async function handler(req, res) {
         try {
           const committed = await tx.commit({ knownDocuments: new Map([[holdId, existingHold || null], [previousHold._id, previousHold]]) });
           created = committed?.results?.find((doc) => doc?._id === holdId) || holdValues;
-          releasedPreviousAtomically = true;
         } catch (error) {
           if (statusOf(error) !== 409 && statusOf(error) !== 404) throw error;
-          atomicReleaseFailed = true;
           created = await writeTargetHoldOnly();
         }
       } else {
@@ -319,13 +248,7 @@ export default async function handler(req, res) {
     }
 
     try {
-      const response = issueResponse({ hold: created || holdValues, startTimeUTC: normalizedStartTimeUTC, expiresAt, holdNonce, backend, res });
-      if (shouldReleasePrevious && !releasedPreviousAtomically && !atomicReleaseFailed) {
-        await releasePreviousHold({
-          previousHoldId, previousHoldToken, currentHoldId: holdId, prefetchedHold: previousHold, prefetchedBackend: backend,
-        });
-      }
-      return response;
+      return issueResponse({ hold: created || holdValues, startTimeUTC: normalizedStartTimeUTC, expiresAt, holdNonce, backend, res });
     } catch (error) {
       await patchAtRevision(client, created || holdValues, releasedHoldPatch(new Date().toISOString())).catch(() => {});
       throw error;

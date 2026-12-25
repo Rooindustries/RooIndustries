@@ -15,10 +15,10 @@ export class CommerceStore {
       Number(client.cutoverGeneration ?? cutoverGeneration) || 0
     );
     this.commerceOnly = true;
-    if (typeof client.getDocumentsByIds === "function") {
-      this.getDocumentsByIds = (ids, options) =>
-        this.client.getDocumentsByIds(ids, options);
-    }
+  }
+
+  getDocumentsByIds(ids, options) {
+    return this.client.getDocumentsByIds(ids, options);
   }
 
   fetch(query, params) {
@@ -49,16 +49,8 @@ export class CommerceStore {
       : this.client.fetch(`*[_id == $id][0]`, { id });
   }
 
-  async fetchAvailability({ bookingsQuery, holdsQuery, slotLocksQuery } = {}) {
-    if (typeof this.client.fetchAvailability === "function") {
-      return this.client.fetchAvailability();
-    }
-    const [bookings, holds, slotLocks] = await Promise.all([
-      this.client.fetch(bookingsQuery),
-      this.client.fetch(holdsQuery),
-      this.client.fetch(slotLocksQuery),
-    ]);
-    return { bookings, holds, slotLocks };
+  fetchAvailability() {
+    return this.client.fetchAvailability();
   }
 
   create(document, ...args) {
