@@ -1,5 +1,4 @@
 const { test, expect, devices } = require("@playwright/test");
-const evidence = require("./fixtures/home-cta-evidence.cjs");
 
 const BASE_URL = process.env.BASE_URL;
 if (!BASE_URL) {
@@ -52,7 +51,6 @@ const clickAndMeasure = async (page, linkName, hash, selector) => {
         window.__heroCtaScrollProbe.startedAt
     ),
   }));
-  await evidence.record(page, state, selector);
   return state;
 };
 
@@ -106,7 +104,5 @@ test("hero CTAs settle promptly on phone layouts", async ({ page }) => {
 test.beforeEach(async ({ context, page, baseURL, javaScriptEnabled, hasTouch, isMobile, userAgent, browserName }, testInfo) => {
   const { guardBrowserContext } = await import("../scripts/lib/test-target-safety.mjs");
   await guardBrowserContext(context, [baseURL]);
-  await evidence.begin(page, testInfo, { baseURL, javaScriptEnabled, hasTouch, isMobile, userAgent, browserName, browserVersion: context.browser().version() });
 });
 
-test.afterEach(async ({ page }, testInfo) => evidence.finish(page, testInfo));
