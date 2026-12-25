@@ -1,30 +1,11 @@
 import releaseHoldHandler from "../../../src/server/booking/releaseHold";
-import { runLegacyApiHandler } from "../../../src/lib/nextApiAdapter";
-import { after } from "next/server";
-import { recordCommerceResponseMetric } from "../../../src/server/supabase/commerceMetrics";
+import { runBookingRoute } from "../../../src/server/booking/commerceRoute";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-async function handle(request, methodOverride) {
-  const startedAt = performance.now();
-  const response = await runLegacyApiHandler({
-    request,
-    handler: releaseHoldHandler,
-    methodOverride,
-  });
-  const metricResponse = response.clone();
-  try {
-    after(() => recordCommerceResponseMetric({
-      route: "booking/release-hold",
-      durationMs: performance.now() - startedAt,
-      statusCode: response.status,
-      response: metricResponse,
-    }));
-  } catch {}
-
-  return response;
-}
+const handle = (request, methodOverride) =>
+  runBookingRoute({ request, handler: releaseHoldHandler, methodOverride, route: "booking/release-hold" });
 
 export const GET = (request) => handle(request, "GET");
 export const POST = (request) => handle(request, "POST");

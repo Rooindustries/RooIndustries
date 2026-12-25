@@ -4,18 +4,10 @@ import { reportRequestError } from "../lib/clientRequest";
 import { getPublicContent } from "../lib/publicContentClient";
 import { useDialogFocus } from "../lib/useDialogFocus";
 import useHomeSectionLinkHandler from "../lib/useHomeSectionLinkHandler";
+import GlowLines from "./GlowLines";
 
 const optimizeIconUrl = (url) => (url ? `${url}${url.includes("?") ? "&" : "?"}auto=format&fit=max&w=64&h=64` : "");
 const normalizeTools = (tools) => tools.map((tool) => ({ ...tool, iconUrl: optimizeIconUrl(tool?.iconUrl) }));
-const GlowLines = () => (
-  <>
-    <span className="glow-line glow-line-top" />
-    <span className="glow-line glow-line-right" />
-    <span className="glow-line glow-line-bottom" />
-    <span className="glow-line glow-line-left" />
-  </>
-);
-
 export default function Tools({ initialData = null }) {
   const handleHomeSectionLink = useHomeSectionLinkHandler();
   const [tools, setTools] = useState(() => (Array.isArray(initialData) ? normalizeTools(initialData) : []));

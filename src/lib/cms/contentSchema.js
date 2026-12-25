@@ -1,5 +1,6 @@
 import { UPGRADE_LINK_SLUG_PATTERN } from "../globalCmsContract.js";
 import { isValidEmail } from "../emailValidation.js";
+import { CMS_SYSTEM_FIELDS } from "./contentPreservation.js";
 import { isUnusedField, markFieldUsage, fieldUsageContext } from "./fieldUsage.js";
 
 const PORTABLE_TEXT_BLOCK_DEFAULTS = {
@@ -552,7 +553,6 @@ export const PORTABLE_TEXT_DEFAULTS = Object.freeze({ ...PORTABLE_TEXT_BLOCK_DEF
 const plainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const canonical = (value) => JSON.stringify(value, (_, item) => plainObject(item) ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 const equal = (a, b) => canonical(a) === canonical(b);
-const systemFields = new Set(["_id", "_type", "_rev", "_createdAt", "_updatedAt", "_createdBy", "_originalId", "_system"]);
 const keyPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const refPattern = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,255}$/;
 const hasValue = value => value !== undefined && value !== null && value !== "";
@@ -589,7 +589,7 @@ export const validateContentDocument = (typeName, document, { current } = {}) =>
   if (canonical(document).length > 1000000) return { ok: false, errors: [{ path: "$", message: "Document exceeds 1 MB." }] };
   const unknown = (value, known, previous, path, root = false) => {
     for (const key of Object.keys(value)) {
-      if (known.has(key) || (root && (systemFields.has(key) || key.startsWith("_supabase"))) || (!root && ["_key", "_type"].includes(key))) continue;
+      if (known.has(key) || (root && (CMS_SYSTEM_FIELDS.has(key) || key.startsWith("_supabase"))) || (!root && ["_key", "_type"].includes(key))) continue;
       if (!previous || !Object.hasOwn(previous, key) || !equal(previous[key], value[key])) fail(`${path}.${key}`, "Unknown fields may only retain their stored value.");
     }
   };

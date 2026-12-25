@@ -11,38 +11,6 @@ const INTERCOM_APP_ID =
 const INTERCOM_SCRIPT_ID = "intercom-embed-script";
 const INTERCOM_SRC = `https://widget.intercom.io/widget/${INTERCOM_APP_ID}`;
 
-const normalizePath = (path) => {
-  if (typeof path !== "string") return "";
-  if (path === "/") return "/";
-  return path.replace(/\/+$/, "");
-};
-
-const isRouteDisabled = (pathname, disabledRoutes) => {
-  if (!Array.isArray(disabledRoutes) || disabledRoutes.length === 0) {
-    return false;
-  }
-
-  const normalizedPath = normalizePath(pathname);
-
-  return disabledRoutes.some((route) => {
-    if (route instanceof RegExp) {
-      return route.test(normalizedPath);
-    }
-
-    const normalizedRoute = normalizePath(route);
-    if (!normalizedRoute) return false;
-
-    if (normalizedRoute === "/") {
-      return normalizedPath === "/";
-    }
-
-    return (
-      normalizedPath === normalizedRoute ||
-      normalizedPath.startsWith(`${normalizedRoute}/`)
-    );
-  });
-};
-
 const createIntercomSettings = ({ hideLauncher = false } = {}) => ({
   app_id: INTERCOM_APP_ID,
   alignment: "right",
@@ -116,13 +84,11 @@ const injectIntercomScript = () => {
   }
 };
 
-function IntercomMessenger({ disabledRoutes = [], disabled = false }) {
+function IntercomMessenger({ disabled }) {
   const location = useLocation();
   const isDisabledRef = useRef(false);
   const isMountedRef = useRef(false);
   const pathname = location.pathname || "/";
-  const isDisabled =
-    Boolean(disabled) || isRouteDisabled(pathname, disabledRoutes);
 
   useIsomorphicLayoutEffect(() => {
     isMountedRef.current = true;
@@ -132,8 +98,8 @@ function IntercomMessenger({ disabledRoutes = [], disabled = false }) {
   }, []);
 
   useIsomorphicLayoutEffect(() => {
-    isDisabledRef.current = isDisabled;
-  }, [isDisabled]);
+    isDisabledRef.current = disabled;
+  }, [disabled]);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof document === "undefined" || !isProductionBrowser()) {
@@ -153,19 +119,19 @@ function IntercomMessenger({ disabledRoutes = [], disabled = false }) {
       return;
     }
 
-    const settings = createIntercomSettings({ hideLauncher: isDisabled });
+    const settings = createIntercomSettings({ hideLauncher: disabled });
     window.intercomSettings = settings;
 
-    if (isDisabled && typeof window.Intercom === "function") {
+    if (disabled && typeof window.Intercom === "function") {
       window.Intercom("update", settings);
       window.Intercom("hide");
       return;
     }
 
-    if (!isDisabled) {
+    if (!disabled) {
       loadIntercom(settings, () => isMountedRef.current && !isDisabledRef.current);
     }
-  }, [isDisabled, pathname]);
+  }, [disabled, pathname]);
 
   return null;
 }

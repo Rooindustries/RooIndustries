@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { requestDeadline } from "../lib/clientRequest";
+import GlowLines from "./GlowLines";
 
 const INPUT_CLASS =
   "w-full bg-surface-input border border-line-input rounded-md px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-info-text focus-visible:ring-offset-2 focus-visible:ring-offset-surface-card";
@@ -430,10 +431,7 @@ export default function DownloadGate() {
           className="glow-button w-full px-4 py-3 rounded-md font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 text-sm"
         >
           {loading ? "Verifying..." : "Verify and Download"}
-          <span className="glow-line glow-line-top" />
-          <span className="glow-line glow-line-right" />
-          <span className="glow-line glow-line-bottom" />
-          <span className="glow-line glow-line-left" />
+          <GlowLines />
         </button>
 
         {turboSupported && (
