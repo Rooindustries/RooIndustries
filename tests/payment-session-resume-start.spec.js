@@ -291,3 +291,51 @@ test("tagged Dodo return with an expired hold still reaches /payment-success", a
   await page.goto("/payment?dodo_return=1&dodo_session=tag-exp-ret");
   await expect(page).toHaveURL(/\/payment-success/);
 });
+
+for (const { name, capture, finalizeCalls, message } of [
+  { name: "a rejected PayPal capture", capture: "reject", finalizeCalls: 0, message: /PayPal hasn't confirmed your payment/ },
+  { name: "a declined PayPal capture", capture: "DECLINED", finalizeCalls: 1, message: /PayPal hasn't confirmed your payment/ },
+  { name: "a completed PayPal capture that can't be saved", capture: "COMPLETED", finalizeCalls: 1, message: /Payment succeeded but something went wrong/ },
+]) {
+  test(`${name} tells the buyer whether they paid`, async ({ page, flow }) => {
+    const providers = {
+      dodo: { enabled: true, mode: "test" }, razorpay: { enabled: false, mode: "disabled" },
+      paypal: { enabled: true, mode: "sandbox", clientId: "fixture-paypal-client" },
+    };
+    await page.route("**/api/payment/providers", (route) => route.fulfill({ json: { ok: true, providers } }));
+    await page.route("**/api/payment/quote", (route) => route.fulfill({ json: {
+      ok: true, quoteFingerprint: "fixture-quote", providers,
+      quote: { currency: "USD", grossAmount: 84.99, netAmount: 84.99, isFree: false },
+    } }));
+    let finalized = 0;
+    await page.route("**/api/payment/finalize", (route) => {
+      finalized += 1;
+      return route.fulfill({ status: 409, json: { ok: false, error: "Fixture save failed." } });
+    });
+    await page.route(/https:\/\/www\.(sandbox\.)?paypal\.com\/sdk\/js/, (route) => route.fulfill({
+      contentType: "application/javascript",
+      body: `window.paypal = { version: "5.0.0", Buttons: (options) => ({
+        isEligible: () => true, close: async () => {}, updateProps: async () => {},
+        render: async (container) => {
+          const button = document.createElement("button");
+          button.textContent = "Fixture PayPal";
+          button.onclick = async () => {
+            const orderID = await options.createOrder({}, {});
+            await options.onApprove({ orderID }, { order: { capture: async () => {
+              if (${JSON.stringify(capture)} === "reject") throw new Error("INSTRUMENT_DECLINED");
+              return { id: orderID, purchase_units: [{ payments: { captures: [{ status: ${JSON.stringify(capture)} }] } }] };
+            } } });
+          };
+          container.appendChild(button);
+        },
+      }) };`,
+    }));
+
+    await flow.review();
+    await flow.payment();
+    await page.getByRole("button", { name: "Fixture PayPal", exact: true }).click();
+    await expect(page.getByText(message)).toBeVisible();
+    await expect(page.getByText(/Payment succeeded/)).toHaveCount(capture === "COMPLETED" ? 1 : 0);
+    expect(finalized).toBe(finalizeCalls);
+  });
+}

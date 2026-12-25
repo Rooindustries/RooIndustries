@@ -344,8 +344,10 @@ export const runPayPalApprove = async (data, actions, c) => {
   if (!activeSession?.paymentAccessToken || !operation.current() || !c.ensureSlotBeforeAction()) return;
   c.paymentActionRef.current.seq += 1;
   c.setPaymentStatusBusy(true);
+  let paid = false;
   try {
     const details = await actions.order.capture();
+    paid = details?.purchase_units?.[0]?.payments?.captures?.[0]?.status === "COMPLETED";
     await c.finalizeSessionCheckout({
       operation, captured: true, scopeKey: tokenScopeKey, activeSession,
       paymentAccessToken: String(activeSession.paymentAccessToken).trim(),
@@ -354,7 +356,9 @@ export const runPayPalApprove = async (data, actions, c) => {
   } catch {
     if (!operation.current()) return;
     console.error("PayPal booking finalization failed");
-    c.showBanner("error", "Payment succeeded but something went wrong saving your booking. Please contact support.");
+    c.showBanner("error", paid
+      ? "Payment succeeded but something went wrong saving your booking. Please contact support."
+      : "PayPal hasn't confirmed your payment, so your booking isn't saved yet. If PayPal shows a charge, contact support before you pay again.");
   } finally {
     if (operation.current()) c.setPaymentStatusBusy(false);
   }
