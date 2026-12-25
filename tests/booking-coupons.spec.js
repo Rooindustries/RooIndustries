@@ -153,10 +153,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
           response.body.settings = { ...response.body.settings, dateSlots, xocDateSlots: dateSlots, vertexEssentialsDateSlots: dateSlots, packageDateSlots: [] };
           await route.fulfill({ status: response.status, contentType: 'application/json', body: JSON.stringify(response.body) });
         });
+        await page.bringToFront();
         await flow.review('/booking?package=overhaul');
         await flow.codeInput(id);
         await expect(page.getByRole('button', { name: `Remove coupon code ${id.toUpperCase()}`, exact: true })).toBeVisible();
         await flow.payment();
+        await other.bringToFront();
         await other.goto('/booking?package=overhaul');
         await other.getByRole('button', { name: /^Earliest available:/ }).click();
         await other.getByRole('button', { name: '10:00 AM', exact: true }).click();
