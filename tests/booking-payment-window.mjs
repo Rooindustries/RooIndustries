@@ -334,7 +334,7 @@ test('the calendar answers with every upcoming slot after 3,000 past bookings', 
     await sql`set local session_replication_role = replica`;
     await sql.unsafe(`create temp table seeded on commit drop as
       select 'booking.calendar' || n as id, date_trunc('hour', now(), 'UTC') + interval '7 minutes' - n * interval '1 hour' as start
-      from generate_series(-20, 3000) n`);
+      from generate_series(-20, 3000) n where n <> 0`);
     await sql`insert into commerce.bookings (legacy_sanity_id, status, package_title, start_time_utc)
       select id, 'captured', 'Performance Vertex Overhaul', start from seeded`;
     await sql`insert into commerce.booking_slots (legacy_sanity_id, booking_id, start_time_utc)
