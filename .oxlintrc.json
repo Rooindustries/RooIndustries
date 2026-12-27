@@ -1,0 +1,49 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["oxc", "typescript", "unicorn"],
+  "categories": { "correctness": "error" },
+  "env": { "browser": true, "node": true, "es2024": true },
+  "rules": {
+    "array-callback-return": "error",
+    "no-fallthrough": "error",
+    "no-redeclare": ["error", { "builtinGlobals": false }],
+    "no-self-compare": "error",
+    "no-undef": "error",
+    "no-unreachable-loop": "error",
+    "no-unused-expressions": ["error", { "allowTernary": true }],
+    "no-control-regex": "off",
+    "no-unused-vars": "off",
+    "no-useless-escape": "off",
+    "unicorn/no-new-array": "off",
+    "unicorn/no-useless-fallback-in-spread": "off",
+    "unicorn/no-useless-spread": "off",
+    "unicorn/prefer-string-starts-ends-with": "off"
+  },
+  "overrides": [
+    {
+      "files": ["src/**/*.{jsx,tsx}", "app/**/*.{jsx,tsx}"],
+      "plugins": ["react"],
+      "rules": {
+        "react/error-boundaries": "off",
+        "react/exhaustive-deps": "off",
+        "react/globals": "off",
+        "react/immutability": "off",
+        "react/incompatible-library": "off",
+        "react/preserve-manual-memoization": "off",
+        "react/purity": "off",
+        "react/refs": "off",
+        "react/set-state-in-effect": "off",
+        "react/set-state-in-render": "off",
+        "react/static-components": "off",
+        "react/use-memo": "off",
+        "react/void-use-memo": "off"
+      }
+    },
+    {
+      "files": ["tests/**"],
+      "rules": { "no-empty-pattern": "off", "no-setter-return": "off", "no-unsafe-finally": "off" }
+    },
+    { "files": ["workers/**"], "globals": { "FixedLengthStream": "readonly" } },
+    { "files": ["app/api/admin/content/session/route.js"], "rules": { "no-unsafe-finally": "off" } }
+  ]
+}
