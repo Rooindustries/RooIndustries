@@ -101,6 +101,13 @@ test.describe("Route smoke", () => {
       await expect(page.locator('main[data-tourney-state="results"]')).toBeVisible();
     });
   }
+  test("/heroes sends visitors to the APK download and stays out of search", async ({ request }) => {
+    const redirect = await request.get("/heroes", { maxRedirects: 0 });
+    expect(redirect.status()).toBe(307);
+    expect(redirect.headers()["location"]).toMatch(/^https:\/\/[^/]+\/RespawnablesHeroes\.apk$/);
+    expect(redirect.headers()["x-robots-tag"]).toBe("noindex");
+  });
+
   test("legacy /index.html entry redirects to the homepage", async ({ page, request }) => {
     const redirect = await request.get("/index.html?ref=fixture-creator", { maxRedirects: 0 });
     expect(redirect.status()).toBe(308);
