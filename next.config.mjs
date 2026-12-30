@@ -211,11 +211,6 @@ const nextConfig = {
       { source: '/:path((?!ingest/|pricing/$)[^/]+(?:/[^/]+)*)/', destination: '/:path', permanent: true },
       { source: '/tourney/:page(bracket|roster)', destination: '/tourney', permanent: true },
       {
-        source: '/heroes',
-        destination: 'https://pub-99f86e1f979a41369198297a22e49cef.r2.dev/RespawnablesHeroes.apk',
-        permanent: false,
-      },
-      {
         source: '/:path*',
         has: [{ type: 'host', value: 'rooindustries.com' }],
         destination: 'https://www.rooindustries.com/:path*',
@@ -252,10 +247,6 @@ const nextConfig = {
       {
         source: '/:path*',
         headers: globalSecurityHeaders,
-      },
-      {
-        source: '/heroes',
-        headers: [{ key: 'X-Robots-Tag', value: 'noindex' }],
       },
       ...assets.map((asset) => ({
         source: `/${asset.replace(/[.*+?^${}()|[\]\\:]/g, "\\$&")}`,

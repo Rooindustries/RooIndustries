@@ -102,7 +102,7 @@ test.describe("Route smoke", () => {
     });
   }
   test("/heroes sends visitors to the APK download and stays out of search", async ({ request }) => {
-    const redirect = await request.get("/heroes", { maxRedirects: 0 });
+    const redirect = await request.get("/heroes?ref=fixture-creator", { maxRedirects: 0 });
     expect(redirect.status()).toBe(307);
     expect(redirect.headers()["location"]).toMatch(/^https:\/\/[^/]+\/RespawnablesHeroes\.apk$/);
     expect(redirect.headers()["x-robots-tag"]).toBe("noindex");

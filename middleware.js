@@ -64,6 +64,13 @@ export function middleware(req) {
     return NextResponse.redirect(new URL(`/packages${req.nextUrl.search}`, req.url), 308);
   }
 
+  if (lowerPath === "/heroes") {
+    return NextResponse.redirect("https://pub-99f86e1f979a41369198297a22e49cef.r2.dev/RespawnablesHeroes.apk", {
+      status: 307,
+      headers: { "X-Robots-Tag": "noindex" },
+    });
+  }
+
   const headers = new Headers(req.headers);
   headers.delete("x-roo-missing-format");
   headers.set("x-roo-request-path", pathname);
