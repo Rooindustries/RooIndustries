@@ -3,19 +3,10 @@ const { normalizeBackend } = envValue;
 import {
   createDocumentReadClient,
   createDocumentWriteClient,
-  createOptionalDocumentWriteClient,
 } from "../../data/documentClient.js";
 import { createCommerceStore } from "../../commerce/store.js";
 import { resolveSupabaseRuntimePolicy } from "../../supabase/runtime.js";
 
-
-export const requireEnvValue = (key, message = "") => {
-  const value = String(process.env[key] || "").trim();
-  if (!value) {
-    throw new Error(message || `Missing required environment variable: ${key}`);
-  }
-  return value;
-};
 
 export const createRefReadClient = ({ perspective = "published" } = {}) => {
   return createDocumentReadClient({ perspective });
@@ -59,6 +50,3 @@ export const createCommerceWriteClient = ({ backendOverride = "" } = {}) => {
     }),
   });
 };
-
-export const createOptionalRefWriteClient = () =>
-  createOptionalDocumentWriteClient();

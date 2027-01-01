@@ -1,5 +1,4 @@
 const { test, expect } = require("@playwright/test");
-const evidence = require("./fixtures/home-cta-evidence.cjs");
 
 const BASE_URL = process.env.BASE_URL;
 if (!BASE_URL) {
@@ -30,7 +29,6 @@ const waitForHashTarget = async (
         ...state,
         elapsedMs: Date.now() - started,
       };
-      await evidence.record(page, result, selector);
       return result;
     }
 
@@ -49,7 +47,6 @@ const waitForHashTarget = async (
     ...state,
     elapsedMs: Date.now() - started,
   };
-  await evidence.record(page, result, selector);
   return result;
 };
 
@@ -82,10 +79,8 @@ test("hero CTAs still work after one has already been used", async ({
 });
 
 
-test.beforeEach(async ({ context, page, baseURL, javaScriptEnabled, hasTouch, isMobile, userAgent, browserName }, testInfo) => {
+test.beforeEach(async ({ context, baseURL }) => {
   const { guardBrowserContext } = await import("../scripts/lib/test-target-safety.mjs");
   await guardBrowserContext(context, [baseURL]);
-  await evidence.begin(page, testInfo, { baseURL, javaScriptEnabled, hasTouch, isMobile, userAgent, browserName, browserVersion: context.browser().version() });
 });
 
-test.afterEach(async ({ page }, testInfo) => evidence.finish(page, testInfo));

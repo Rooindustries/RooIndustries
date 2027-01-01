@@ -12,7 +12,7 @@ import {
 import { getPublicContent } from "../lib/publicContentClient";
 import { reportRequestError } from "../lib/clientRequest";
 
-const DEFAULT_CTA_ACTIONS = [
+const CTA_ACTIONS = [
   { href: "/packages", label: "View packages" },
   { href: "/benchmarks", label: "See benchmarks" },
   { href: "/contact", label: "Ask about your PC" },
@@ -24,9 +24,6 @@ export default function GuideArticlePage({
   comparisonColumns,
   buildRows,
   fitLabel,
-  ctaTitle = "Want to check pricing or real numbers?",
-  ctaBody = "Look at current package pricing, browse client benchmarks, or send us your PC specs if you aren't sure which tier makes sense.",
-  ctaActions = DEFAULT_CTA_ACTIONS,
   initialData = null,
 }) {
   const [packagesList, setPackagesList] = useState(() =>
@@ -104,7 +101,11 @@ export default function GuideArticlePage({
         packages={guide.packagesList}
       />
       <GuideFaqRail title={guide.faqHeading} faqs={guide.faqs} />
-      <GuideCtaPanel title={ctaTitle} body={ctaBody} actions={ctaActions} />
+      <GuideCtaPanel
+        title="Want to check pricing or real numbers?"
+        body="Look at current package pricing, browse client benchmarks, or send us your PC specs if you aren't sure which tier makes sense."
+        actions={CTA_ACTIONS}
+      />
     </GuideArticleShell>
   );
 }

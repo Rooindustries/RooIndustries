@@ -65,7 +65,7 @@ function VideoBadge({ name, pauseVideos }) {
         fetchPriority="low"
         onPlaying={() => setPlaying(true)}
       >
-        <source src={`/videos/${name}.webm`} type="video/webm" />
+        <source src={`/videos/${name}-v2.webm`} type="video/webm" />
         <source src={`/videos/${name}.mp4`} type="video/mp4" />
       </video>
       <div className="absolute inset-0 bg-gradient-to-br from-sky-500/12 via-transparent to-cyan-500/12" />

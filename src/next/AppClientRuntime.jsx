@@ -24,18 +24,6 @@ const SEORCE_BLOCKED_PREFIXES = [
 const onRoutes = (pathname, prefixes) =>
   prefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 
-const getPathname = () =>
-  typeof window === "undefined" ? "" : window.location.pathname || "/";
-
-const getHostname = () =>
-  typeof window === "undefined" ? "" : window.location.hostname || "";
-
-export const shouldLoadSeorce = (
-  pathname = getPathname(),
-  hostname = getHostname()
-) =>
-  isProductionBrowser(hostname) && !onRoutes(pathname, SEORCE_BLOCKED_PREFIXES);
-
 const runWhenIdle = (callback) => {
   if (typeof window === "undefined") return () => {};
   if ("requestIdleCallback" in window) {
@@ -46,17 +34,9 @@ const runWhenIdle = (callback) => {
   return () => window.clearTimeout(timeoutId);
 };
 
-export const loadSeorceScript = ({
-  pathname = getPathname(),
-  hostname = getHostname(),
-} = {}) => {
-  if (
-    typeof document === "undefined" ||
-    !shouldLoadSeorce(pathname, hostname)
-  ) {
-    return false;
-  }
-  if (document.getElementById(SEORCE_SCRIPT_ID)) return true;
+const loadSeorceScript = () => {
+  if (!isProductionBrowser() || onRoutes(window.location.pathname, SEORCE_BLOCKED_PREFIXES)) return;
+  if (document.getElementById(SEORCE_SCRIPT_ID)) return;
 
   const script = document.createElement("script");
   script.id = SEORCE_SCRIPT_ID;
@@ -65,7 +45,6 @@ export const loadSeorceScript = ({
   script.defer = true;
   script.dataset.uuid = SEORCE_PROJECT_ID;
   document.head.appendChild(script);
-  return true;
 };
 
 let navSeq = 0;

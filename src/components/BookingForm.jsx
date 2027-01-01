@@ -18,7 +18,6 @@ import {
   BOOKING_DRAFT_STORAGE_KEY,
   CHECKOUT_BOOKING_STORAGE_KEY,
   migrateCheckoutStorageToSession,
-  persistBookingPackageSelection,
   readLinkReferralFromSession,
   readStoredCheckoutBooking,
   stripReservedCode,
@@ -40,7 +39,6 @@ import {
   toMoney,
 } from "../lib/checkoutCodes";
 import { trackEvent } from "../lib/analytics";
-import { bookingPackagePath } from "../lib/bookingPackagePath";
 import { useBookingPackage, useBookingPackageView } from "../lib/bookingPackageParam";
 import { isValidEmail } from "../lib/emailValidation";
 import { classifyHoldResponse } from "../lib/holdResponse";
@@ -54,7 +52,6 @@ const loadPackage = (title, apply) =>
     .catch(reportRequestError);
 
 const IST_OFFSET_MINUTES = 330;
-const FORM_PREFILL_KEY = "booking_form_prefill";
 const HOLD_STORAGE_KEY = "my_slot_hold";
 const BOOKING_DRAFT_KEY = BOOKING_DRAFT_STORAGE_KEY;
 let bookingPopHref = "";
@@ -149,13 +146,13 @@ const createLocalSlotFormatters = (timeZone) => {
     return {
       time: new Intl.DateTimeFormat(undefined, { ...options, hour: "numeric", minute: "2-digit" }),
       timeWithZone: new Intl.DateTimeFormat(undefined, { ...options, hour: "numeric", minute: "2-digit", timeZoneName: "short" }),
-      date: new Intl.DateTimeFormat("en-US", { ...options, year: "numeric", month: "2-digit", day: "2-digit" }),
     };
   } catch {
     return {};
   }
 };
 
+const HOUR_MS = 60 * 60 * 1000;
 const formatLocalTime = (utcDate, formatter) => {
   try {
     return formatter.format(utcDate);
@@ -174,29 +171,10 @@ const disambiguateSlotLabels = (slots, formatters) => {
   }));
 };
 
-const getLocalDateKey = (utcDate, formatter) => {
-  try {
-    const parts = formatter.formatToParts(utcDate).reduce((acc, cur) => {
-      acc[cur.type] = cur.value;
-      return acc;
-    }, {});
-    const year = Number(parts.year);
-    const month = Number(parts.month);
-    const day = Number(parts.day);
-    if (!year || !month || !day) return "";
-    return new Date(year, month - 1, day).toDateString();
-  } catch {
-    const fallback = new Date(utcDate);
-    if (Number.isNaN(fallback.getTime())) return "";
-    fallback.setHours(0, 0, 0, 0);
-    return fallback.toDateString();
-  }
-};
-
-const getSlotLocalLabel = (utcDate, slotMap, formatters) => {
-  const dateKey = getLocalDateKey(utcDate, formatters.date);
-  return slotMap?.[dateKey]?.find((slot) => slot.slotId === utcDate.toISOString())?.localLabel ||
-    formatLocalTime(utcDate, formatters.time);
+const getSlotLocalLabel = (utcDate, formatters) => {
+  const label = formatLocalTime(utcDate, formatters.time);
+  const repeats = [-HOUR_MS, HOUR_MS].some((shift) => formatLocalTime(new Date(utcDate.getTime() + shift), formatters.time) === label);
+  return repeats ? formatLocalTime(utcDate, formatters.timeWithZone) : label;
 };
 
 const formatLocalDate = (utcDate, timeZone) => {
@@ -240,13 +218,12 @@ const formatCountdown = (ms) => {
   return `${String(Math.floor(totalSeconds / 60)).padStart(2, "0")}:${String(totalSeconds % 60).padStart(2, "0")}`;
 };
 
-const indexBookedAndHeldSlots = (bookedSlots, { includeExpiredHolds = false } = {}) => {
+const indexBookedAndHeldSlots = (bookedSlots) => {
   const bookedSet = new Set();
   const heldMap = new Map();
   (bookedSlots || []).forEach((slot) => {
     if (!slot.startTimeUTC) return;
     if (slot.isHold) {
-      if (!includeExpiredHolds && slot.isExpiredHold) return;
       heldMap.set(slot.startTimeUTC, slot.holdId || "");
     } else {
       bookedSet.add(slot.startTimeUTC);
@@ -464,7 +441,6 @@ export default function BookingForm() {
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [slotAvailabilityNotice, setSlotAvailabilityNotice] = useState("");
   const [month, setMonth] = useState(new Date());
-  const [loading, setLoading] = useState(false);
   const [errorStep1, setErrorStep1] = useState("");
   const [errorStep2, setErrorStep2] = useState("");
   const [emailError, setEmailError] = useState("");
@@ -505,10 +481,8 @@ export default function BookingForm() {
     setShowVertexModal(false);
   }, []);
   useDialogFocus({ open: showVertexModal, dialogRef: planDialogRef, initialFocusRef: planCloseRef, onClose: closePlan });
-  const [vertexPackage, setVertexPackage] = useState(null);
   const [planPackage, setPlanPackage] = useState(null);
   const [modalPackage, setModalPackage] = useState(null);
-  const [modalMode, setModalMode] = useState("switch");
   const hydrating = useHydrating();
   const [pageFadeIn, setPageFadeIn] = useState(hydrating);
   const hydratedLocationKeyRef = useRef(hydrating ? location.key : null);
@@ -742,12 +716,9 @@ export default function BookingForm() {
     const samePackage = !myHold.packageTitle || !selectedPackage.title || myHold.packageTitle === selectedPackage.title;
     const utcDate = getUtcDateFromHold(myHold);
     if (utcDate && !Number.isNaN(utcDate.getTime())) {
-      const localDateKey = getLocalDateKey(utcDate, localSlotFormatters.date);
-      const localDate = localDateKey ? new Date(localDateKey) : null;
-      if (localDate && !Number.isNaN(localDate.getTime())) {
-        localDate.setHours(0, 0, 0, 0);
-        setSelectedDate(localDate);
-      }
+      const localDate = new Date(utcDate);
+      localDate.setHours(0, 0, 0, 0);
+      setSelectedDate(localDate);
     }
     if (samePackage && utcDate) {
       const slotId = utcDate.toISOString();
@@ -811,8 +782,7 @@ export default function BookingForm() {
   const normalizedPackageTitle = normalizePackageKey(selectedPackage.title);
   const isXoc = isTopPackageTitle(selectedPackage.title || selectedPackage.sourceTitle);
   const isVertexEssentials = normalizedPackageTitle.includes("vertex essential");
-  const displayPackage = modalPackage || vertexPackage;
-  const displayFeatureItems = getPackageFeatureItems(displayPackage || {});
+  const displayFeatureItems = getPackageFeatureItems(modalPackage || {});
   const isStep2Complete = useMemo(() => REQUIRED_DETAIL_FIELDS.every((k) => form[k].trim()), [form]);
 
   const detailMissing = (name) => errorStep2 === REQUIRED_DETAILS_ERROR && !form[name].trim();
@@ -873,31 +843,15 @@ export default function BookingForm() {
     Object.entries(dateSlotMap).forEach(([hostDateKey, minutes]) => {
       const hostDate = new Date(hostDateKey);
       if (Number.isNaN(hostDate.getTime())) return;
-      const allowedMinutes = new Set((minutes || []).filter(Number.isFinite));
-      const visibleMinutes = new Set([...allowedMinutes, ...Array.from({ length: 24 }, (_, hour) => hour * 60)]);
-      visibleMinutes.forEach((minute) => {
-        if (!Number.isFinite(minute)) return;
+      (minutes || []).forEach((minute) => {
         const utcStart = getUtcFromHostLocal(hostDate.getFullYear(), hostDate.getMonth(), hostDate.getDate(), minute);
         if (Number.isNaN(utcStart.getTime())) return;
-        const localDateKey = getLocalDateKey(utcStart, localSlotFormatters.date);
-        if (!localDateKey) return;
-        const list = map[localDateKey] || [];
-        list.push({
-          slotId: utcStart.toISOString(),
-          utcStart,
-          localLabel: formatLocalTime(utcStart, localSlotFormatters.time),
-          isAllowed: allowedMinutes.has(minute),
-        });
-        map[localDateKey] = list;
+        (map[utcStart.toDateString()] ||= []).push({ slotId: utcStart.toISOString(), utcStart });
       });
     });
-    Object.entries(map).forEach(([key, list]) => {
-      map[key] = disambiguateSlotLabels(list, localSlotFormatters)
-        .filter((slot) => slot.isAllowed)
-        .sort((a, b) => a.utcStart - b.utcStart);
-    });
+    Object.values(map).forEach((list) => list.sort((a, b) => a.utcStart - b.utcStart));
     return map;
-  }, [dateSlotMap, localSlotFormatters]);
+  }, [dateSlotMap]);
 
   const availabilityReady = localSlotMap !== null && !availabilityLoading;
 
@@ -917,19 +871,14 @@ export default function BookingForm() {
   const earliestAvailableSlot = useMemo(() => {
     const earliest = availableSlots[0];
     if (!earliest) return null;
-    const localDateKey = getLocalDateKey(earliest.utcStart, localSlotFormatters.date);
-    const localDate = localDateKey ? new Date(localDateKey) : null;
-    if (!localDate || Number.isNaN(localDate.getTime())) return null;
+    const localDate = new Date(earliest.utcStart);
     localDate.setHours(0, 0, 0, 0);
-    return { ...earliest, localDate };
+    return { ...earliest, localLabel: getSlotLocalLabel(earliest.utcStart, localSlotFormatters), localDate };
   }, [availableSlots, localSlotFormatters]);
 
   const availableMonths = useMemo(() => [
-    ...new Set(availableSlots.map((slot) => {
-      const date = new Date(getLocalDateKey(slot.utcStart, localSlotFormatters.date));
-      return new Date(date.getFullYear(), date.getMonth(), 1).getTime();
-    })),
-  ], [availableSlots, localSlotFormatters]);
+    ...new Set(availableSlots.map((slot) => new Date(slot.utcStart.getFullYear(), slot.utcStart.getMonth(), 1).getTime())),
+  ], [availableSlots]);
   const shownMonth = new Date(month.getFullYear(), month.getMonth(), 1).getTime();
   const nextAvailableMonth = availableMonths.find((value) => value > shownMonth);
 
@@ -1000,20 +949,6 @@ export default function BookingForm() {
     const t = setTimeout(() => setPageFadeIn(true), 50);
     return () => clearTimeout(t);
   }, [location.key]);
-
-  // Prefill form if coming from XOC switch
-  useEffect(() => {
-    if (new URLSearchParams(location.search).get("prefillFromXoc") !== "1") return;
-    try {
-      const stored = readBrowserStorage("sessionStorage", FORM_PREFILL_KEY);
-      if (stored) {
-        setForm((prev) => normalizeForm({ ...prev, ...JSON.parse(stored) }));
-        removeBrowserStorage("sessionStorage", FORM_PREFILL_KEY);
-      }
-    } catch {
-      console.error("Failed to prefill booking form");
-    }
-  }, [location.search]);
 
   // Load persisted booking draft (keeps form + package when returning)
   useEffect(() => {
@@ -1156,17 +1091,10 @@ export default function BookingForm() {
 
   // Hide booking modal close button while viewing current plan modal
   useEffect(() => {
-    const body = document.body;
-    if (!body) return undefined;
-    if (showVertexModal && modalMode === "view") {
-      body.classList.add("view-plan-open");
-      return () => body.classList.remove("view-plan-open");
-    }
-    body.classList.remove("view-plan-open");
-    return undefined;
-  }, [showVertexModal, modalMode]);
-
-  useEffect(() => { loadPackage("Performance Vertex Overhaul", setVertexPackage); }, []);
+    if (!showVertexModal) return undefined;
+    document.body.classList.add("view-plan-open");
+    return () => document.body.classList.remove("view-plan-open");
+  }, [showVertexModal]);
 
   useEffect(() => {
     if (!selectedPackage.title) return undefined;
@@ -1195,7 +1123,6 @@ export default function BookingForm() {
         disabled: isBooked || isHeldOther || isPast,
         isBooked,
         isHeldOther,
-        isExpiredHold: false,
         isAllowed: true,
         isPast,
         isUnavailable: false,
@@ -1214,13 +1141,12 @@ export default function BookingForm() {
           if (availSet.has(h * 60)) continue;
           const utcStart = getUtcFromHostLocal(hostDate.getFullYear(), hostDate.getMonth(), hostDate.getDate(), h * 60);
           if (Number.isNaN(utcStart.getTime())) continue;
-          if (getLocalDateKey(utcStart, localSlotFormatters.date) !== dateKey) continue;
+          if (utcStart.toDateString() !== dateKey) continue;
           const slotId = `unavail-${hostDateKey}-${h}`;
           if (availableSlotIds.has(slotId)) continue;
           unavailableSlots.push({
             slotId,
             utcStart,
-            localLabel: formatLocalTime(utcStart, localSlotFormatters.time),
             disabled: true,
             isBooked: false,
             isHeldOther: false,
@@ -1243,7 +1169,7 @@ export default function BookingForm() {
     if (d < startOfToday) return null;
     const daySlots = localSlotMap[d.toDateString()] || [];
     if (!daySlots.length) return null;
-    const { bookedSet, heldMap } = indexBookedAndHeldSlots(settings.bookedSlots, { includeExpiredHolds: true });
+    const { bookedSet, heldMap } = indexBookedAndHeldSlots(settings.bookedSlots);
     const now = new Date();
     let availableCount = 0;
     daySlots.forEach((slot) => {
@@ -1302,8 +1228,8 @@ export default function BookingForm() {
 
   const holdLocalTimeLabel = useMemo(() => {
     const utcDate = getUtcDateFromHold(myHold);
-    return utcDate ? getSlotLocalLabel(utcDate, localSlotMap, localSlotFormatters) : "";
-  }, [myHold, localSlotMap, localSlotFormatters]);
+    return utcDate ? getSlotLocalLabel(utcDate, localSlotFormatters) : "";
+  }, [myHold, localSlotFormatters]);
   const hasActiveHold = Boolean(myHold && holdCountdownMs !== null && (holdCountdownMs > 0 || isPaymentPendingHold));
   hasActiveHoldRef.current = hasActiveHold;
   const selectedSlotAvailable = Boolean(
@@ -1327,9 +1253,9 @@ export default function BookingForm() {
     if (!selectedSlot?.utcStart) return "";
     const utcStart = new Date(selectedSlot.utcStart);
     if (Number.isNaN(utcStart.getTime())) return "";
-    const timeLabel = getSlotLocalLabel(utcStart, localSlotMap, localSlotFormatters) || selectedSlot.localLabel;
+    const timeLabel = getSlotLocalLabel(utcStart, localSlotFormatters) || selectedSlot.localLabel;
     return `${formatShortLocalDate(utcStart, userTimeZone)} · ${timeLabel} (${userTimeZone})`;
-  }, [selectedSlot, userTimeZone, localSlotMap, localSlotFormatters]);
+  }, [selectedSlot, userTimeZone, localSlotFormatters]);
 
   const reviewBaseAmount = Math.max(0, toMoney(selectedPackage.price));
   const reviewStartTime = selectedSlot?.utcStart ? selectedSlot.utcStart.toISOString() : "";
@@ -1870,7 +1796,7 @@ export default function BookingForm() {
     const displayDate =
       formatLocalDate(selectedSlot.utcStart, userTimeZone) ||
       selectedDate.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
-    const displayTime = getSlotLocalLabel(selectedSlot.utcStart, localSlotMap, localSlotFormatters) || selectedSlot.localLabel;
+    const displayTime = getSlotLocalLabel(selectedSlot.utcStart, localSlotFormatters) || selectedSlot.localLabel;
     const finalReferralCode = String(appliedReferral?.code || "").trim();
     const finalCouponCode = String(appliedCoupon?.code || "").trim();
     const reviewAmount = toMoney(reviewDiscounts.finalAmount, reviewCurrency);
@@ -1935,10 +1861,8 @@ export default function BookingForm() {
   };
 
   const handlePay = () => {
-    if (loading || validatingCode || restoredCodeCandidates) return;
-    setLoading(true);
+    if (validatingCode || restoredCodeCandidates) return;
     handleSubmit();
-    setLoading(false);
   };
 
   const warrantyCallout = getWarrantyCallout(selectedPackage);
@@ -2162,8 +2086,6 @@ export default function BookingForm() {
                                 const isMyHold = myHold && myHold.startTimeUTC === t.slotId;
                                 const slotClass = t.isUnavailable
                                   ? "bg-surface-input border-line-soft text-ink-muted cursor-not-allowed opacity-60"
-                                  : t.isExpiredHold
-                                    ? "bg-surface-input border-line-soft text-ink-muted cursor-not-allowed line-through opacity-50"
                                     : t.isBooked
                                       ? "bg-danger-soft border-danger-border text-danger-text cursor-not-allowed"
                                       : t.isHeldOther
@@ -2208,7 +2130,6 @@ export default function BookingForm() {
                         type="button"
                         onClick={() => {
                           if (lockingSlot) return;
-                          setModalMode("view");
                           setModalPackage(planPackage || selectedPackage);
                           setShowVertexModal(true);
                         }}
@@ -2516,14 +2437,10 @@ export default function BookingForm() {
                             onClick={handlePay}
                             disabled={validatingCode || Boolean(restoredCodeCandidates)}
                             className={`ri-booking-primary glow-button inline-flex w-full min-w-0 items-center justify-center gap-2 rounded-lg py-3 font-semibold transition ${
-                              loading || validatingCode || restoredCodeCandidates ? "cursor-wait opacity-60" : ""
+                              validatingCode || restoredCodeCandidates ? "cursor-wait opacity-60" : ""
                             }`}
                           >
-                            {loading
-                              ? "Preparing payment..."
-                              : validatingCode || restoredCodeCandidates
-                                ? "Checking code..."
-                                : "Continue to payment"}
+                            {validatingCode || restoredCodeCandidates ? "Checking code..." : "Continue to payment"}
                             <GlowLines />
                           </button>
                         </>
@@ -2548,7 +2465,7 @@ export default function BookingForm() {
           <AnimatePresence>
             {showVertexModal && (
               <motion.div
-                className={`ri-booking fixed inset-0 z-[100] ${modalMode === "view" ? "bg-transparent" : "bg-black/60"} backdrop-blur-lg flex items-center justify-center px-4`}
+                className="ri-booking fixed inset-0 z-[100] bg-transparent backdrop-blur-lg flex items-center justify-center px-4"
                 variants={OVERLAY_VARIANTS}
                 initial="hidden"
                 animate="visible"
@@ -2581,16 +2498,16 @@ export default function BookingForm() {
 
                   <motion.div variants={ITEM_VARIANTS}>
                     <div className="inline-flex items-center px-4 py-1.5 rounded-full text-xs font-semibold text-accent-contrast bg-info shadow-info-soft mb-4">
-                      {displayPackage?.tag || "For All Budget, Mid-Ranged and High End PCs"}
+                      {modalPackage.tag || "For All Budget, Mid-Ranged and High End PCs"}
                     </div>
                   </motion.div>
 
                   <motion.h3 id="booking-plan-title" variants={ITEM_VARIANTS} className="text-2xl font-bold text-info-text">
-                    {displayPackage.title}
+                    {modalPackage.title}
                   </motion.h3>
 
                   <motion.div variants={ITEM_VARIANTS} className="mt-2">
-                    <PriceDisplay pkg={displayPackage} size="modal" />
+                    <PriceDisplay pkg={modalPackage} size="modal" />
                   </motion.div>
 
                   <motion.ul className="mx-auto mt-4 w-fit max-w-full space-y-2 text-left text-sm text-info-text">
@@ -2608,47 +2525,6 @@ export default function BookingForm() {
                       </motion.li>
                     ))}
                   </motion.ul>
-
-                  {modalMode !== "view" && (
-                    <motion.div variants={ITEM_VARIANTS}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (lockingSlot) return;
-                          closePlan();
-                          setErrorStep2("");
-                          setPreventHoldAutoload(true);
-                          setStep(1);
-                          setSelectedDate(null);
-                          setSelectedSlot(null);
-                          const nextPackage = {
-                            title: displayPackage.title,
-                            price: displayPackage.price,
-                            tag: displayPackage?.tag || "",
-                          };
-                          try {
-                            persistDraft({ form: { ...form }, selectedPackage: nextPackage });
-                            persistBookingPackageSelection(nextPackage);
-                          } catch {
-                            console.error("Failed to store booking form draft");
-                          }
-                          const backgroundLocation = location.state?.backgroundLocation;
-                          navigate(bookingPackagePath(displayPackage.title), {
-                            state: {
-                              ...(backgroundLocation ? { backgroundLocation } : {}),
-                              bookingPackage: nextPackage,
-                            },
-                          });
-                        }}
-                        disabled={lockingSlot}
-                        className="ri-booking-primary glow-button w-full mt-6 py-3 rounded-lg font-semibold text-white shadow-[0_0_20px_rgba(56,189,248,0.4)] inline-flex items-center justify-center gap-2 opacity-90 hover:opacity-100 disabled:cursor-wait disabled:opacity-60"
-                        style={{ transition: "opacity 0.9s ease-in-out" }}
-                      >
-                        {displayPackage?.buttonText || "Book Now"}
-                        <GlowLines />
-                      </button>
-                    </motion.div>
-                  )}
                 </motion.div>
               </motion.div>
             )}

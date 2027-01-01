@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, useLayoutEffect } from "react
 import { flushSync } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { BookingDialogHoldContext, BookingDialogReadyContext } from "../lib/bookingDialogHold";
-import { useLowPerformanceMode } from "../lib/performanceMode";
 import { isTopDialog, useDialogFocus } from "../lib/useDialogFocus";
 import { setVisibleTimeout } from "../lib/visibleTimeout";
 import { useHydrating } from "../lib/useHydrating";
@@ -18,6 +17,7 @@ const MAX_SCALE = 1.2;
 const CLOSE_ROW_HEIGHT = 48;
 const CONTENT_REVEAL_FALLBACK_MS = 300;
 const CONTENT_READY_MAX_WAIT_MS = 1500;
+const FADE_TRANSITION = { duration: 0.16, ease: [0.4, 0, 0.2, 1] };
 
 export default function BookingModal({ open, onClose, children, skipInitialSizeAnimation = false, contentKey, routePath, reservationRef }) {
   const contentRef = useRef(null);
@@ -37,7 +37,6 @@ export default function BookingModal({ open, onClose, children, skipInitialSizeA
     viewportHeight: 0,
     viewportTop: 0,
   });
-  const lowPerformanceMode = useLowPerformanceMode();
   const hydrating = useHydrating();
   const scalerRef = useRef(null);
   const baseWidthRef = useRef(DESKTOP_BASE_WIDTH);
@@ -353,16 +352,8 @@ export default function BookingModal({ open, onClose, children, skipInitialSizeA
 
   useDialogFocus({ open, dialogRef: wrapperRef, initialFocusRef: closeButtonRef, onClose });
 
-  const springTransition = lowPerformanceMode
-    ? { duration: 0.16, ease: [0.2, 0, 0, 1] }
-    : { type: "spring", stiffness: 260, damping: 30, mass: 1 };
-
-  const fadeTransition = {
-    duration: lowPerformanceMode ? 0.16 : 0.35,
-    ease: [0.4, 0, 0.2, 1],
-  };
-
-  const sizeTransition = contentRevealed && sizeTransitionEnabledRef.current && !layoutInstant ? springTransition : { duration: 0 };
+  const sizeTransition =
+    contentRevealed && sizeTransitionEnabledRef.current && !layoutInstant ? { duration: 0.16, ease: [0.2, 0, 0, 1] } : { duration: 0 };
 
   const handleGlobalClick = (e) => {
     if (!contentRevealed || !isTopDialog(wrapperRef)) return;
@@ -386,7 +377,7 @@ export default function BookingModal({ open, onClose, children, skipInitialSizeA
           initial={hydrating ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={fadeTransition}
+          transition={FADE_TRANSITION}
           onClick={handleGlobalClick}
           onFocusCapture={(event) => revealFocusedControl(event.target)}
         >
@@ -408,7 +399,6 @@ export default function BookingModal({ open, onClose, children, skipInitialSizeA
               className={`ri-booking m-auto relative${contentSwitch.revealPending ? " invisible" : awaitingContent ? " [html.js_&]:invisible" : ""}`}
               initial={hydrating ? false : { width: wrapperSize.width, height: wrapperSize.height }}
               animate={!hydrating || wrapperSize.height ? { width: wrapperSize.width, height: wrapperSize.height } : undefined}
-              layout={!lowPerformanceMode}
               transition={sizeTransition}
               onUpdate={(latest) => scaleToFrame(latest.width)}
             >
@@ -431,10 +421,10 @@ export default function BookingModal({ open, onClose, children, skipInitialSizeA
                 data-booking-scaler="true"
                 className="shadow-none outline-none overflow-visible absolute left-0 origin-top-left cursor-default"
                 style={{ top: CLOSE_ROW_HEIGHT }}
-                initial={!hydrating && lowPerformanceMode ? { opacity: 0 } : false}
-                animate={lowPerformanceMode ? { opacity: 1 } : undefined}
-                exit={lowPerformanceMode ? { opacity: 0 } : undefined}
-                transition={fadeTransition}
+                initial={hydrating ? false : { opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={FADE_TRANSITION}
               >
                 <div
                   ref={contentRef}

@@ -13,13 +13,11 @@ module.exports = {
       },
       colors: {
         canvas: "var(--color-canvas)",
-        "canvas-deep": "var(--color-canvas-deep)",
         surface: {
           DEFAULT: "var(--color-surface)",
           elevated: "var(--color-surface-elevated)",
           solid: "var(--color-surface-solid)",
           card: "var(--color-surface-card)",
-          veil: "var(--color-surface-veil)",
           input: "var(--color-surface-input)",
           hover: "var(--color-surface-hover)",
           "hover-accent": "var(--color-surface-hover-accent)",
@@ -28,14 +26,11 @@ module.exports = {
           DEFAULT: "var(--color-text-primary)",
           secondary: "var(--color-text-secondary)",
           muted: "var(--color-text-muted)",
-          display: "var(--color-text-display)",
         },
         accent: {
           DEFAULT: "var(--color-accent)",
           strong: "var(--color-accent-strong)",
           contrast: "var(--color-accent-contrast)",
-          glow: "var(--color-accent-glow)",
-          soft: "var(--color-accent-soft)",
         },
         line: {
           soft: "var(--color-border-soft)",
@@ -75,12 +70,8 @@ module.exports = {
         "danger-soft": "var(--shadow-danger-soft)",
         "info-soft": "var(--shadow-info-soft)",
         surface: "var(--shadow-surface)",
-        "surface-deep": "var(--shadow-surface-deep)",
       },
       backgroundImage: {
-        "app-gradient": "var(--gradient-app-bg)",
-        "button-primary": "var(--gradient-button-primary)",
-        "button-booking": "var(--gradient-button-booking)",
         "platform-twitch": "var(--gradient-platform-twitch)",
         glass: "var(--gradient-glass)",
         skeleton: "var(--gradient-skeleton)",

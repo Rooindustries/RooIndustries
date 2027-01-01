@@ -6,17 +6,16 @@ on:
 permissions:
   contents: read
 
-# Every queued smoke waits its turn in order (queue: max), so an older event can't push out the newest
-# deployment's smoke. Keying on environment and state keeps Preview and unfinished events in their own queues.
-concurrency:
-  group: production-smoke-${{ github.event.deployment.environment }}-${{ github.event.deployment_status.state }}
-  queue: max
-  cancel-in-progress: false
-
 jobs:
   smoke:
     name: Money-path smoke
     if: github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'Production'
+    # Every queued smoke waits its turn in order (queue: max), so an older event can't push out the newest
+    # deployment's smoke. Keying on environment and state keeps Preview and unfinished events in their own queues.
+    concurrency:
+      group: production-smoke-${{ github.event.deployment.environment }}-${{ github.event.deployment_status.state }}
+      queue: max
+      cancel-in-progress: false
     runs-on: ${{ vars.SMOKE_RUNNER || 'depot-ubuntu-24.04' }}
     timeout-minutes: 30
     env:
@@ -37,3 +36,45 @@ jobs:
           VERCEL_TEAM_ID: ${{ vars.VERCEL_TEAM_ID }}
           VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
         run: npm run --silent deploy:gate
+
+  watch:
+    name: Smoke start watch
+    if: github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'Production'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - name: Fail if the smoke is still waiting for a runner after 20 minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          deadline=$((SECONDS + 1200))
+          while :; do
+            checked_at=$SECONDS
+            status="$(timeout 30 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+              --jq '.jobs[] | select(.name == "Money-path smoke") | .status')" || status=
+            echo "Money-path smoke: ${status:-unknown}"
+            case "$status" in in_progress | completed) exit 0 ;; esac
+            [ "$checked_at" -lt "$deadline" ] || break
+            sleep 30
+          done
+          if [ -n "$status" ]; then
+            problem="The Production smoke is still $status after 20 minutes, so this deployment is unchecked."
+          else
+            problem="Couldn't read whether the Production smoke has started. Check this run's Money-path smoke job."
+          fi
+          echo "::error::$problem"
+          title="Production smoke did not start in 20 minutes (run $GITHUB_RUN_ID)"
+          for attempt in 1 2 3; do
+            if titles="$(timeout 30 gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" --jq '.[] | select(.pull_request == null) | .title')"; then
+              grep -qxF "$title" <<< "$titles" && break
+              timeout 30 gh issue create --title "$title" --body "@serviroo $problem"$'\n\n'"$RUN_URL" && break
+            fi
+            echo "Couldn't open the issue (attempt $attempt)."
+            sleep 20
+          done
+          exit 1

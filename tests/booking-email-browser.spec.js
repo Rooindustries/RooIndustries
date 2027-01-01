@@ -1,50 +1,12 @@
 const { test: base, expect } = require("./fixtures/booking-flow.cjs");
-const { fork } = require("node:child_process");
-const { once } = require("node:events");
-const fs = require("node:fs");
-const path = require("node:path");
+const { nativeFixture, nativeBinariesMissing } = require("./fixtures/native-fixture.cjs");
 
 const test = base.extend({
-  native: [async ({}, use) => {
-    const child = fork(require.resolve("./fixtures/booking-email-browser.mjs"), [], { execArgv: [], stdio: ["ignore", "inherit", "inherit", "ipc"] });
-    const pending = new Map();
-    let nextId = 0;
-    const ready = new Promise((resolve, reject) => {
-      child.on("message", message => {
-        if (message.ready) return resolve();
-        const request = pending.get(message.id);
-        if (!request) return;
-        pending.delete(message.id);
-        message.error ? request.reject(new Error(message.error)) : request.resolve(message.value);
-      });
-      child.on("exit", code => {
-        const error = new Error(`Booking fixture exited (${code})`);
-        reject(error);
-        for (const request of pending.values()) request.reject(error);
-        pending.clear();
-      });
-    });
-    const call = (method, ...args) => new Promise((resolve, reject) => {
-      const id = ++nextId;
-      pending.set(id, { resolve, reject });
-      child.send({ id, method, args });
-    });
-    try {
-      await ready;
-      await use({ call });
-    } finally {
-      if (child.exitCode === null) {
-        const exited = once(child, "exit");
-        await call("stop");
-        await exited;
-      }
-    }
-  }, { scope: "worker" }],
+  native: nativeFixture(require.resolve("./fixtures/booking-email-browser.mjs"), [], call => ({ call })),
 });
 
 test.use({ javaScriptEnabled: true, timezoneId: "America/Los_Angeles", reducedMotion: "reduce", trace: "off" });
-const nativeBinaries = [process.env.PG_BIN && path.join(process.env.PG_BIN, "postgres"), process.env.POSTGREST_BIN];
-test.skip(!nativeBinaries.every(file => file && fs.existsSync(file)), "Needs PG_BIN and POSTGREST_BIN for the native PostgreSQL 17 fixture.");
+test.skip(nativeBinariesMissing, "Needs PG_BIN and POSTGREST_BIN for the native PostgreSQL 17 fixture.");
 const paypalSdk = `window.paypal = { version: "5.0.0", Buttons(options) { return {
   isEligible: () => true,
   render(container) {

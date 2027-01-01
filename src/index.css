@@ -100,8 +100,6 @@
   --gradient-gold-pill: linear-gradient( 90deg, rgba(245, 158, 11, 0.35) 0%, rgba(251, 191, 36, 0.22) 45%, rgba(245, 158, 11, 0.35) 100% );
   --shadow-gold-pill: 0 0 16px rgba(245, 158, 11, 0.9), 0 0 30px rgba(217, 119, 6, 0.65);
   --color-gold-border: rgba(252, 211, 77, 0.7);
-  --gradient-glint-text: linear-gradient( 90deg, #7dd3fc 0%, #22d3ee 38%, #dbeafe 52%, #38bdf8 70%, #2563eb 100% );
-  --text-shadow-glint: 0 0 12px rgba(56, 189, 248, 0.75), 0 0 28px rgba(14, 165, 233, 0.52), 0 0 52px rgba(37, 99, 235, 0.36);
   --text-shadow-heading: 0 0 15px rgba(56, 189, 248, 0.5);
   --text-shadow-heading-soft: 0 0 18px rgba(34, 211, 238, 0.25);
   --shadow-step-badge: 0 0 12px rgba(14, 165, 233, 0.3);
@@ -202,8 +200,6 @@ html[data-theme="dark"] {
   --gradient-gold-pill: linear-gradient( 90deg, rgba(255, 215, 110, 0.24) 0%, rgba(255, 232, 163, 0.14) 45%, rgba(255, 215, 110, 0.24) 100% );
   --shadow-gold-pill: 0 0 9px rgba(255, 215, 110, 0.44), 0 0 18px rgba(246, 200, 76, 0.24);
   --color-gold-border: rgba(255, 215, 110, 0.58);
-  --gradient-glint-text: linear-gradient( 90deg, #fff8e7 0%, #ffe8a3 32%, #ffd76e 52%, #f6c84c 72%, #fff0bd 100% );
-  --text-shadow-glint: 0 0 8px rgba(255, 232, 163, 0.3), 0 0 18px rgba(255, 215, 110, 0.2);
   --text-shadow-heading: 0 0 10px rgba(255, 232, 163, 0.28);
   --text-shadow-heading-soft: 0 0 12px rgba(255, 232, 163, 0.16);
   --shadow-step-badge: 0 0 12px rgba(255, 215, 110, 0.22);
@@ -467,14 +463,6 @@ html:not([data-theme="dark"]) .glow-button.fps-boosts-button {
   color: transparent;
   text-shadow: var(--text-shadow-gold);
 }
-.blue-glint-text {
-  background: var(--gradient-glint-text);
-  background-size: 220% 220%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  text-shadow: var(--text-shadow-glint);
-}
 .gold-flair-pill {
   background-color: var(--color-gold-pill-surface);
   background-image: var(--gradient-gold-pill);
@@ -651,8 +639,8 @@ html[data-theme="dark"] h2.text-info-text {
   filter: drop-shadow(0 0 8px rgba(212, 175, 55, 0.2)) !important;
   text-shadow: none;
 }
-.gold-flair-text, .blue-glint-text, .text-gradient-display, .text-metal-display,
-.text-metal-display .text-ink, .bg-clip-text.text-transparent, .ri-hiw-trust-link {
+.gold-flair-text, .text-gradient-display, .text-metal-display, .text-metal-display .text-ink,
+.bg-clip-text.text-transparent, .ri-hiw-trust-link {
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
   padding-bottom: 0.12em;
@@ -1107,7 +1095,7 @@ html.low-performance-mode body {
   background-attachment: scroll;
 }
 html.low-performance-mode .glow-button, html.low-performance-mode .gold-flair-pill,
-html.low-performance-mode .gold-flair-text, html.low-performance-mode .blue-glint-text {
+html.low-performance-mode .gold-flair-text {
   box-shadow: none !important;
   text-shadow: none !important;
 }
@@ -1145,7 +1133,7 @@ html.low-performance-mode #app-shell {
   background-image: none !important;
 }
 html.low-performance-mode .glow-button, html.low-performance-mode .gold-flair-text,
-html.low-performance-mode .gold-flair-pill, html.low-performance-mode .blue-glint-text {
+html.low-performance-mode .gold-flair-pill {
   animation: none !important;
 }
 html.low-performance-mode .site-navbar-glass {
@@ -1213,48 +1201,30 @@ html.is-scrolling .scroll-blur-lite, html.low-performance-mode .scroll-blur-lite
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
-html.is-scrolling .glow-button, html.is-scrolling .gold-flair-text, html.is-scrolling .gold-flair-pill,
-html.is-scrolling .blue-glint-text {
+html.is-scrolling .glow-button, html.is-scrolling .gold-flair-text, html.is-scrolling .gold-flair-pill {
   animation-play-state: paused !important;
 }
-html.perf-no-navbar-blur .site-navbar-glass, html.perf-no-navbar-blur .glass-premium,
-html.perf-reduced-effects-mode .site-navbar-glass, html.perf-reduced-effects-mode .glass-premium {
+html.perf-no-navbar-blur .site-navbar-glass, html.perf-no-navbar-blur .glass-premium {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   background-image: none !important;
   background-color: var(--color-surface-opaque) !important;
 }
-html.perf-no-banner-blur .reservation-banner-surface, html.perf-no-banner-blur .glass-premium,
-html.perf-reduced-effects-mode .reservation-banner-surface, html.perf-reduced-effects-mode .glass-premium {
+html.perf-no-banner-blur .reservation-banner-surface, html.perf-no-banner-blur .glass-premium {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
 html.perf-no-glow .glow-button, html.perf-no-glow .gold-flair-text, html.perf-no-glow .gold-flair-pill,
-html.perf-no-glow .blue-glint-text, html.perf-reduced-effects-mode .glow-button,
-html.perf-reduced-effects-mode .gold-flair-text, html.perf-reduced-effects-mode .gold-flair-pill,
-html.perf-reduced-effects-mode .blue-glint-text, html.perf-reduced-motion-mode .glow-button,
-html.perf-reduced-motion-mode .gold-flair-text, html.perf-reduced-motion-mode .gold-flair-pill,
-html.perf-reduced-motion-mode .blue-glint-text {
+html.perf-reduced-motion-mode .glow-button, html.perf-reduced-motion-mode .gold-flair-text,
+html.perf-reduced-motion-mode .gold-flair-pill {
   animation: none !important;
 }
-html.perf-no-glow .glow-button, html.perf-no-glow .gold-flair-pill, html.perf-no-glow .gold-flair-text,
-html.perf-no-glow .blue-glint-text, html.perf-reduced-effects-mode .glow-button,
-html.perf-reduced-effects-mode .gold-flair-pill, html.perf-reduced-effects-mode .gold-flair-text,
-html.perf-reduced-effects-mode .blue-glint-text {
+html.perf-no-glow .glow-button, html.perf-no-glow .gold-flair-pill, html.perf-no-glow .gold-flair-text {
   box-shadow: none !important;
   text-shadow: none !important;
 }
-html.perf-no-glow .app-bg-grid-layer, html.perf-reduced-effects-mode .app-bg-grid-layer {
+html.perf-no-glow .app-bg-grid-layer {
   opacity: 0.14 !important;
-}
-html.perf-reduced-effects-mode .app-bg-radial-layer {
-  opacity: 0.42 !important;
-}
-html.perf-reduced-effects-mode .scroll-blur-lite {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  filter: none !important;
-  -webkit-filter: none !important;
 }
 html.perf-reduced-motion-mode {
   scroll-behavior: auto;
@@ -1504,7 +1474,7 @@ html.perf-reduced-motion-mode .site-dialog-overlay[data-closing] .site-dialog-pa
   }
 }
 .ri-reveal {
-  animation: riReveal var(--ri-reveal-duration, 0.4s) ease-out var(--ri-reveal-delay, 0s) backwards;
+  animation: riReveal 0.4s ease-out backwards;
 }
 .ri-reveal[data-reveal-wait] {
   animation: none;

@@ -127,7 +127,7 @@ jobs:
       - uses: actions/setup-java@v4
         if: steps.model.outputs.check == 'true'
         with:
-          distribution: temurin
+          distribution: corretto
           java-version: "21"
       - run: bash scripts/check-booking-model.sh
         if: steps.model.outputs.check == 'true'

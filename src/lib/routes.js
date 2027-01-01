@@ -34,13 +34,11 @@ const NOINDEX_ROUTES = [
   "/referrals/verify",
 ];
 
-const STATIC_ROUTES = [...INDEXABLE_ROUTES];
 const PREBUILT_ROUTES = [...INDEXABLE_ROUTES, "/booking", "/payment"];
 const ALL_PUBLIC_ROUTES = [...INDEXABLE_ROUTES, ...NOINDEX_ROUTES];
 
 module.exports = {
   INDEXABLE_ROUTES,
-  STATIC_ROUTES,
   PREBUILT_ROUTES,
   NOINDEX_ROUTES,
   ALL_PUBLIC_ROUTES,

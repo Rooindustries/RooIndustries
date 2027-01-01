@@ -95,15 +95,18 @@ const BrandLogo = ({ smallLogoMode, onError, mobile = false }) => {
     <div className={boxClass}>
       <img src="/favicon-96x96.png" alt="" className={imgClass} loading="eager" fetchPriority="high" width={size} height={size} />
       {smallLogoMode === "animated" && (
-        <img
-          src="/logo-animated-small.webp"
-          alt=""
-          className={`absolute inset-0 ${imgClass} transition-opacity duration-500`}
-          aria-hidden="true"
-          loading="lazy"
-          decoding="async"
-          onError={onError}
-        />
+        <picture>
+          <source srcSet="/logo-animated-small.avif" type="image/avif" />
+          <img
+            src="/logo-animated-small-v2.webp"
+            alt=""
+            className={`absolute inset-0 ${imgClass} transition-opacity duration-500`}
+            aria-hidden="true"
+            loading="lazy"
+            decoding="async"
+            onError={onError}
+          />
+        </picture>
       )}
     </div>
   );

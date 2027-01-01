@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import yaml from "js-yaml";
 import { packages, startSite } from "./fixtures/fake-site.mjs";
 import { DOMAIN, TOKEN, startVercel } from "./fixtures/fake-vercel.mjs";
 
@@ -578,10 +579,11 @@ test("only successful Production deployments share the smoke queue, so a Preview
 
 test("every queued production smoke waits its turn without cancelling another deployment's smoke", () => {
   const workflow = readFileSync(new URL("../.github/workflows/production-smoke.yml", import.meta.url), "utf8");
-  const concurrency = workflow.match(/^concurrency:\s*\n(?:[ \t]+[^\n]*\n)*/m)?.[0];
-  assert.ok(concurrency, "The production smoke workflow must define concurrency.");
-  assert.match(concurrency, /^  queue: max\s*$/m);
-  assert.match(concurrency, /^  cancel-in-progress: false\s*$/m);
+  assert.doesNotMatch(workflow, /^concurrency:/m, "The start watch must not hold the smoke queue.");
+  const { smoke, watch } = yaml.load(workflow).jobs;
+  assert.equal(smoke.concurrency.queue, "max");
+  assert.equal(smoke.concurrency["cancel-in-progress"], false);
+  assert.equal(watch.concurrency, undefined);
 });
 
 test("deploy gate: a smoke that can't run doesn't roll anything back", () => withGate({}, async ({ vercel, exec }) => {

@@ -29,11 +29,6 @@ export const buildSlotHoldId = (startTimeUTC) => {
   return slotKey ? `slothold-${slotKey}` : "";
 };
 
-export const buildSlotBookingId = (startTimeUTC) => {
-  const slotKey = buildSlotKey(startTimeUTC);
-  return slotKey ? `booking-${slotKey}` : "";
-};
-
 export const buildBookingSlotId = (startTimeUTC) => {
   const slotKey = buildSlotKey(startTimeUTC);
   return slotKey ? `bookingSlot.${slotKey}` : "";
