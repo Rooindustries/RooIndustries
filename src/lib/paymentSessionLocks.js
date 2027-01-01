@@ -85,6 +85,9 @@ export const allocatePaymentSessionSeq = () => {
   return nextSessionSeq;
 };
 
+export const isCompletedBooking = (data) =>
+  ["booked", "email_partial"].includes(String(data?.status || "").trim().toLowerCase()) && data?.cleanupPending !== true && data?.manualReviewRequired !== true;
+
 export const isAffirmativeTerminalRelease = (http200, data = {}) => {
   if (http200 !== true || data?.cleanupPending === true || data?.manualReviewRequired === true) return false;
   const st = String(data?.status || "").trim().toLowerCase();

@@ -70,7 +70,12 @@ export async function runNewPaymentStart(ctx) {
     if ((booked && data?.cleanupPending !== true && data?.manualReviewRequired !== true) || isAffirmativeTerminalRelease(response.ok, data)) {
       markReservationTerminal(startScope, responseStatus);
     }
-    if (response.ok && data?.ok && provider !== "free") {
+    if (booked) {
+      await showConfirmation(provider === "free" ? "free" : "paid", data, operation, {
+        provider, fingerprint: checkoutFingerprint, scopeKey: startScope, sessionHoldId: initialHoldId || fallbackHoldId,
+        sessionHoldNonce: initialHoldNonce, paymentAccessToken: str(data.paymentAccessToken),
+      });
+    } else if (response.ok && data?.ok && provider !== "free") {
       persistDetachedStartResult({ booking: bookingData, data, provider, fingerprint: checkoutFingerprint, scopeKey: startScope, seq: startSeq, initialHoldId, initialHoldNonce, readStoredCheckout, writeStoredCheckout });
     }
     return { terminal: true, stale: true };

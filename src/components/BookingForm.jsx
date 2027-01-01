@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate, useNavigationType, Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { clearBookingConfirmation, createBookingConfirmation } from "../lib/confirmationReceipt";
+import { claimConfirmation, clearBookingConfirmation, createBookingConfirmation } from "../lib/confirmationReceipt";
 import { useDialogFocus } from "../lib/useDialogFocus";
 import { useBookingDialogPending } from "../lib/bookingDialogHold";
 import { useHydrating } from "../lib/useHydrating";
@@ -1554,13 +1554,14 @@ export default function BookingForm() {
     });
   };
 
-  const showCapturedPaymentResult = (data = {}) => {
+  const showCapturedPaymentResult = (data = {}, current = true) => {
     const status = String(data.status || "").trim().toLowerCase();
     const bookingId = String(data.bookingId || "").trim();
     if (!["booked", "email_partial"].includes(status) || !bookingId) {
-      returnToPayment();
+      if (current) returnToPayment();
       return;
     }
+    if (!claimConfirmation(bookingId, !current)) return;
     const bookingConfirmation = createBookingConfirmation(data);
     if (isStoredHold(myHold)) clearHoldState(true);
     const backgroundLocation = location.state?.backgroundLocation || null;

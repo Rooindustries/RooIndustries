@@ -33,6 +33,13 @@ export const useConfirmationReceipt = () => {
   return readConfirmationReceipt(location.state, !useHydrating());
 };
 
+const shownBookings = new Set();
+export const claimConfirmation = (bookingId, late) => {
+  if (late && (!bookingId || shownBookings.has(bookingId))) return false;
+  shownBookings.add(bookingId);
+  return true;
+};
+
 const summaryPrefix = "booking_confirmation_summary:";
 
 export const clearBookingConfirmation = () => {

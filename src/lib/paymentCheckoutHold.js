@@ -2,7 +2,7 @@ import { fetchJsonWithTimeout } from "./clientRequest";
 import { extractTokenNonce } from "./checkoutConfirmation";
 import { CODE_VALIDATION_UNAVAILABLE_MESSAGE, formatCouponValue, sanitizeCouponForCheckout, sanitizeReferralForCheckout } from "./checkoutCodes";
 import { areSameLineageScopeKeys, clearDodoNavQuery, isNonResumablePaymentData, mergeLineageCheckout, ownsSessionHold, stripDodoReturnFromHistory, syncCheckoutRef, syncHistoryCheckoutBooking } from "./checkoutSessionGuard";
-import { fetchPaymentJson, isAffirmativeTerminalRelease, STORAGE_SAVE_CHANGE_ONLY_ERROR, STORAGE_SAVE_ERROR, verifyProviderLaunchPayload } from "./paymentSessionLocks";
+import { fetchPaymentJson, isAffirmativeTerminalRelease, isCompletedBooking, STORAGE_SAVE_CHANGE_ONLY_ERROR, STORAGE_SAVE_ERROR, verifyProviderLaunchPayload } from "./paymentSessionLocks";
 import { areSameLineageNonces, markReservationTerminal, recordHoldNonceRotation, reservationScopeKey } from "./reservationScope";
 
 export async function runPreApplyCheckoutCodes(c) {
@@ -132,17 +132,18 @@ export async function runBookingPaymentRelease({ hold, checkout, packageTitle, h
     const data = await res.json().catch(() => ({}));
     const status = str(data?.status).toLowerCase();
     const affirmative = isAffirmativeTerminalRelease(res.status === 200, data);
-    const completedBooking = Boolean(data?.captured && (status === "booked" || status === "email_partial") && data?.cleanupPending !== true && data?.manualReviewRequired !== true);
+    const completedBooking = Boolean(data?.captured && isCompletedBooking(data));
     if (affirmative || completedBooking) {
       markReservationTerminal(sk, status);
     }
-    if (!completedBooking && !isCurrent()) return;
+    const current = isCurrent();
+    if (!completedBooking && !current) return;
     if (data?.captured) {
       if (completedBooking) {
         clearMatchingSess();
         try { const cc = JSON.parse(sessionStorage.getItem(checkoutKey) || "null"); if (cc?.slotHoldId === holdId && (!holdNonce || extractTokenNonce(cc.slotHoldToken) === holdNonce)) sessionStorage.removeItem(checkoutKey); } catch {}
       }
-      onCaptured(data); return;
+      onCaptured(data, current); return;
     }
     if (!affirmative) throw new Error(data?.error || data?.recoveryReason || "The payment session could not be released.");
     const r = data.refreshedHold;

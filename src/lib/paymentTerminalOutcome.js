@@ -9,7 +9,7 @@ import {
 import { CHECKOUT_BOOKING_STORAGE_KEY, persistBookingPackageSelection } from "./checkoutStorage";
 import {
   allocatePaymentSessionSeq, canWriteRefreshedHold, commitPaymentSessionState,
-  doesLiveHoldMatchLineage, isAffirmativeTerminalRelease, readLiveSlotHold,
+  doesLiveHoldMatchLineage, isAffirmativeTerminalRelease, isCompletedBooking, readLiveSlotHold,
   releasePaymentSessionLock, STORAGE_SAVE_CHANGE_ONLY_ERROR, STORAGE_SAVE_ERROR,
   verifyProviderLaunchPayload,
 } from "./paymentSessionLocks";
@@ -262,8 +262,8 @@ export async function runLegacyDodoStatusCheck({
     const { response, data } = await fetchJson("/api/payment/status", {
       method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: "{}",
     });
+    if (!operation.current() && !isCompletedBooking(data)) return;
     const st = String(data?.status || "").trim().toLowerCase();
-    if (!operation.current() && !["booked", "email_partial"].includes(st)) return;
     if (response.ok && data?.manualReviewRequired === true) onManualReview(data.recoveryReason);
     else if (response.ok && data?.cleanupPending === true) onCleanupPending?.(data?.recoveryReason || CLEANUP_PENDING_MSG, data);
     else if (response.ok && (st === "booked" || st === "email_partial")) await onBooked(data, operation, activeSession);
@@ -353,7 +353,7 @@ export async function runFreeBookingCheckout(c) {
     if (!data.bookingId || (status !== "booked" && status !== "email_partial")) {
       throw new Error(data.error || "Could not save your free booking.");
     }
-    await c.showConfirmation("free", data, operation);
+    await c.showConfirmation("free", data, operation, session);
   } catch (err) {
     if (!operation.current()) return;
     console.error("Free booking failed");

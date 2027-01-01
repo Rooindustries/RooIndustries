@@ -228,7 +228,7 @@ const gateRoute = async (page, path, json) => {
   });
   return gate;
 };
-const closeDialog = (page) => page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
+const closeDialog = (page) => page.locator("#booking-modal-close").click();
 const receiptId = (page) => page.evaluate(() => history.state?.usr?.bookingConfirmation?.bookingId);
 const reserveNewer = (page) => page.evaluate(() => {
   const newer = { holdId: "newer-hold", holdToken: "newer-token", startTimeUTC: "2099-01-05T04:30:00.000Z", expiresAt: "2099-01-05T04:45:00.000Z", phase: "active" };
@@ -236,21 +236,39 @@ const reserveNewer = (page) => page.evaluate(() => {
   return newer;
 });
 
-for (const [action, path] of [["Change payment method", "cancel"], ["Check payment status", "status"], ["the provider return", "finalize"]]) {
+const openPayment = async (page, { preparing = false } = {}) => {
+  if (preparing) {
+    await page.evaluate(() => {
+      const session = JSON.parse(sessionStorage.getItem("payment_session_state"));
+      sessionStorage.setItem("payment_session_state", JSON.stringify({ ...session, providerOrderReady: false }));
+    });
+  }
+  await page.goto("/payment");
+};
+const closeWhileWaiting = async (page, reply) => {
+  await expect.poll(() => reply.calls).toBe(1);
+  await closeDialog(page);
+  await expect(page).not.toHaveURL(/\/payment/);
+};
+const reopenPayment = async (page) => {
+  await page.getByRole("link", { name: "Book Now" }).first().click();
+  await page.getByRole("button", { name: "Return to payment", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Complete Payment", exact: true })).toBeVisible();
+};
+const booked = { ok: true, captured: true, status: "booked", bookingId: "booking-closed" };
+const abandoned = { ok: true, status: "abandoned", cancelled: true, terminalOutcomeComplete: true, cleanupPending: false, manualReviewRequired: false };
+
+for (const [action, path] of [["Resume checkout", "status"], ["Change payment method", "cancel"], ["Check payment status", "status"], ["the provider return", "finalize"]]) {
   test(`closing payment during ${action} still opens the captured payment receipt`, async ({ page, flow }) => {
     await startDodoCheckout(page, flow, await routeAbandonedDodo(page));
-    const booked = { ok: true, captured: true, status: "booked", bookingId: "booking-closed" };
     if (path === "finalize") await page.route("**/api/payment/status", (route) => route.fulfill({ json: booked }));
-    const reply = await gateRoute(page, `/api/payment/${path}`, path === "finalize" ? { ok: true, status: "finalizing" } : booked);
-    await page.evaluate((preparing) => {
-      const session = JSON.parse(sessionStorage.getItem("payment_session_state"));
-      if (preparing) sessionStorage.setItem("payment_session_state", JSON.stringify({ ...session, providerOrderReady: false }));
-    }, path === "status");
-    await page.goto(path === "finalize" ? "/payment?dodo_return=1&dodo_session=fixture-tag-1" : "/payment");
-    if (path !== "finalize") await page.getByRole("button", { name: action, exact: true }).click();
-    await expect.poll(() => reply.calls).toBe(1);
-    await closeDialog(page);
-    await expect(page).not.toHaveURL(/\/payment/);
+    const reply = await gateRoute(page, `/api/payment/${path}`, path === "finalize" ? { ok: true, captured: true, status: "finalizing" } : booked);
+    if (path === "finalize") await page.goto("/payment?dodo_return=1&dodo_session=fixture-tag-1");
+    else {
+      await openPayment(page, { preparing: action === "Check payment status" });
+      await page.getByRole("button", { name: action, exact: true }).click();
+    }
+    await closeWhileWaiting(page, reply);
     reply.release();
     await expect(page).toHaveURL(/\/payment-success$/);
     expect(await receiptId(page)).toBe("booking-closed");
@@ -258,20 +276,104 @@ for (const [action, path] of [["Change payment method", "cancel"], ["Check payme
   });
 }
 
-test("closing payment before Change payment method replies keeps the returned hold", async ({ page, flow }) => {
+test("a late paid reply does not reopen a dismissed receipt but a new status check does", async ({ page, flow }) => {
   await startDodoCheckout(page, flow, await routeAbandonedDodo(page));
-  const { holdId } = await storedHold(page);
-  const reply = await gateRoute(page, "/api/payment/cancel", {
-    ok: true, status: "abandoned", cancelled: true, terminalOutcomeComplete: true,
-    refreshedHold: { slotHoldId: holdId, slotHoldToken: "returned-token", slotHoldExpiresAt: new Date(Date.now() + 20 * 60_000).toISOString(), phase: "holding" },
+  await page.route("**/api/payment/status", (route) => route.fulfill({ json: booked }));
+  const reply = await gateRoute(page, "/api/payment/status", booked);
+  const check = page.getByRole("button", { name: "Check payment status", exact: true });
+  await openPayment(page, { preparing: true });
+  const saved = await page.evaluate(() => ({ ...sessionStorage }));
+  await check.click();
+  await closeWhileWaiting(page, reply);
+  await reopenPayment(page);
+  await check.click();
+  await expect(page).toHaveURL(/\/payment-success$/);
+
+  await closeDialog(page);
+  await expect(page).not.toHaveURL(/\/payment-success/);
+  await page.evaluate(() => sessionStorage.removeItem("roo_terminal_reservations"));
+  reply.release();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("roo_terminal_reservations"))).toContain("booked");
+  await page.getByRole("link", { name: "Book Now" }).first().click();
+  await expect(page.getByRole("button", { name: /^Earliest available:/ })).toBeVisible();
+  await expect(page).toHaveURL(/\/booking(\?|$)/);
+  await closeDialog(page);
+  await page.evaluate((values) => {
+    sessionStorage.clear();
+    for (const [key, value] of Object.entries(values)) sessionStorage.setItem(key, value.replaceAll("fixture-payment-1", "fixture-payment-2"));
+  }, saved);
+  await reopenPayment(page);
+  await check.click();
+  await expect(page).toHaveURL(/\/payment-success$/);
+  expect(await receiptId(page)).toBe("booking-closed");
+});
+
+for (const [action, path, preparing] of [["Change payment method", "cancel"], ["Check payment status", "status", true], ["Check payment status", "finalize"]]) {
+  test(`a late ${path} reply after closing payment does not put a slot back`, async ({ page, flow }) => {
+    await startDodoCheckout(page, flow, await routeAbandonedDodo(page));
+    const hold = await storedHold(page);
+    const reply = await gateRoute(page, `/api/payment/${path}`, {
+      ...abandoned,
+      refreshedHold: { slotHoldId: hold.holdId, slotHoldToken: "returned-token", slotHoldExpiresAt: hold.expiresAt, phase: "holding" },
+    });
+    await openPayment(page, { preparing });
+    await page.getByRole("button", { name: action, exact: true }).click();
+    await closeWhileWaiting(page, reply);
+    reply.release();
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem("payment_session_state"))).toBeNull();
+    expect((await storedHold(page))?.holdToken).toBe(hold.holdToken);
   });
-  await page.goto("/payment");
-  await page.getByRole("button", { name: "Change payment method", exact: true }).click();
-  await expect.poll(() => reply.calls).toBe(1);
+}
+
+for (const captured of [false, true]) {
+  test(`closing payment while finalizing ${captured ? "a captured payment keeps checking and unlocks it when it fails" : "an unpaid checkout stops checking"}`, async ({ page, flow }) => {
+    await startDodoCheckout(page, flow, await routeAbandonedDodo(page));
+    let checks = 0;
+    await page.route("**/api/payment/status", (route) => {
+      checks += 1;
+      return route.fulfill({ json: { ...abandoned, status: "failed", cancelled: false } });
+    });
+    await page.route("**/api/payment/finalize", (route) => route.fulfill({ json: booked }));
+    const reply = await gateRoute(page, "/api/payment/finalize", { ok: true, captured, status: "finalizing" });
+    await openPayment(page);
+    const check = page.getByRole("button", { name: "Check payment status", exact: true });
+    await check.click();
+    await closeWhileWaiting(page, reply);
+    reply.release();
+    if (captured) {
+      await expect.poll(() => page.evaluate(() => sessionStorage.getItem("payment_session_state"))).toBeNull();
+      expect(checks).toBe(1);
+      await expect(page).not.toHaveURL(/\/payment/);
+      return;
+    }
+    await reopenPayment(page);
+    await check.click();
+    await expect(page).toHaveURL(/\/payment-success$/);
+    expect(checks).toBe(0);
+  });
+}
+
+test("a Razorpay payment approved after closing payment opens its receipt", async ({ page, flow }) => {
+  const providers = { dodo: { enabled: false, mode: "disabled" }, razorpay: { enabled: true, mode: "test" }, paypal: { enabled: false, mode: "disabled" } };
+  await page.route("https://checkout.razorpay.com/v1/checkout.js", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: "window.Razorpay = function (options) { window.approve = options.handler; return { open() {}, on() {} }; };",
+  }));
+  await page.route("**/api/payment/providers", (route) => route.fulfill({ json: { ok: true, providers } }));
+  await page.route("**/api/payment/quote", (route) => route.fulfill({
+    json: { ok: true, quoteFingerprint: "fixture-razorpay", providers, quote: { currency: "USD", grossAmount: 84.99, netAmount: 84.99, isFree: false } },
+  }));
+  await page.route("**/api/payment/finalize", (route) => route.fulfill({ status: 202, json: { ok: true, status: "finalizing" } }));
+  await page.route("**/api/payment/status", (route) => route.fulfill({ json: booked }));
+  await flow.review();
+  await flow.payment();
+  await page.getByRole("button", { name: "Pay with Razorpay", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => typeof window.approve)).toBe("function");
   await closeDialog(page);
   await expect(page).not.toHaveURL(/\/payment/);
-  reply.release();
-  await expect.poll(() => storedHold(page)).toMatchObject({ holdId, holdToken: "returned-token", phase: "holding" });
+  await page.evaluate(() => { window.approve({ razorpay_order_id: "order", razorpay_payment_id: "payment", razorpay_signature: "signature" }); });
+  await expect(page).toHaveURL(/\/payment-success$/);
+  expect(await receiptId(page)).toBe("booking-closed");
 });
 
 test("a captured Release payment reply opens its receipt and keeps a newer reservation", async ({ page, flow }) => {
@@ -289,6 +391,7 @@ test("a captured Release payment reply opens its receipt and keeps a newer reser
 
 for (const operation of ["release", "reserve"]) {
   test(`a late ${operation} reply from a closed form keeps the newer reservation`, async ({ page, flow }) => {
+    await page.addInitScript(() => { AbortSignal.timeout = () => new AbortController().signal; });
     const path = operation === "release" ? "/api/releaseHold" : "/api/holdSlot";
     const next = page.getByRole("button", { name: "Next", exact: true }).last();
     await flow.booking();
@@ -309,10 +412,14 @@ for (const operation of ["release", "reserve"]) {
     await next.click();
     await expect(page.getByRole("textbox", { name: "Booking email", exact: true })).toBeVisible();
     const newer = await storedHold(page);
-    const late = page.waitForResponse(`**${path}`);
+    const answered = page.waitForResponse(`**${path}`);
     reply.release();
-    await (await late).finished();
-    await page.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 0); }));
+    await (await answered).finished();
+    const serverHolds = () => [...flow.state.holds.values()].map(({ holdId, holdToken }) => ({ holdId, holdToken }));
+    await expect.poll(serverHolds).toEqual([{ holdId: newer.holdId, holdToken: newer.holdToken }]);
+    await flow.details();
+    await page.getByRole("button", { name: "Review before payment", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Review your booking", exact: true })).toBeVisible();
     expect(await storedHold(page)).toEqual(newer);
   });
 }
