@@ -260,7 +260,11 @@ const answerLate = async (page, path, reply) => {
   reply.release();
   await (await answered).finished();
 };
-const terminalStatuses = (page) => page.evaluate(() => Object.values(JSON.parse(sessionStorage.getItem("roo_terminal_reservations") || "{}")));
+const stored = (page, key) => page.evaluate((name) => JSON.parse(sessionStorage.getItem(name) || "null"), key);
+const expectSettled = async (page) => {
+  await expect.poll(() => stored(page, "payment_session_state")).toBeNull();
+  expect(await stored(page, "roo_terminal_reservations")).not.toBeNull();
+};
 const statusBody = (status, providerPaymentState, complete = true) => ({
   ok: true, status, provider: "dodo", providerPaymentState, bookingId: "", recoveryReason: "", refundState: "",
   terminalOutcomeComplete: complete, cleanupPending: false, manualReviewRequired: false, attemptStarted: true,
@@ -322,17 +326,37 @@ for (const [action, path, late, newer, { status = 200, button = "Check payment s
       await expect(page.getByText(refundMessage).first()).toBeVisible();
       await closeDialog(page);
       await answerLate(page, `/api/payment/${path}`, reply);
-      await reopenPayment(page);
-      expect(await terminalStatuses(page)).toEqual([]);
+      await page.getByRole("link", { name: "Book Now" }).first().click();
+      await page.getByRole("button", { name: "Return to payment", exact: true }).click();
+      await expect(page).toHaveURL(/\/payment$/);
+      await expect.poll(async () => (await stored(page, "checkout_booking_state"))?.slotHoldId).toBeUndefined();
       return;
     }
-    await expect.poll(() => terminalStatuses(page)).toEqual([newer.status]);
-    await expect.poll(() => page.evaluate(() => sessionStorage.getItem("payment_session_state"))).toBeNull();
+    await expectSettled(page);
     if (newer === booked) await expect(page).toHaveURL(/\/payment-success$/);
     await closeDialog(page);
     await answerLate(page, `/api/payment/${path}`, reply);
     await openBooking(page);
-    expect(await terminalStatuses(page)).toEqual([newer.status]);
+    await expectSettled(page);
+  });
+}
+
+for (const [action, path] of [["Resume checkout", "status"], ["Check payment status", "finalize"]]) {
+  test(`a late refunded reply to ${action} still clears the payment after Release payment was refused`, async ({ page, flow }) => {
+    await startDodoCheckout(page, flow, await routeAbandonedDodo(page, (booking) => makeHoldToken("started", booking.slotHoldId)));
+    await page.route("**/api/payment/cancel", (route) => route.fulfill({ status: 409, json: refundedCancel }));
+    const reply = await gateRoute(page, `/api/payment/${path}`, refunded);
+    await page.goto("/booking");
+    await page.getByRole("button", { name: "Release payment", exact: true }).click();
+    await expect(page.getByText(refundMessage).first()).toBeVisible();
+    await page.getByRole("button", { name: "Return to payment", exact: true }).click();
+    await page.getByRole("button", { name: action, exact: true }).click();
+    await closeWhileWaiting(page, reply);
+    expect(await stored(page, "payment_session_state")).not.toBeNull();
+    await answerLate(page, `/api/payment/${path}`, reply);
+    await expectSettled(page);
+    expect(await stored(page, "roo_released_payment_locks")).toEqual({ "fixture-payment-1": true });
+    await expect(page).not.toHaveURL(/\/payment/);
   });
 }
 

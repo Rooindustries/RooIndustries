@@ -1,6 +1,6 @@
 import { normalizeCurrencyCode, toMoney } from "./checkoutCodes";
 import { areSameLineageScopeKeys, mergeLineageCheckout, syncHistoryCheckoutBooking } from "./checkoutSessionGuard";
-import { acceptPaymentReply } from "./confirmationReceipt";
+import { isPaymentSuperseded } from "./confirmationReceipt";
 
 const finiteNonNeg = (v) => {
   if (v === null || v === undefined || v === "") return null;
@@ -301,7 +301,7 @@ export const createPaymentConsentActions = (c) => {
     const outcomeMod = await m.loadTerminalOutcome();
     const late = !operation.current();
     const token = activeSessionOverride ? activeSessionOverride.paymentAccessToken : operation.token;
-    if ((late && !responseBody?.bookingId) || !acceptPaymentReply({ token, data: responseBody, late })) return;
+    if (late && (!responseBody?.bookingId || isPaymentSuperseded(token, responseBody))) return;
     if (kind === "paid") {
       c.clearPaymentSession("", operation.token || resolvedSession?.paymentAccessToken);
       operation.token = "";

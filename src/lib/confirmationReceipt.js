@@ -36,15 +36,18 @@ export const useConfirmationReceipt = () => {
 };
 
 const finalResults = new Map();
-export const acceptPaymentReply = ({ token, data, httpStatus, late }) => {
-  const key = extractPaymentLockId(token) || String(data?.bookingId || "").trim();
-  if (!key) return true;
+const resultKey = (token, data) => extractPaymentLockId(token) || String(data?.bookingId || "").trim();
+
+export const recordPaymentReply = ({ token, data, httpStatus, late }) => {
+  const key = resultKey(token, data), completed = isCompletedBooking(data);
+  if (!key || (late && completed && finalResults.has(key))) return;
   const refunded = String(data?.status || "").trim().toLowerCase() === "refunded";
-  const seen = finalResults.get(key);
-  if (late && seen && seen.data !== data && (seen.final || !refunded)) return false;
-  const final = isCompletedBooking(data) || isAffirmativeTerminalRelease([200, 409].includes(httpStatus), data);
-  if (final || refunded) finalResults.set(key, { data, final });
-  return true;
+  if (completed || refunded || isAffirmativeTerminalRelease([200, 409].includes(httpStatus), data)) finalResults.set(key, data);
+};
+
+export const isPaymentSuperseded = (token, data) => {
+  const result = finalResults.get(resultKey(token, data));
+  return Boolean(result) && result !== data;
 };
 
 const summaryPrefix = "booking_confirmation_summary:";

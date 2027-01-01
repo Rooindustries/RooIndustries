@@ -7,7 +7,7 @@ import {
   mergeLineageCheckout, readStoredPaymentSessionState,
   stripDodoReturnFromHistory, syncHistoryCheckoutBooking,
 } from "./checkoutSessionGuard";
-import { acceptPaymentReply } from "./confirmationReceipt";
+import { recordPaymentReply } from "./confirmationReceipt";
 import {
   allocatePaymentSessionSeq, canWriteRefreshedHold, commitPaymentSessionState,
   doesLiveHoldMatchLineage, fetchPaymentJson, isAffirmativeTerminalRelease,
@@ -67,16 +67,17 @@ export async function runNewPaymentStart(ctx) {
   if (response.ok && data?.ok) {
     await countCheckoutStartOnce(data, provider, () => trackCheckoutSessionStarted({ packageTitle: bookingData.packageTitle, price: data.quote?.netAmount, provider, moment }));
   }
-  if (!acceptPaymentReply({ token: data?.paymentAccessToken, data, httpStatus: response.status, late: !paymentMountedRef.current })) return { terminal: true, stale: true };
+  recordPaymentReply({ token: data?.paymentAccessToken, data, httpStatus: response.status, late: !paymentMountedRef.current });
   if (!paymentMountedRef.current) {
     if (booked || isAffirmativeTerminalRelease(response.ok, data)) markReservationTerminal(startScope, responseStatus);
+    if (response.ok && data?.ok && provider !== "free") {
+      persistDetachedStartResult({ booking: bookingData, data, provider, fingerprint: checkoutFingerprint, scopeKey: startScope, seq: startSeq, initialHoldId, initialHoldNonce, readStoredCheckout, writeStoredCheckout });
+    }
     if (booked) {
       await showConfirmation(provider === "free" ? "free" : "paid", data, operation, {
         provider, fingerprint: checkoutFingerprint, scopeKey: startScope, sessionHoldId: initialHoldId || fallbackHoldId,
         sessionHoldNonce: initialHoldNonce, paymentAccessToken: str(data.paymentAccessToken),
       });
-    } else if (response.ok && data?.ok && provider !== "free") {
-      persistDetachedStartResult({ booking: bookingData, data, provider, fingerprint: checkoutFingerprint, scopeKey: startScope, seq: startSeq, initialHoldId, initialHoldNonce, readStoredCheckout, writeStoredCheckout });
     }
     return { terminal: true, stale: true };
   }

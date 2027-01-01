@@ -2,7 +2,7 @@ import { fetchJsonWithTimeout } from "./clientRequest";
 import { extractTokenNonce } from "./checkoutConfirmation";
 import { CODE_VALIDATION_UNAVAILABLE_MESSAGE, formatCouponValue, sanitizeCouponForCheckout, sanitizeReferralForCheckout } from "./checkoutCodes";
 import { areSameLineageScopeKeys, clearDodoNavQuery, isNonResumablePaymentData, mergeLineageCheckout, ownsSessionHold, stripDodoReturnFromHistory, syncCheckoutRef, syncHistoryCheckoutBooking } from "./checkoutSessionGuard";
-import { acceptPaymentReply } from "./confirmationReceipt";
+import { isPaymentSuperseded, recordPaymentReply } from "./confirmationReceipt";
 import { fetchPaymentJson, isAffirmativeTerminalRelease, isCompletedBooking, STORAGE_SAVE_CHANGE_ONLY_ERROR, STORAGE_SAVE_ERROR, verifyProviderLaunchPayload } from "./paymentSessionLocks";
 import { areSameLineageNonces, markReservationTerminal, recordHoldNonceRotation, reservationScopeKey } from "./reservationScope";
 
@@ -134,16 +134,17 @@ export async function runBookingPaymentRelease({ hold, checkout, packageTitle, h
     const status = str(data?.status).toLowerCase();
     const affirmative = isAffirmativeTerminalRelease(res.status === 200, data);
     const completedBooking = Boolean(data?.captured && isCompletedBooking(data));
-    const current = isCurrent();
-    if (!acceptPaymentReply({ token: tok, data, httpStatus: res.status, late: !current || !isOpen() })) return;
+    const current = isCurrent(), late = !current || !isOpen();
+    recordPaymentReply({ token: tok, data, httpStatus: res.status, late });
+    const showReceipt = !late || !isPaymentSuperseded(tok, data);
     if (affirmative || completedBooking) markReservationTerminal(sk, status);
-    if (!completedBooking && !current) return;
+    if (!current && !(completedBooking && showReceipt)) return;
     if (data?.captured) {
       if (completedBooking) {
         clearMatchingSess();
         try { const cc = JSON.parse(sessionStorage.getItem(checkoutKey) || "null"); if (cc?.slotHoldId === holdId && (!holdNonce || extractTokenNonce(cc.slotHoldToken) === holdNonce)) sessionStorage.removeItem(checkoutKey); } catch {}
       }
-      onCaptured(data, current); return;
+      onCaptured(data, current, showReceipt); return;
     }
     if (!affirmative) throw new Error(data?.error || data?.recoveryReason || "The payment session could not be released.");
     const r = data.refreshedHold;

@@ -1554,15 +1554,16 @@ export default function BookingForm() {
     });
   };
 
-  const showCapturedPaymentResult = (data = {}, current = true) => {
+  const showCapturedPaymentResult = (data, current, showReceipt) => {
     const status = String(data.status || "").trim().toLowerCase();
     const bookingId = String(data.bookingId || "").trim();
     if (!["booked", "email_partial"].includes(status) || !bookingId) {
       if (current) returnToPayment();
       return;
     }
-    const bookingConfirmation = createBookingConfirmation(data);
     if (isStoredHold(myHold)) clearHoldState(true);
+    if (!showReceipt) return;
+    const bookingConfirmation = createBookingConfirmation(data);
     const backgroundLocation = location.state?.backgroundLocation || null;
     navigate("/payment-success", {
       replace: true,

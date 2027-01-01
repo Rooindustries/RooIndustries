@@ -1,4 +1,4 @@
-import { clearBookingConfirmation } from "../lib/confirmationReceipt";
+import { clearBookingConfirmation, isPaymentSuperseded } from "../lib/confirmationReceipt";
 import { writeBrowserStorage } from "../lib/browserStorage";
 import React, { lazy, Suspense, useState, useMemo, useEffect, useRef } from "react";
 import { useLocation, Link, useNavigate } from "react-router-dom";
@@ -813,6 +813,7 @@ export default function Payment({ hideFooter = false }) {
     }, { fallback: "" });
 
   const navigateToConfirmation = (kind, responseBody, operation, activeSessionOverride = null) => {
+    if (!operation.current() && isPaymentSuperseded(activeSessionOverride?.paymentAccessToken, responseBody)) return;
     trackConfirmedPurchase(responseBody.analyticsReceipt);
     return showConfirmation(kind, responseBody, operation, activeSessionOverride);
   };

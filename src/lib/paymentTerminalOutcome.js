@@ -1,5 +1,5 @@
 import { removeBrowserStorage, writeBrowserStorage } from "./browserStorage";
-import { acceptPaymentReply, clearBookingConfirmation, createBookingConfirmation } from "./confirmationReceipt";
+import { clearBookingConfirmation, createBookingConfirmation, recordPaymentReply } from "./confirmationReceipt";
 import { extractTokenNonce } from "./checkoutConfirmation";
 import {
   buildBookingFromUnresolvedSession, clearDodoNavQuery, mergeLineageCheckout,
@@ -263,13 +263,13 @@ export async function runLegacyDodoStatusCheck({
       method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: "{}",
     });
     const st = String(data?.status || "").trim().toLowerCase();
-    const late = !operation.current(), completed = response.ok && isCompletedBooking(data);
-    const released = ["failed", "abandoned", "refunded"].includes(st) && isAffirmativeTerminalRelease(response.status === 200, data);
-    if (!acceptPaymentReply({ token, data, httpStatus: response.status, late }) || (late && !completed)) return;
+    const late = !operation.current();
+    recordPaymentReply({ token, data, httpStatus: response.status, late });
+    if (late && !(response.ok && isCompletedBooking(data))) return;
     if (response.ok && data?.manualReviewRequired === true) onManualReview(data.recoveryReason);
     else if (response.ok && data?.cleanupPending === true) onCleanupPending?.(data?.recoveryReason || CLEANUP_PENDING_MSG, data);
     else if (response.ok && (st === "booked" || st === "email_partial")) await onBooked(data, operation, activeSession);
-    else if (released) {
+    else if (["failed", "abandoned", "refunded"].includes(st) && isAffirmativeTerminalRelease(response.status === 200, data)) {
       releasePaymentSessionLock({ token, scopeKey: activeSession?.scopeKey || "", seq: allocatePaymentSessionSeq() });
       onTerminalClear(st, token, data);
     }
