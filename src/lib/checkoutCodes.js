@@ -3,6 +3,8 @@ import { formatCheckoutAmount, normalizeCurrencyCode, parseMoneyValue, toMoney }
 export { currencyDecimals, formatCheckoutAmount, normalizeCurrencyCode, toMoney, toSubunitsClient } from "./checkoutMoney";
 export const CODE_VALIDATION_UNAVAILABLE_MESSAGE =
   "Code validation is temporarily unavailable. Try again or continue without this code.";
+export const CODE_SAVE_FAILED_MESSAGE =
+  "Your browser could not save this code change. If you reload this page, check your codes again before you pay.";
 
 const loadCodeApi = () => import("./paymentCheckoutHold");
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));

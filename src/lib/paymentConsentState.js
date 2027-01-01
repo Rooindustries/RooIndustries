@@ -211,6 +211,7 @@ export const createPaymentConsentActions = (c) => {
     else { c.couponRef.current = null; c.setCoupon(null); c.setCouponInput(""); c.setCouponError(""); }
     const { location: loc, navState: latestNav } = c.latestNavRef.current;
     const next = persist({ referralCode: c.stripReservedCode(isRef ? "" : c.referral?.code || ""), couponCode: c.stripReservedCode(isRef ? c.coupon?.code || "" : ""), code: 1, ...extra });
+    c.reportCodeSave(next);
     const params = new URLSearchParams(loc.search);
     if (isRef) params.delete("ref");
     const search = params.toString() ? `?${params}` : "";

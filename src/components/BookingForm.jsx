@@ -32,6 +32,7 @@ import {
   fetchCheckoutQuote,
   formatCheckoutAmount,
   normalizeCurrencyCode,
+  CODE_SAVE_FAILED_MESSAGE,
   CODE_VALIDATION_UNAVAILABLE_MESSAGE,
   resolveCheckoutCode,
   sanitizeCouponForCheckout,
@@ -464,6 +465,7 @@ export default function BookingForm() {
   const [codeEntryOpen, setCodeEntryOpen] = useState(false);
   const [codeInput, setCodeInput] = useState("");
   const [codeError, setCodeError] = useState("");
+  const [codeSaveFailed, setCodeSaveFailed] = useState(false);
   const [validatingCode, setValidatingCode] = useState(false);
   const [appliedReferral, setAppliedReferral] = useState(null);
   const [appliedCoupon, setAppliedCoupon] = useState(null);
@@ -1025,16 +1027,17 @@ export default function BookingForm() {
       const key = getDraftKey(payload.selectedPackage);
       parsed.packages[key] = { ...(parsed.packages[key] || {}), ...payload };
       parsed.lastTitle = key;
-      writeBrowserStorage("sessionStorage", BOOKING_DRAFT_KEY, JSON.stringify(parsed));
+      return writeBrowserStorage("sessionStorage", BOOKING_DRAFT_KEY, JSON.stringify(parsed));
     } catch {
       console.error("Failed to persist booking draft");
+      return false;
     }
   };
 
   const persistCheckoutCodes = ({ referral, coupon, dismissedCode = "" }) => {
     const safeReferral = sanitizeReferralForCheckout(referral);
     const safeCoupon = sanitizeCouponForCheckout(coupon);
-    persistDraft({
+    let saved = persistDraft({
       form: { ...form },
       selectedPackage: { ...selectedPackage },
       checkoutCodes: { referral: safeReferral, coupon: safeCoupon, dismissedReferralCode: String(dismissedCode || "").trim() },
@@ -1045,9 +1048,10 @@ export default function BookingForm() {
     });
     const pay = readStoredCheckoutBooking();
     const liveHold = currentHoldRef.current;
-    if (pay && liveHold?.holdId && pay.slotHoldId === liveHold.holdId && pay.slotHoldToken === liveHold.holdToken) {
-      writeStoredCheckoutBooking({ ...pay, referralCode: safeReferral?.code || "", couponCode: safeCoupon?.code || "" });
+    if (pay && liveHold?.holdId && pay.slotHoldId === liveHold.holdId && String(pay.packageTitle || "").trim() === selectedPackage.title) {
+      saved = Boolean(writeStoredCheckoutBooking({ ...pay, referralCode: safeReferral?.code || "", couponCode: safeCoupon?.code || "" })) && saved;
     }
+    setCodeSaveFailed(!saved);
   };
 
   const clearDraftForPackage = (pkgKey) => {
@@ -2372,6 +2376,11 @@ export default function BookingForm() {
                                   </p>
                                 )}
                               </form>
+                            )}
+                            {codeSaveFailed && (
+                              <p role="alert" className="mt-2 text-sm text-danger-text">
+                                {CODE_SAVE_FAILED_MESSAGE}
+                              </p>
                             )}
                           </dd>
                         </div>

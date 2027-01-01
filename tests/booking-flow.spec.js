@@ -214,6 +214,61 @@ test.describe("codes, quote retry, email validation, and upgrade", () => {
     expect(quote.couponCode || "").toBe("");
   });
 
+  test("a coupon removed after the hold is refreshed stays removed on reload", async ({ page, flow }) => {
+    const removeCoupon = page.getByRole("button", { name: /^Remove coupon/ });
+    await flow.review();
+    await flow.payment();
+    await page.locator("#payment-coupon-code").fill("save20");
+    await page.locator("#payment-coupon-code").locator("..").getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(removeCoupon).toBeVisible();
+    await page.goBack();
+    await expect(removeCoupon).toBeVisible();
+    await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+    const { holdId, holdToken } = await hold(page);
+    await page.getByRole("dialog").getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("button", { name: "Review before payment", exact: true }).click();
+    const refreshed = await hold(page);
+    expect(refreshed.holdId).toBe(holdId);
+    expect(refreshed.holdToken).not.toBe(holdToken);
+    await removeCoupon.click();
+    await expect(removeCoupon).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Continue to payment", exact: true })).toBeEnabled();
+    await expect(removeCoupon).toHaveCount(0);
+  });
+
+  test("a code change the browser cannot save warns until a later save works", async ({ page, flow }) => {
+    const warning = page.getByRole("alert").filter({ hasText: "Your browser could not save this code change." });
+    const removeCoupon = page.getByRole("button", { name: /^Remove coupon/ });
+    const blockSaves = (blocked) => page.evaluate((value) => { window.__blockSaves = value; }, blocked);
+    await page.addInitScript(() => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (window.__blockSaves && /^(booking_draft|checkout_booking_state)$/.test(key)) throw new DOMException("Full", "QuotaExceededError");
+        return setItem.call(this, key, value);
+      };
+    });
+    await flow.review();
+    await blockSaves(true);
+    await flow.codeInput("save20");
+    await expect(removeCoupon).toBeVisible();
+    await expect(warning).toBeVisible();
+    await blockSaves(false);
+    await removeCoupon.click();
+    await expect(warning).toHaveCount(0);
+
+    await flow.payment();
+    const coupon = page.locator("#payment-coupon-code");
+    await blockSaves(true);
+    await coupon.fill("save20");
+    await coupon.locator("..").getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(removeCoupon).toBeVisible();
+    await expect(warning).toBeVisible();
+    await blockSaves(false);
+    await removeCoupon.click();
+    await expect(warning).toHaveCount(0);
+  });
+
   test("quote 503 keeps Retry price check actionable until retry succeeds", async ({ page, flow }) => {
     await flow.review();
     flow.state.failures["/api/payment/quote"] = 503;

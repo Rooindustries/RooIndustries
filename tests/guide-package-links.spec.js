@@ -21,3 +21,18 @@ for (const guide of ["/tools", "/benchmarks"]) {
     await expect(page.getByRole("button", { name: "Remove referral code friend", exact: true })).toBeVisible();
   });
 }
+
+test("/BIOSGuide keeps a creator's code through its site link and for a booking in the same tab", async ({ page, flow }) => {
+  await page.goto("/BIOSGuide?ref=friend");
+  await expect(page.getByRole("link", { name: "Visit RooIndustries.com", exact: true })).toHaveAttribute("href", "/?ref=friend");
+  await flow.review();
+  await expect(page.getByRole("button", { name: "Remove referral code friend", exact: true })).toBeVisible();
+});
+
+test("/BIOSGuide leaves a code already chosen for checkout alone", async ({ page }) => {
+  await page.goto("/robots.txt");
+  await page.evaluate(() => sessionStorage.setItem("checkout_booking_state", JSON.stringify({ referralCode: "earlier" })));
+  await page.goto("/BIOSGuide?ref=friend");
+  await expect(page.getByRole("link", { name: "Visit RooIndustries.com", exact: true })).toBeVisible();
+  expect(await storedReferral(page)).toBeNull();
+});

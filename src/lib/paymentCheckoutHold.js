@@ -185,8 +185,7 @@ export const runValidateReferral = async (code, c, flow) => {
       if (safeCoupon.canCombineWithReferral === false && c.referral) { c.setCouponError("This coupon can't be used together with a referral discount."); return; }
       if (c.couponRef) c.couponRef.current = safeCoupon;
       c.setCoupon(safeCoupon); c.setCouponInput(safeCoupon.code); c.setReferralInput(c.referral?.code || "");
-      flow.persistCodes({ referralCode: c.referral?.code || "", couponCode: safeCoupon.code });
-      c.showBanner("info", "This code is a coupon, so it was applied as a coupon."); return;
+      if (flow.persistCodes({ referralCode: c.referral?.code || "", couponCode: safeCoupon.code })) c.showBanner("info", "This code is a coupon, so it was applied as a coupon."); return;
     }
     const safeReferral = sanitizeReferralForCheckout(result.value);
     if (!safeReferral) { c.setReferralError("Invalid or inactive referral code."); return; }
@@ -224,16 +223,14 @@ export const runValidateCoupon = async (code, c, flow) => {
       if (c.couponRef) c.couponRef.current = null;
       c.setReferral(safeReferral); c.setReferralInput(safeReferral.code); c.writeStoredReferral(safeReferral.code);
       c.setCoupon(null); c.setCouponInput("");
-      flow.persistCodes({ referralCode: safeReferral.code, couponCode: "", stripRef: true });
-      c.showBanner("info", "This code is a referral, so it was applied as a referral."); return;
+      if (flow.persistCodes({ referralCode: safeReferral.code, couponCode: "", stripRef: true })) c.showBanner("info", "This code is a referral, so it was applied as a referral."); return;
     }
     const safeCoupon = sanitizeCouponForCheckout(result.value);
     if (!safeCoupon) { if (c.couponRef) c.couponRef.current = null; c.setCoupon(null); flow.persistCodes({ referralCode: c.referral?.code || "", couponCode: "" }); c.setCouponError("Invalid coupon code."); return; }
     if (safeCoupon.canCombineWithReferral === false && c.referral) { if (c.couponRef) c.couponRef.current = null; c.setCoupon(null); flow.persistCodes({ referralCode: c.referral?.code || "", couponCode: "" }); c.setCouponError("This coupon can't be used together with a referral discount. Remove the referral or use a different coupon."); return; }
     if (c.couponRef) c.couponRef.current = safeCoupon;
     c.setCoupon(safeCoupon); c.setCouponInput(safeCoupon.code);
-    flow.persistCodes({ referralCode: c.referral?.code || "", couponCode: safeCoupon.code });
-    c.showBanner("success", `Coupon applied: ${formatCouponValue(safeCoupon)}`);
+    if (flow.persistCodes({ referralCode: c.referral?.code || "", couponCode: safeCoupon.code })) c.showBanner("success", `Coupon applied: ${formatCouponValue(safeCoupon)}`);
   } catch { if (c.couponCheckGenRef.current === myGen && stillHere()) { c.validationGenRef.current += 1; console.error("Coupon validation failed"); c.setCouponError("We couldn't validate that coupon code. Please try again."); } }
   finally { if (c.couponCheckGenRef.current === myGen && sameScope()) c.setValidatingCoupon(false); }
 };
@@ -304,6 +301,7 @@ export const createCheckoutFlow = (ctx) => {
     const search = params.toString() ? `?${params}` : "";
     ctx.skipPreApplyKeyRef.current = `${ctx.activeReservationKeyRef.current}|${next.referralCode}|${next.couponCode}|${search}`;
     navReplace(loc, search, { ...navState, bookingData: next });
+    return ctx.reportCodeSave(next);
   };
   return { applyReleasedHold, clearDodoNav, ownsHold, scrubPayload, beginCancel, persistCodes };
 };
