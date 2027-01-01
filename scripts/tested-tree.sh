@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cache_inputs=(package.json package-lock.json .npmrc next.config.mjs .github/actions/postgres/action.yml
-  .github/actions/storage-fixture/action.yml)
+  .github/actions/storage-fixture/action.yml scripts/check-booking-model.sh)
 
 say() {
   printf '%s\n' "$1"

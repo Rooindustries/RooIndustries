@@ -129,6 +129,12 @@ jobs:
         with:
           distribution: corretto
           java-version: "21"
+      - uses: actions/cache@v4
+        if: steps.model.outputs.check == 'true'
+        with:
+          path: ~/.cache/tla-tools
+          key: tla-tools-${{ hashFiles('scripts/check-booking-model.sh') }}
+          restore-keys: tla-tools-
       - run: bash scripts/check-booking-model.sh
         if: steps.model.outputs.check == 'true'
 
