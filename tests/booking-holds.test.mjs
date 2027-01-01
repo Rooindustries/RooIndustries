@@ -82,3 +82,31 @@ test('a stalled JSON request retains its 408 response', { timeout: 12_000 }, asy
   }
   assert.deepEqual(holds(await readApiFixture(baseURL)), []);
 });
+
+test('only a verified refresh of a live hold reports refreshed', async t => {
+  let now = startMs - 2 * 60 * 60_000;
+  t.mock.method(Date, 'now', () => now);
+  await reset();
+  const reserve = async (previous = {}) => {
+    const response = await requestRoute(routeOrigin, '/api/holdSlot', { data: {
+      startTimeUTC, packageTitle, previousHoldId: previous.holdId, previousHoldToken: previous.holdToken,
+    } });
+    return { status: response.status, body: await response.json() };
+  };
+  const created = await reserve();
+  assert.equal(created.status, 200);
+  assert.equal('refreshed' in created.body, false);
+  const refused = await reserve({ holdId: created.body.holdId, holdToken: 'wrong-token' });
+  assert.equal(refused.status, 409);
+  assert.equal('refreshed' in refused.body, false);
+  const refreshed = await reserve(created.body);
+  assert.equal(refreshed.status, 200);
+  assert.equal(refreshed.body.refreshed, true);
+  assert.equal(refreshed.body.holdId, created.body.holdId);
+  assert.notEqual(refreshed.body.holdToken, created.body.holdToken);
+  now = Date.parse(refreshed.body.expiresAt) + 1000;
+  const expired = await reserve(refreshed.body);
+  assert.equal(expired.status, 200);
+  assert.equal(expired.body.holdId, created.body.holdId);
+  assert.equal('refreshed' in expired.body, false);
+});

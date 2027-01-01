@@ -47,10 +47,10 @@ const verifyOwnedHoldToken = (hold, holdId, token, fallbackStartTimeUTC) =>
     cutoverGeneration: Number(hold.cutoverGeneration || 0),
   });
 
-const issueResponse = ({ hold, startTimeUTC, expiresAt, holdNonce, backend, res }) => {
+const issueResponse = ({ hold, startTimeUTC, expiresAt, holdNonce, backend, res, refreshed = false }) => {
   const cutoverGeneration = Number(hold?.cutoverGeneration ?? resolveSupabaseRuntimePolicy().commerceFailoverGeneration ?? 0);
   const holdToken = issueHoldToken({ holdId: hold._id, startTimeUTC, expiresAt, holdNonce, backend, cutoverGeneration });
-  return res.status(200).json({ ok: true, holdId: hold._id, holdToken, expiresAt, backend, cutoverGeneration });
+  return res.status(200).json({ ok: true, holdId: hold._id, holdToken, expiresAt, backend, cutoverGeneration, ...(refreshed ? { refreshed: true } : {}) });
 };
 
 export const selectHoldBackend = ({ previousHoldId, previousHoldToken }) => {
@@ -266,7 +266,7 @@ export default async function handler(req, res) {
           paymentFailureCount: normalizePaymentFailureCount(existingHold.paymentFailureCount),
           holdNonce, backendOwner: backend, cutoverGeneration,
         });
-        return issueResponse({ hold: refreshed || existingHold, startTimeUTC: normalizedStartTimeUTC, expiresAt, holdNonce, backend, res });
+        return issueResponse({ hold: refreshed || existingHold, startTimeUTC: normalizedStartTimeUTC, expiresAt, holdNonce, backend, res, refreshed: true });
       } catch (error) {
         if (statusOf(error) === 409) {
           return res.status(409).json({ ok: false, message: "This slot changed while it was being refreshed." });

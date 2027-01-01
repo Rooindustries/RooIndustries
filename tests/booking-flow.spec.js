@@ -38,6 +38,19 @@ async function expectPressedDay(page, date) {
   await expect(grid.locator('[aria-pressed="true"]')).toHaveCount(date ? 1 : 0);
 }
 
+async function reserveReleasedSlotAgain(page, flow) {
+  const first = await hold(page);
+  await page.getByRole("button", { name: "Release Slot", exact: true }).click();
+  await expect.poll(() => hold(page)).toBeNull();
+  await page.route("**/api/holdSlot", (route) => route.fulfill({ json: {
+    ok: true, holdId: first.holdId, holdToken: "fixture-token-second", expiresAt: new Date(Date.now() + 1200000).toISOString(),
+  } }));
+  await page.getByRole("button", { name: "10:00 AM", exact: true }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).last().click();
+  await flow.details("second@example.invalid");
+  await page.getByRole("button", { name: "Review before payment", exact: true }).click();
+}
+
 async function expectNoPaymentWarning(page) {
   const payment = page.locator(".booking-payment");
   await expect(payment.getByRole("heading", { name: "Payment Method", exact: true })).toBeVisible();
@@ -212,6 +225,105 @@ test.describe("codes, quote retry, email validation, and upgrade", () => {
     const quote = flow.state.calls.filter(({ path }) => path === "/api/payment/quote").at(-1).body;
     expect(quote.referralCode).toBe("friend");
     expect(quote.couponCode || "").toBe("");
+  });
+
+  test("a coupon removed after the hold is refreshed stays removed on reload", async ({ page, flow }) => {
+    const removeCoupon = page.getByRole("button", { name: /^Remove coupon/ });
+    await flow.review();
+    await flow.payment();
+    await page.locator("#payment-coupon-code").fill("save20");
+    await page.locator("#payment-coupon-code").locator("..").getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(removeCoupon).toBeVisible();
+    await page.goBack();
+    await expect(removeCoupon).toBeVisible();
+    await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+    const { holdId, holdToken } = await hold(page);
+    await page.getByRole("dialog").getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("button", { name: "Review before payment", exact: true }).click();
+    const refreshed = await hold(page);
+    expect(refreshed.holdId).toBe(holdId);
+    expect(refreshed.holdToken).not.toBe(holdToken);
+    await removeCoupon.click();
+    await expect(removeCoupon).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Continue to payment", exact: true })).toBeEnabled();
+    await expect(removeCoupon).toHaveCount(0);
+  });
+
+  test("a code for a new reservation of a released slot leaves the earlier checkout untouched", async ({ page, flow }) => {
+    const checkout = () => page.evaluate(() => sessionStorage.getItem("checkout_booking_state"));
+    await flow.review();
+    await flow.payment();
+    await page.goBack();
+    await expect(page.getByRole("button", { name: "Continue to payment", exact: true })).toBeEnabled();
+    const first = await hold(page);
+    const earlier = await checkout();
+    expect(JSON.parse(earlier)).toMatchObject({ slotHoldId: first.holdId, slotHoldToken: first.holdToken });
+    await reserveReleasedSlotAgain(page, flow);
+    await flow.codeInput("save20");
+    await expect(page.getByRole("button", { name: /^Remove coupon/ })).toBeVisible();
+    expect((await hold(page)).holdToken).toBe("fixture-token-second");
+    expect(await checkout()).toBe(earlier);
+  });
+
+  for (const [type, code] of [["coupon", "save20"], ["referral", "friend"]]) {
+    test(`a ${type} code removed on payment stays removed after the slot is released and reserved again`, async ({ page, flow }) => {
+      const remove = page.getByRole("button", { name: new RegExp(`^Remove ${type}`) });
+      await flow.review();
+      await flow.codeInput(code);
+      await expect(remove).toBeVisible();
+      await flow.payment();
+      await remove.click();
+      await expect(remove).toHaveCount(0);
+      await page.goBack();
+      await expect(page.getByRole("button", { name: "Continue to payment", exact: true })).toBeEnabled();
+      await expect(remove).toHaveCount(0);
+      await reserveReleasedSlotAgain(page, flow);
+      await page.reload();
+      await expect(page.getByRole("button", { name: "Continue to payment", exact: true })).toBeEnabled();
+      await expect(remove).toHaveCount(0);
+    });
+  }
+
+  test("refreshing a slot another tab released leaves the earlier checkout's token alone", async ({ page, flow }) => {
+    const checkout = () => page.evaluate(() => sessionStorage.getItem("checkout_booking_state"));
+    await flow.review();
+    await flow.payment();
+    await page.goBack();
+    await expect(page.getByRole("button", { name: "Continue to payment", exact: true })).toBeEnabled();
+    const first = await hold(page);
+    const earlier = await checkout();
+    await page.evaluate(({ holdId, holdToken }) => fetch("/api/releaseHold", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ holdId, holdToken }),
+    }), first);
+    expect(flow.state.holds.size).toBe(0);
+    await page.route("**/api/holdSlot", (route) => route.fulfill({ json: {
+      ok: true, holdId: first.holdId, holdToken: "fixture-token-second", expiresAt: new Date(Date.now() + 1200000).toISOString(),
+    } }));
+    await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+    await page.getByRole("dialog").getByRole("button", { name: "Next", exact: true }).click();
+    await expect.poll(async () => (await hold(page)).holdToken).toBe("fixture-token-second");
+    await page.getByRole("button", { name: "Review before payment", exact: true }).click();
+    expect(await checkout()).toBe(earlier);
+  });
+
+  test("a referral removed in booking and applied again on payment survives Back", async ({ page, flow }) => {
+    const removeReferral = page.getByRole("button", { name: "Remove referral code friend", exact: true });
+    await flow.review();
+    await flow.codeInput("friend");
+    await removeReferral.click();
+    await expect(removeReferral).toHaveCount(0);
+    await flow.payment();
+    await page.locator("#payment-referral-code").fill("friend");
+    await page.locator("#payment-referral-code").locator("..").getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Remove referral code", exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole("button", { name: "Continue to payment", exact: true })).toBeEnabled();
+    await expect(removeReferral).toBeVisible();
+    await removeReferral.click();
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Continue to payment", exact: true })).toBeEnabled();
+    await expect(removeReferral).toHaveCount(0);
   });
 
   test("quote 503 keeps Retry price check actionable until retry succeeds", async ({ page, flow }) => {

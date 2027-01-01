@@ -26,6 +26,7 @@ import {
 } from "../lib/checkoutStorage";
 import { readExistingCheckoutReferral, stripRefFromSearch, writeLinkReferralToSession } from "../lib/arrivalSnapshot";
 import { CHECKOUT_CONFIRMATION_EVENT, isHoldProtectedFromExpiry } from "../lib/checkoutConfirmation";
+import { recordHoldNonceRotation } from "../lib/reservationScope";
 import { normalizeLinkReferral } from "../lib/refShape.js";
 import {
   calculateCheckoutDiscounts,
@@ -989,23 +990,23 @@ export default function BookingForm() {
           const draftCoupon = cc?.coupon === null
             ? ""
             : stripReservedCode(cc?.coupon?.code) || stripReservedCode(draftForPkg.appliedCoupon?.code) || stripReservedCode(draftForPkg.couponCode);
-          let storedHoldId = "";
+          let storedHold = null;
           try {
-            storedHoldId = JSON.parse(readBrowserStorage("sessionStorage", HOLD_STORAGE_KEY) || "null")?.holdId || "";
+            storedHold = JSON.parse(readBrowserStorage("sessionStorage", HOLD_STORAGE_KEY) || "null");
           } catch {
-            storedHoldId = "";
+            storedHold = null;
           }
           const pay = readStoredCheckoutBooking();
           const paySync = Boolean(
             pay?.code &&
             String(pay.packageTitle || "").trim() === getDraftKey(draftForPkg.selectedPackage || selectedPackage) &&
-            (!pay.slotHoldId || pay.slotHoldId === storedHoldId)
+            (!pay.slotHoldId || pay.slotHoldId === storedHold?.holdId)
           );
           const referralCode = paySync ? stripReservedCode(pay.referralCode) : draftRef;
           const couponCode = paySync ? stripReservedCode(pay.couponCode) : draftCoupon;
-          const dismissedCode = paySync && !referralCode
-            ? stripReservedCode(cc?.dismissedReferralCode) || draftRef
-            : stripReservedCode(cc?.dismissedReferralCode);
+          const draftDismissed = stripReservedCode(cc?.dismissedReferralCode);
+          const reapplied = paySync && pay.slotHoldToken && pay.slotHoldToken === storedHold?.holdToken && referralCode && referralCode.toLowerCase() === draftDismissed.toLowerCase();
+          const dismissedCode = reapplied ? "" : draftDismissed || (paySync && !referralCode ? draftRef : "");
           setDismissedReferralCode(dismissedCode);
           if (referralCode || couponCode) setRestoredCodeCandidates({ referralCode, couponCode, dismissedCode });
           setPreventHoldAutoload(false);
@@ -1758,6 +1759,14 @@ export default function BookingForm() {
         packageTag: selectedPackage.tag,
         phase: "active",
       };
+      const checkout = readStoredCheckoutBooking();
+      if (
+        data.refreshed === true && previousHoldToken && newHold.holdId === previousHoldId && checkout?.slotHoldId === previousHoldId &&
+        checkout.slotHoldToken === previousHoldToken && checkout.packageTitle === selectedPackage.title
+      ) {
+        recordHoldNonceRotation({ slotHoldId: newHold.holdId, fromNonce: previousHoldToken, toNonce: newHold.holdToken });
+        updateStoredCheckoutHold({ slotHoldId: newHold.holdId, slotHoldToken: newHold.holdToken, slotHoldExpiresAt: newHold.expiresAt });
+      }
       setMyHold(newHold);
       writeBrowserStorage("sessionStorage", HOLD_STORAGE_KEY, JSON.stringify(newHold));
       broadcastHold(newHold);

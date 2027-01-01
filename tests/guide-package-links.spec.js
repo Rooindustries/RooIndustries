@@ -21,3 +21,17 @@ for (const guide of ["/tools", "/benchmarks"]) {
     await expect(page.getByRole("button", { name: "Remove referral code friend", exact: true })).toBeVisible();
   });
 }
+
+test("/BIOSGuide hands a creator's code to the site link and the booking credits the creator", async ({ page, flow }) => {
+  await page.goto("/BIOSGuide?ref=friend");
+  const link = page.getByRole("link", { name: "Visit RooIndustries.com", exact: true });
+  await expect(link).toHaveAttribute("href", "/?ref=friend");
+  expect(await storedReferral(page)).toBeNull();
+  await link.evaluate((node) => node.removeAttribute("target"));
+  await link.click();
+  await expect.poll(() => storedReferral(page)).toBe("friend");
+  await flow.review();
+  await expect(page.getByRole("button", { name: "Remove referral code friend", exact: true })).toBeVisible();
+  await flow.payment();
+  await expect.poll(() => flow.state.calls.filter(({ path }) => path === "/api/payment/quote").at(-1)?.body.referralCode).toBe("friend");
+});
