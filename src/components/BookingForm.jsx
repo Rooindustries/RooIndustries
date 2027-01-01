@@ -1116,7 +1116,6 @@ export default function BookingForm() {
       };
     });
 
-    const availableSlotIds = new Set(daySlots.map((s) => s.slotId));
     // Generate unavailable hours from all IST hours (0-23) for each host date
     const unavailableSlots = [];
     if (dateSlotMap) {
@@ -1129,10 +1128,8 @@ export default function BookingForm() {
           const utcStart = getUtcFromHostLocal(hostDate.getFullYear(), hostDate.getMonth(), hostDate.getDate(), h * 60);
           if (Number.isNaN(utcStart.getTime())) continue;
           if (utcStart.toDateString() !== dateKey) continue;
-          const slotId = `unavail-${hostDateKey}-${h}`;
-          if (availableSlotIds.has(slotId)) continue;
           unavailableSlots.push({
-            slotId,
+            slotId: `unavail-${hostDateKey}-${h}`,
             utcStart,
             disabled: true,
             isBooked: false,
@@ -1788,9 +1785,7 @@ export default function BookingForm() {
       setErrorStep1("Please reserve a slot before continuing.");
       return;
     }
-    const displayDate =
-      formatLocalDate(selectedSlot.utcStart, userTimeZone) ||
-      selectedDate.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+    const displayDate = formatLocalDate(selectedSlot.utcStart, userTimeZone);
     const displayTime = getSlotLocalLabel(selectedSlot.utcStart, localSlotFormatters) || selectedSlot.localLabel;
     const finalReferralCode = String(appliedReferral?.code || "").trim();
     const finalCouponCode = String(appliedCoupon?.code || "").trim();

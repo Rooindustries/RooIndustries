@@ -147,11 +147,11 @@ export default function Services({ initialData = null, initialAboutData = null }
           <motion.div layout className={`mx-auto ${containerClass}`}>
             <div className={gridClass}>
               {games.map((g, idx) => {
-                const pct = g ? calcPct(g?.beforeFps, g?.afterFps) : null;
-                const beforeNum = positiveNumber(g?.beforeFps);
-                const afterNum = positiveNumber(g?.afterFps);
+                const pct = calcPct(g.beforeFps, g.afterFps);
+                const beforeNum = positiveNumber(g.beforeFps);
+                const afterNum = positiveNumber(g.afterFps);
                 const maxFps = Math.max(beforeNum || 0, afterNum || 0, 1);
-                const metricText = g?.metricLabel || data?.benchMetricLabel || "Avg FPS";
+                const metricText = g.metricLabel || data?.benchMetricLabel || "Avg FPS";
                 return (
                   <motion.div
                     role="article"
@@ -171,19 +171,19 @@ export default function Services({ initialData = null, initialAboutData = null }
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <div className="flex items-center gap-2 min-w-0">
-                              {g?.gameLogoUrl || g?.gameLogo ? (
+                              {g.gameLogoUrl || g.gameLogo ? (
                                 <img
-                                  src={g?.gameLogoUrl || urlFor(g.gameLogo).width(64).height(64).fit("max").url()}
-                                  alt={g?.gameTitle ? `${g.gameTitle} logo` : "Game logo"}
+                                  src={g.gameLogoUrl || urlFor(g.gameLogo).width(64).height(64).fit("max").url()}
+                                  alt={`${g.gameTitle} logo`}
                                   width={24}
                                   height={24}
                                   loading="lazy"
                                   decoding="async"
-                                  className={`h-5 w-5 sm:h-6 sm:w-6 shrink-0 rounded-sm object-contain ${g?.gameLogoUrl ? "bg-white p-0.5" : ""}`}
+                                  className={`h-5 w-5 sm:h-6 sm:w-6 shrink-0 rounded-sm object-contain ${g.gameLogoUrl ? "bg-white p-0.5" : ""}`}
                                 />
                               ) : null}
                               <div className="ri-bench-game-title truncate text-[16px] sm:text-[17px] font-extrabold tracking-tight text-ink">
-                                {g?.gameTitle || "-"}
+                                {g.gameTitle}
                               </div>
                             </div>
                             {metricText ? (
@@ -208,9 +208,9 @@ export default function Services({ initialData = null, initialAboutData = null }
                         <div className="ri-bench-hardware mt-5 border-t border-line-soft pt-4">
                           <div className="grid grid-cols-[1fr_1fr_1.4fr] gap-3">
                             {[
-                              { label: "GPU", value: g?.gpu || "-" },
-                              { label: "CPU", value: g?.cpu || "-" },
-                              { label: "RAM", value: g?.ram || "-" },
+                              { label: "GPU", value: g.gpu || "-" },
+                              { label: "CPU", value: g.cpu || "-" },
+                              { label: "RAM", value: g.ram || "-" },
                             ].map((detail) => (
                               <div key={detail.label} className="flex min-w-0 flex-col">
                                 <span className="ri-bench-hardware-label mb-1 text-xs font-semibold text-ink-muted">{detail.label}</span>
