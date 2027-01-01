@@ -358,7 +358,7 @@ export const runPayPalApprove = async (data, actions, c) => {
     console.error("PayPal booking finalization failed");
     c.showBanner("error", paid
       ? "Payment succeeded but something went wrong saving your booking. Please contact support."
-      : "PayPal hasn't confirmed your payment, so your booking isn't saved yet. If PayPal shows a charge, contact support before you pay again.");
+      : "PayPal hasn't confirmed your payment, so your booking may not be saved. If PayPal shows a charge, contact support before you pay again.");
   } finally {
     if (operation.current()) c.setPaymentStatusBusy(false);
   }

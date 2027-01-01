@@ -293,8 +293,8 @@ test("tagged Dodo return with an expired hold still reaches /payment-success", a
 });
 
 for (const { name, capture, finalizeCalls, message } of [
-  { name: "a rejected PayPal capture", capture: "reject", finalizeCalls: 0, message: /PayPal hasn't confirmed your payment/ },
-  { name: "a declined PayPal capture", capture: "DECLINED", finalizeCalls: 1, message: /PayPal hasn't confirmed your payment/ },
+  { name: "a rejected PayPal capture", capture: "reject", finalizeCalls: 0, message: /PayPal hasn't confirmed your payment, so your booking may not be saved/ },
+  { name: "a declined PayPal capture", capture: "DECLINED", finalizeCalls: 1, message: /PayPal hasn't confirmed your payment, so your booking may not be saved/ },
   { name: "a completed PayPal capture that can't be saved", capture: "COMPLETED", finalizeCalls: 1, message: /Payment succeeded but something went wrong/ },
 ]) {
   test(`${name} tells the buyer whether they paid`, async ({ page, flow }) => {
