@@ -223,17 +223,15 @@ export default function Packages({
 
                   <div>
                     <PriceDisplay pkg={p} className="mt-5" />
-                    {warranty && (
-                      <div className="ri-package-warranty-callout">
-                        <span className="ri-package-warranty-icon" aria-hidden="true">
-                          <WarrantyIcon size={18} strokeWidth={2.4} />
-                        </span>
-                        <span className="ri-package-warranty-copy">
-                          <span className="ri-package-warranty-title">{warranty.title}</span>
-                          <span className="ri-package-warranty-note">{warranty.note}</span>
-                        </span>
-                      </div>
-                    )}
+                    <div className="ri-package-warranty-callout">
+                      <span className="ri-package-warranty-icon" aria-hidden="true">
+                        <WarrantyIcon size={18} strokeWidth={2.4} />
+                      </span>
+                      <span className="ri-package-warranty-copy">
+                        <span className="ri-package-warranty-title">{warranty.title}</span>
+                        <span className="ri-package-warranty-note">{warranty.note}</span>
+                      </span>
+                    </div>
                   </div>
 
                   <div className="max-xl:order-last">

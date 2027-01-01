@@ -72,7 +72,7 @@ export const alignToHashTarget = ({
     animationRafId = 0;
   };
 
-  let userIntentHandler = (event) => {
+  const userIntentHandler = (event) => {
     if (event?.type === "keydown" && !SCROLL_KEYS.has(String(event.key || ""))) return;
     finish({ notify: true });
   };
@@ -81,18 +81,12 @@ export const alignToHashTarget = ({
     if (finished) return;
     finished = true;
     cancelled = true;
-    if (userIntentHandler) {
-      for (const evt of ["wheel", "touchmove", "keydown"]) window.removeEventListener(evt, userIntentHandler);
-      userIntentHandler = null;
-    }
+    for (const evt of ["wheel", "touchmove", "keydown"]) window.removeEventListener(evt, userIntentHandler);
     cancelAnimation();
     if (rafId) window.cancelAnimationFrame(rafId);
     if (resizeTimeout) clearTimeout(resizeTimeout);
     observer?.disconnect();
-    if (resizeObserver) {
-      if (observedTarget) resizeObserver.unobserve(observedTarget);
-      resizeObserver.disconnect();
-    }
+    resizeObserver?.disconnect();
     if (resizeHandler) window.removeEventListener("resize", resizeHandler);
     if (previousRootScrollBehavior) root.style.scrollBehavior = previousRootScrollBehavior;
     else root.style.removeProperty("scroll-behavior");

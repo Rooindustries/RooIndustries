@@ -66,9 +66,8 @@ const applyPackageContentOverrides = (pkg) => {
   return {
     ...normalized,
     description: override.description || normalized.description,
-    checkedBullets: override.checkedBullets ? normalizeStringList(override.checkedBullets) : normalized.checkedBullets,
-    uncheckedBullets: override.uncheckedBullets ? normalizeStringList(override.uncheckedBullets) : normalized.uncheckedBullets,
-    features: override.features ? normalizeStringList(override.features) : normalized.features,
+    checkedBullets: normalizeStringList(override.checkedBullets),
+    uncheckedBullets: normalizeStringList(override.uncheckedBullets),
   };
 };
 
