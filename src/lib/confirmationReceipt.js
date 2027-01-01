@@ -1,6 +1,6 @@
 import { asBookingSummary } from "./bookingSummary";
 import { extractPaymentLockId } from "./checkoutSessionGuard";
-import { markReservationTerminal } from "./reservationScope";
+import { isAffirmativeTerminalRelease, isCompletedBooking } from "./paymentSessionLocks";
 import { useHydrating } from "./useHydrating";
 import { useLocation } from "react-router-dom";
 import { writeBrowserStorage } from "./browserStorage";
@@ -36,13 +36,14 @@ export const useConfirmationReceipt = () => {
 };
 
 const finalResults = new Map();
-export const acceptPaymentReply = ({ token, data, late, final = true, scopeKey = "" }) => {
+export const acceptPaymentReply = ({ token, data, httpStatus, late }) => {
   const key = extractPaymentLockId(token) || String(data?.bookingId || "").trim();
-  if (late && finalResults.has(key) && finalResults.get(key) !== data) return false;
-  if (final) {
-    finalResults.set(key, data);
-    markReservationTerminal(scopeKey, data?.status);
-  }
+  if (!key) return true;
+  const refunded = String(data?.status || "").trim().toLowerCase() === "refunded";
+  const seen = finalResults.get(key);
+  if (late && seen && seen.data !== data && (seen.final || !refunded)) return false;
+  const final = isCompletedBooking(data) || isAffirmativeTerminalRelease([200, 409].includes(httpStatus), data);
+  if (final || refunded) finalResults.set(key, { data, final });
   return true;
 };
 

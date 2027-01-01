@@ -265,7 +265,7 @@ export async function runLegacyDodoStatusCheck({
     const st = String(data?.status || "").trim().toLowerCase();
     const late = !operation.current(), completed = response.ok && isCompletedBooking(data);
     const released = ["failed", "abandoned", "refunded"].includes(st) && isAffirmativeTerminalRelease(response.status === 200, data);
-    if ((late && !completed) || !acceptPaymentReply({ token, data, late, final: completed || released })) return;
+    if (!acceptPaymentReply({ token, data, httpStatus: response.status, late }) || (late && !completed)) return;
     if (response.ok && data?.manualReviewRequired === true) onManualReview(data.recoveryReason);
     else if (response.ok && data?.cleanupPending === true) onCleanupPending?.(data?.recoveryReason || CLEANUP_PENDING_MSG, data);
     else if (response.ok && (st === "booked" || st === "email_partial")) await onBooked(data, operation, activeSession);

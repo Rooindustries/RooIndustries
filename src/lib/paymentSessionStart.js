@@ -14,7 +14,7 @@ import {
   persistDetachedStartResult, quoteExceedsAcceptedCeiling, readLiveSlotHold,
 } from "./paymentSessionLocks";
 import { runResumePaymentSession } from "./paymentSessionResume";
-import { recordHoldNonceRotation, reservationScopeKey } from "./reservationScope";
+import { markReservationTerminal, recordHoldNonceRotation, reservationScopeKey } from "./reservationScope";
 
 const CLAIMED_CODES = ["payment_provider_already_claimed", "payment_quote_already_claimed", "provider_order_creation_in_progress"];
 const REPRICING_CODES = ["quote_changed", "quote_fingerprint_mismatch", "quote_fingerprint_required"];
@@ -67,9 +67,9 @@ export async function runNewPaymentStart(ctx) {
   if (response.ok && data?.ok) {
     await countCheckoutStartOnce(data, provider, () => trackCheckoutSessionStarted({ packageTitle: bookingData.packageTitle, price: data.quote?.netAmount, provider, moment }));
   }
+  if (!acceptPaymentReply({ token: data?.paymentAccessToken, data, httpStatus: response.status, late: !paymentMountedRef.current })) return { terminal: true, stale: true };
   if (!paymentMountedRef.current) {
-    const final = booked || isAffirmativeTerminalRelease(response.ok, data);
-    if (!acceptPaymentReply({ token: data?.paymentAccessToken, data, late: true, final, scopeKey: startScope })) return { terminal: true, stale: true };
+    if (booked || isAffirmativeTerminalRelease(response.ok, data)) markReservationTerminal(startScope, responseStatus);
     if (booked) {
       await showConfirmation(provider === "free" ? "free" : "paid", data, operation, {
         provider, fingerprint: checkoutFingerprint, scopeKey: startScope, sessionHoldId: initialHoldId || fallbackHoldId,

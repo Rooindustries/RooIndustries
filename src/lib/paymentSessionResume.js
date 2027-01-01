@@ -8,7 +8,7 @@ import {
   isAffirmativeTerminalRelease, isCompletedBooking, quoteExceedsAcceptedCeiling, readLiveSlotHold,
   releasePaymentSessionLock, verifyProviderLaunchPayload,
 } from "./paymentSessionLocks";
-import { reservationScopeKey } from "./reservationScope";
+import { markReservationTerminal, reservationScopeKey } from "./reservationScope";
 
 const FINALIZING_STATUSES = ["needs_recovery", "finalizing", "started"];
 const normalizeCode = (v) => String(v || "").trim().toLowerCase();
@@ -107,7 +107,8 @@ export async function runResumePaymentSession(ctx) {
   const act = paymentActionRef.current;
   const affirmativeRelease = ["refunded", "failed", "abandoned"].includes(resumedStatus) && isAffirmativeTerminalRelease(response.status === 200, data);
   const completedBooking = response.ok && isCompletedBooking(data);
-  if (!acceptPaymentReply({ token, data, late: !operation.current(), final: affirmativeRelease || completedBooking, scopeKey: resumeScopeKey })) return { terminal: true, stale: true };
+  if (!acceptPaymentReply({ token, data, httpStatus: response.status, late: !operation.current() })) return { terminal: true, stale: true };
+  if (affirmativeRelease || completedBooking) markReservationTerminal(resumeScopeKey, resumedStatus);
   if (affirmativeRelease) {
     const wasCurrent = operation.current() && !act.cancelling && resumeSeq === act.seq;
     const owns = Boolean(
@@ -257,7 +258,8 @@ export async function runCheckPaymentStatus(ctx) {
     const status = normalizeCode(data?.status);
     const affirmative = ["failed", "abandoned", "refunded"].includes(status) && isAffirmativeTerminalRelease(response.status === 200, data);
     const completedBooking = response.ok && isCompletedBooking(data);
-    if (!acceptPaymentReply({ token, data, late: !operation.current(), final: affirmative || completedBooking, scopeKey })) return null;
+    if (!acceptPaymentReply({ token, data, httpStatus: response.status, late: !operation.current() })) return null;
+    if (affirmative || completedBooking) markReservationTerminal(scopeKey, status);
     if (affirmative) {
       const wasCurrent = operation.current();
       const owns = flow.ownsHold(activeSession);
@@ -366,7 +368,8 @@ export async function runChangePaymentMethod(ctx) {
     const isTerminal409 = response.status === 409 && (status === "failed" || status === "refunded") && isAffirmativeTerminalRelease(true, data);
     const affirmative = isAffirmativeTerminalRelease(response.status === 200, data);
     const completedBooking = Boolean(data?.captured && isCompletedBooking(data));
-    if (!acceptPaymentReply({ token, data, late: !operation.current(), final: affirmative || isTerminal409 || completedBooking, scopeKey })) return;
+    if (!acceptPaymentReply({ token, data, httpStatus: response.status, late: !operation.current() })) return;
+    if (affirmative || isTerminal409 || completedBooking) markReservationTerminal(scopeKey, status);
     if (!stillActiveLock) {
       if (completedBooking) {
         await navigateToConfirmation("paid", data, operation, activeSession);
@@ -488,9 +491,10 @@ export async function runFinalizeSessionCheckout(ctx) {
   };
 
   let providerPaid = captured;
-  const dropReply = (data) => {
+  const acceptReply = (data, httpStatus) => acceptPaymentReply({ token: paymentAccessToken, data, httpStatus, late: !operation.current() });
+  const dropReply = (data, httpStatus) => {
     providerPaid ||= normalizeCode(data?.providerPaymentState) === "succeeded";
-    return !operation.current() && !providerPaid && !isCompletedBooking(data);
+    return !acceptReply(data, httpStatus) || (!operation.current() && !providerPaid && !isCompletedBooking(data));
   };
 
   const poll = async () => {
@@ -509,11 +513,11 @@ export async function runFinalizeSessionCheckout(ctx) {
         if (error?.name === "AbortError") continue;
         throw error;
       }
-      if (dropReply(data)) return null;
+      if (dropReply(data, response.status)) return null;
       if (operation.current() && isNonResumablePaymentData(data)) flow.scrubPayload(paymentAccessToken, data);
       if (!response.ok) throw new Error(data?.error || "Unable to load payment status.");
       const st = normalizeCode(data?.status);
-      if (data?.manualReviewRequired === true || data?.cleanupPending === true || ["booked", "email_partial", "refunded", "failed", "abandoned"].includes(st)) return { ...data, _httpStatus: response.status };
+      if (data?.manualReviewRequired === true || data?.cleanupPending === true || ["booked", "email_partial", "refunded", "failed", "abandoned"].includes(st)) return Object.assign(data, { _httpStatus: response.status });
       const rem = deadline - Date.now();
       if (rem > 0) await new Promise((r) => setTimeout(r, Math.min(pollIntervalMs, rem)));
     }
@@ -536,12 +540,12 @@ export async function runFinalizeSessionCheckout(ctx) {
         headers: { Authorization: `Bearer ${paymentAccessToken}`, "Content-Type": "application/json" },
         body: "{}",
       });
-      if (dropReply(fallback.data)) return null;
+      if (dropReply(fallback.data, fallback.response.status)) return null;
       response = fallback.response;
       data = fallback.data;
       fellBackToStatus = true;
     }
-    if (!dropReply(data) && !operation.current() && FINALIZING_STATUSES.includes(normalizeCode(data?.status))) {
+    if (!dropReply(data, response.status) && !operation.current() && FINALIZING_STATUSES.includes(normalizeCode(data?.status))) {
       data = await poll();
       response = { ok: true, status: data?._httpStatus };
     }
@@ -549,7 +553,8 @@ export async function runFinalizeSessionCheckout(ctx) {
     const isFinalizedStatus = status === "booked" || status === "email_partial";
     const affirmative = !isFinalizedStatus && ["failed", "abandoned", "refunded"].includes(status) && isAffirmativeTerminalRelease(response.status === 200, data);
     const completedBooking = response.ok && isCompletedBooking(data);
-    if (!acceptPaymentReply({ token: paymentAccessToken, data, late: !operation.current(), final: affirmative || completedBooking, scopeKey })) return null;
+    if (!acceptReply(data, response.status)) return null;
+    if (affirmative || completedBooking) markReservationTerminal(scopeKey, status);
     if (affirmative) {
       return finishTerminal(outcomeMod, data, status, "Payment finalization failed.");
     }
@@ -598,14 +603,13 @@ export async function runFinalizeSessionCheckout(ctx) {
         outcomeMod.handleCleanupPending({ session: resolvedSession, data: settled, seq: finSeq, scopeKey, persistPaymentSession, showBanner });
         return settled;
       }
-      const settledBooking = isCompletedBooking(settled);
-      const released = !settledBooking && isAffirmativeTerminalRelease(settled?._httpStatus === 200, settled);
-      if (!acceptPaymentReply({ token: paymentAccessToken, data: settled, late: !operation.current(), final: settledBooking || released, scopeKey })) return null;
-      if (settledBooking) {
+      if (isCompletedBooking(settled)) {
+        markReservationTerminal(scopeKey, settledStatus);
         await navigateToConfirmation("paid", settled, operation, resolvedSession);
         return settled;
       }
-      if (released) {
+      if (isAffirmativeTerminalRelease(settled?._httpStatus === 200, settled)) {
+        markReservationTerminal(scopeKey, settledStatus);
         return finishTerminal(outcomeMod, settled, settledStatus, "Payment could not be finalized.");
       }
       throw new Error(settled?.paymentFailureMessage || settled?.recoveryReason || settled?.error || "Payment could not be finalized.");

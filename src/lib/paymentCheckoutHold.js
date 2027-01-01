@@ -4,7 +4,7 @@ import { CODE_VALIDATION_UNAVAILABLE_MESSAGE, formatCouponValue, sanitizeCouponF
 import { areSameLineageScopeKeys, clearDodoNavQuery, isNonResumablePaymentData, mergeLineageCheckout, ownsSessionHold, stripDodoReturnFromHistory, syncCheckoutRef, syncHistoryCheckoutBooking } from "./checkoutSessionGuard";
 import { acceptPaymentReply } from "./confirmationReceipt";
 import { fetchPaymentJson, isAffirmativeTerminalRelease, isCompletedBooking, STORAGE_SAVE_CHANGE_ONLY_ERROR, STORAGE_SAVE_ERROR, verifyProviderLaunchPayload } from "./paymentSessionLocks";
-import { areSameLineageNonces, recordHoldNonceRotation, reservationScopeKey } from "./reservationScope";
+import { areSameLineageNonces, markReservationTerminal, recordHoldNonceRotation, reservationScopeKey } from "./reservationScope";
 
 export async function runPreApplyCheckoutCodes(c) {
   let nextReferral = null, referralUnavailable = false, referralRejected = false, nextCoupon = null;
@@ -135,7 +135,8 @@ export async function runBookingPaymentRelease({ hold, checkout, packageTitle, h
     const affirmative = isAffirmativeTerminalRelease(res.status === 200, data);
     const completedBooking = Boolean(data?.captured && isCompletedBooking(data));
     const current = isCurrent();
-    if (!acceptPaymentReply({ token: tok, data, late: !current || !isOpen(), final: affirmative || completedBooking, scopeKey: sk })) return;
+    if (!acceptPaymentReply({ token: tok, data, httpStatus: res.status, late: !current || !isOpen() })) return;
+    if (affirmative || completedBooking) markReservationTerminal(sk, status);
     if (!completedBooking && !current) return;
     if (data?.captured) {
       if (completedBooking) {
