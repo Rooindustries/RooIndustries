@@ -8,10 +8,6 @@ import { createCommerceStore } from "../../commerce/store.js";
 import { resolveSupabaseRuntimePolicy } from "../../supabase/runtime.js";
 
 
-export const createRefReadClient = ({ perspective = "published" } = {}) => {
-  return createDocumentReadClient({ perspective });
-};
-
 export const createRefWriteClient = ({ backendOverride = "" } = {}) =>
   createDocumentWriteClient({ backendOverride });
 
