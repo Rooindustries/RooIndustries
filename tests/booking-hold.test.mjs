@@ -221,6 +221,17 @@ test("legacy paid booking creates its payment record and Razorpay webhook recove
       registrationStatus: "active",
       successfulReferrals: 4,
     });
+    const reusedCode = "reused-code";
+    const otherRef = "referral.fixture.other";
+    await fixture.content.create({
+      _id: otherRef,
+      _type: "referral",
+      slug: { _type: "slug", current: reusedCode },
+      registrationStatus: "active",
+    });
+    const { fetchReferralEarnings } = await import("../src/server/api/ref/payoutUtils.js");
+    const earned = async (referralId, referralCode) =>
+      (await fetchReferralEarnings({ client: fixture.commerce, referralId, referralCode })).total;
     await fixture.commerce.create({
       _id: "coupon.fixture.historical",
       _type: "coupon",
@@ -242,8 +253,19 @@ test("legacy paid booking creates its payment record and Razorpay webhook recove
         historicalBookingReconstruction: true,
         emailDispatch: { allSent: true, client: { sent: true }, owner: { sent: true } },
         lastEmailDispatchAt: completedAt,
-        pricingSnapshot: { ...histRec.pricingSnapshot, effectiveReferralId: refId },
-        bookingPayload: { ...histRec.bookingPayload, couponCode: "HISTORICAL" },
+        pricingSnapshot: {
+          ...histRec.pricingSnapshot,
+          effectiveReferralId: refId,
+          effectiveReferralCode: reusedCode,
+          commissionPercent: 20,
+          commissionAmount: 10.99,
+        },
+        bookingPayload: {
+          ...histRec.bookingPayload,
+          couponCode: "HISTORICAL",
+          referralId: refId,
+          referralCode: reusedCode,
+        },
       })
       .commit();
     const emailsBefore = fixture.evidence.providerRequests.filter((r) => r.path === "/emails").length;
@@ -254,6 +276,11 @@ test("legacy paid booking creates its payment record and Razorpay webhook recove
     assert.equal(fixture.evidence.providerRequests.filter((r) => r.path === "/emails").length, emailsBefore);
     assert.equal((await fixture.content.getDocument(refId)).successfulReferrals, 4);
     assert.equal((await fixture.commerce.getDocument(histFin.body.bookingId)).emailDispatchClientSentAt, completedAt);
+    assert.deepEqual([await earned(refId, "renamed-creator"), await earned(otherRef, reusedCode)], [10.99, 0]);
+    await fixture.commerce.patch(histRec._id).set({ status: "needs_recovery" }).commit();
+    const histRetry = await fixture.post("/api/payment/finalize", {}, `Bearer ${histStart.body.paymentAccessToken}`);
+    assert.equal(histRetry.status, 200, JSON.stringify(histRetry));
+    assert.equal(histRetry.body.bookingId, histFin.body.bookingId);
 
     const { applyBookingRefund } = await import("../src/server/api/ref/bookingRefunds.js");
     for (const flagged of [true, false]) {
@@ -280,6 +307,7 @@ test("legacy paid booking creates its payment record and Razorpay webhook recove
           pricingSnapshot: {
             ...lateRec.pricingSnapshot,
             effectiveReferralId: lateRef,
+            ...(flagged ? { effectiveReferralCode: reusedCode } : {}),
             commissionPercent: 20,
             commissionAmount: 10.99,
           },
@@ -290,6 +318,7 @@ test("legacy paid booking creates its payment record and Razorpay webhook recove
       const rebuilt = await fixture.commerce.getDocument(lateFin.body.bookingId);
       assert.equal(rebuilt.requiresReschedule, true);
       assert.equal(rebuilt.commissionAmount, 10.99);
+      assert.deepEqual([await earned(lateRef, `late-${flagged}`), await earned(otherRef, reusedCode)], [10.99, 0]);
       assert.equal((await fixture.content.getDocument(lateRef)).successfulReferrals, 4);
       for (let attempt = 0; attempt < 2; attempt += 1) {
         await applyBookingRefund({

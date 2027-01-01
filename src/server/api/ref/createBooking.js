@@ -467,7 +467,9 @@ export default async function handler(req, res) {
         const storedBooking = await writeClient.fetch(`*[_type == "booking" && _id == $id][0]{...}`, { id: normalizedBookingId });
         if (!storedBooking?._id) return res.status(409).json({ error: "Stored booking is no longer available." });
         const replayReferralFields = await refAttr.resolveReplayReferralFields({
-          client: writeClient, referralCode, referralId, isInternalPaymentFinalization,
+          client: writeClient, referralId, isInternalPaymentFinalization,
+          referralCode: internalPaymentRecord?.historicalBookingReconstruction === true ||
+            internalPaymentRecord?.historicalAccountingPreserved === true ? "" : referralCode,
         });
         assertBookingReplayMatches({
           booking: storedBooking, partial: true,
@@ -832,7 +834,8 @@ export default async function handler(req, res) {
       paymentProvider,
       ...(paymentProvider === "dodo" ? { paymentVerificationState: internalPaymentRecord.verificationState, dodoTotalAmount } : {}),
       dodoCheckoutSessionId, dodoPaymentId, paypalOrderId, payerEmail: verifiedPayerEmail,
-      razorpayOrderId, razorpayPaymentId, referralCode: effectiveReferralCode,
+      razorpayOrderId, razorpayPaymentId,
+      referralCode: preserveHistoricalAccounting && effectiveReferralId ? "" : effectiveReferralCode,
       discountPercent: effectiveDiscountPercent, discountAmount: effectiveDiscountAmount,
       grossAmount: effectiveGrossAmount, netAmount: effectiveNetAmount,
       commissionPercent: effectiveCommissionPercent,

@@ -242,7 +242,8 @@ export const createRequiresRescheduleBooking = async ({
       packagePrice: `$${Number(pricing.grossAmount || pricing.netAmount || 0).toFixed(2)}`,
       grossAmount: Number(pricing.grossAmount || 0), netAmount: Number(pricing.netAmount || 0),
       discountPercent: Number(pricing.discountPercent || 0), discountAmount: Number(pricing.discountAmount || 0),
-      referralCode: pricing.effectiveReferralCode || (isKnownAdRefTag(payload.referralCode) ? "" : payload.referralCode) || "",
+      referralCode: preserveHistoricalAccounting && resolvedReferralId ? ""
+        : pricing.effectiveReferralCode || (isKnownAdRefTag(payload.referralCode) ? "" : payload.referralCode) || "",
       ...(resolvedReferralId ? { referral: { _type: "reference", _ref: resolvedReferralId }, referralAccountingApplied: true } : {}),
       ...(couponReservation?.redemption?._id ? { couponRedemptionId: couponReservation.redemption._id } : {}),
       ...(payload.couponCode ? {
