@@ -26,13 +26,13 @@ import {
 } from "../lib/checkoutStorage";
 import { readExistingCheckoutReferral, stripRefFromSearch, writeLinkReferralToSession } from "../lib/arrivalSnapshot";
 import { CHECKOUT_CONFIRMATION_EVENT, isHoldProtectedFromExpiry } from "../lib/checkoutConfirmation";
+import { recordHoldNonceRotation } from "../lib/reservationScope";
 import { normalizeLinkReferral } from "../lib/refShape.js";
 import {
   calculateCheckoutDiscounts,
   fetchCheckoutQuote,
   formatCheckoutAmount,
   normalizeCurrencyCode,
-  CODE_SAVE_FAILED_MESSAGE,
   CODE_VALIDATION_UNAVAILABLE_MESSAGE,
   resolveCheckoutCode,
   sanitizeCouponForCheckout,
@@ -465,7 +465,6 @@ export default function BookingForm() {
   const [codeEntryOpen, setCodeEntryOpen] = useState(false);
   const [codeInput, setCodeInput] = useState("");
   const [codeError, setCodeError] = useState("");
-  const [codeSaveFailed, setCodeSaveFailed] = useState(false);
   const [validatingCode, setValidatingCode] = useState(false);
   const [appliedReferral, setAppliedReferral] = useState(null);
   const [appliedCoupon, setAppliedCoupon] = useState(null);
@@ -991,23 +990,23 @@ export default function BookingForm() {
           const draftCoupon = cc?.coupon === null
             ? ""
             : stripReservedCode(cc?.coupon?.code) || stripReservedCode(draftForPkg.appliedCoupon?.code) || stripReservedCode(draftForPkg.couponCode);
-          let storedHoldId = "";
+          let storedHold = null;
           try {
-            storedHoldId = JSON.parse(readBrowserStorage("sessionStorage", HOLD_STORAGE_KEY) || "null")?.holdId || "";
+            storedHold = JSON.parse(readBrowserStorage("sessionStorage", HOLD_STORAGE_KEY) || "null");
           } catch {
-            storedHoldId = "";
+            storedHold = null;
           }
           const pay = readStoredCheckoutBooking();
           const paySync = Boolean(
             pay?.code &&
             String(pay.packageTitle || "").trim() === getDraftKey(draftForPkg.selectedPackage || selectedPackage) &&
-            (!pay.slotHoldId || pay.slotHoldId === storedHoldId)
+            (!pay.slotHoldId || pay.slotHoldId === storedHold?.holdId)
           );
           const referralCode = paySync ? stripReservedCode(pay.referralCode) : draftRef;
           const couponCode = paySync ? stripReservedCode(pay.couponCode) : draftCoupon;
-          const dismissedCode = paySync && !referralCode
-            ? stripReservedCode(cc?.dismissedReferralCode) || draftRef
-            : stripReservedCode(cc?.dismissedReferralCode);
+          const draftDismissed = stripReservedCode(cc?.dismissedReferralCode);
+          const reapplied = paySync && referralCode && pay.slotHoldToken === storedHold?.holdToken && referralCode.toLowerCase() === draftDismissed.toLowerCase();
+          const dismissedCode = reapplied ? "" : draftDismissed || (paySync && !referralCode ? draftRef : "");
           setDismissedReferralCode(dismissedCode);
           if (referralCode || couponCode) setRestoredCodeCandidates({ referralCode, couponCode, dismissedCode });
           setPreventHoldAutoload(false);
@@ -1027,17 +1026,16 @@ export default function BookingForm() {
       const key = getDraftKey(payload.selectedPackage);
       parsed.packages[key] = { ...(parsed.packages[key] || {}), ...payload };
       parsed.lastTitle = key;
-      return writeBrowserStorage("sessionStorage", BOOKING_DRAFT_KEY, JSON.stringify(parsed));
+      writeBrowserStorage("sessionStorage", BOOKING_DRAFT_KEY, JSON.stringify(parsed));
     } catch {
       console.error("Failed to persist booking draft");
-      return false;
     }
   };
 
   const persistCheckoutCodes = ({ referral, coupon, dismissedCode = "" }) => {
     const safeReferral = sanitizeReferralForCheckout(referral);
     const safeCoupon = sanitizeCouponForCheckout(coupon);
-    let saved = persistDraft({
+    persistDraft({
       form: { ...form },
       selectedPackage: { ...selectedPackage },
       checkoutCodes: { referral: safeReferral, coupon: safeCoupon, dismissedReferralCode: String(dismissedCode || "").trim() },
@@ -1048,10 +1046,9 @@ export default function BookingForm() {
     });
     const pay = readStoredCheckoutBooking();
     const liveHold = currentHoldRef.current;
-    if (pay && liveHold?.holdId && pay.slotHoldId === liveHold.holdId && String(pay.packageTitle || "").trim() === selectedPackage.title) {
-      saved = Boolean(writeStoredCheckoutBooking({ ...pay, referralCode: safeReferral?.code || "", couponCode: safeCoupon?.code || "" })) && saved;
+    if (pay && liveHold?.holdId && pay.slotHoldId === liveHold.holdId && pay.slotHoldToken === liveHold.holdToken) {
+      writeStoredCheckoutBooking({ ...pay, referralCode: safeReferral?.code || "", couponCode: safeCoupon?.code || "" });
     }
-    setCodeSaveFailed(!saved);
   };
 
   const clearDraftForPackage = (pkgKey) => {
@@ -1762,6 +1759,14 @@ export default function BookingForm() {
         packageTag: selectedPackage.tag,
         phase: "active",
       };
+      const checkout = readStoredCheckoutBooking();
+      if (
+        previousHoldToken && newHold.holdId === previousHoldId && checkout?.slotHoldId === previousHoldId &&
+        checkout.slotHoldToken === previousHoldToken && checkout.packageTitle === selectedPackage.title
+      ) {
+        recordHoldNonceRotation({ slotHoldId: newHold.holdId, fromNonce: previousHoldToken, toNonce: newHold.holdToken });
+        updateStoredCheckoutHold({ slotHoldId: newHold.holdId, slotHoldToken: newHold.holdToken, slotHoldExpiresAt: newHold.expiresAt });
+      }
       setMyHold(newHold);
       writeBrowserStorage("sessionStorage", HOLD_STORAGE_KEY, JSON.stringify(newHold));
       broadcastHold(newHold);
@@ -2376,11 +2381,6 @@ export default function BookingForm() {
                                   </p>
                                 )}
                               </form>
-                            )}
-                            {codeSaveFailed && (
-                              <p role="alert" className="mt-2 text-sm text-danger-text">
-                                {CODE_SAVE_FAILED_MESSAGE}
-                              </p>
                             )}
                           </dd>
                         </div>

@@ -13,7 +13,6 @@ import { preloadConfirmationPage, preloadConfirmationPages } from "../lib/confir
 import { useBookingDialogPending } from "../lib/bookingDialogHold";
 import { beginCheckoutConfirmation, CHECKOUT_CONFIRMATION_EVENT, isHoldProtectedFromExpiry } from "../lib/checkoutConfirmation";
 import {
-  CODE_SAVE_FAILED_MESSAGE,
   calculateCheckoutDiscounts,
   fetchCheckoutQuote,
   formatCheckoutAmount,
@@ -774,18 +773,11 @@ export default function Payment({ hideFooter = false }) {
     if (!skipWrite) writeStoredPaymentSession(nextSession);
   };
   const checkoutFlowCtxRef = useRef(null);
-  const reportCodeSave = (checkout) => {
-    const stored = readStoredCheckout();
-    const saved = stored?.referralCode === checkout.referralCode && stored?.couponCode === checkout.couponCode;
-    if (saved) setBanner((prev) => (prev?.text === CODE_SAVE_FAILED_MESSAGE ? null : prev));
-    else showBanner("error", CODE_SAVE_FAILED_MESSAGE, { persistent: true });
-    return saved;
-  };
   checkoutFlowCtxRef.current = {
     bookingData, packageTitle, packagePrice, sessionHold, setSessionHold, checkoutRef, latestNavRef,
     navigate, dodoReturnHandled, readStoredCheckout, writeStoredCheckout, writeBrowserStorage,
     readStoredPaymentSession, paymentView, paymentSession, persistPaymentSession, paymentActionRef,
-    paymentMountedRef, stripReservedCode, skipPreApplyKeyRef, activeReservationKeyRef, reportCodeSave,
+    paymentMountedRef, stripReservedCode, skipPreApplyKeyRef, activeReservationKeyRef,
   };
 
   const getActivePaymentSession = (provider) =>

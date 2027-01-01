@@ -22,17 +22,16 @@ for (const guide of ["/tools", "/benchmarks"]) {
   });
 }
 
-test("/BIOSGuide keeps a creator's code through its site link and for a booking in the same tab", async ({ page, flow }) => {
+test("/BIOSGuide hands a creator's code to the site link and the booking credits the creator", async ({ page, flow }) => {
   await page.goto("/BIOSGuide?ref=friend");
-  await expect(page.getByRole("link", { name: "Visit RooIndustries.com", exact: true })).toHaveAttribute("href", "/?ref=friend");
+  const link = page.getByRole("link", { name: "Visit RooIndustries.com", exact: true });
+  await expect(link).toHaveAttribute("href", "/?ref=friend");
+  expect(await storedReferral(page)).toBeNull();
+  await link.evaluate((node) => node.removeAttribute("target"));
+  await link.click();
+  await expect.poll(() => storedReferral(page)).toBe("friend");
   await flow.review();
   await expect(page.getByRole("button", { name: "Remove referral code friend", exact: true })).toBeVisible();
-});
-
-test("/BIOSGuide leaves a code already chosen for checkout alone", async ({ page }) => {
-  await page.goto("/robots.txt");
-  await page.evaluate(() => sessionStorage.setItem("checkout_booking_state", JSON.stringify({ referralCode: "earlier" })));
-  await page.goto("/BIOSGuide?ref=friend");
-  await expect(page.getByRole("link", { name: "Visit RooIndustries.com", exact: true })).toBeVisible();
-  expect(await storedReferral(page)).toBeNull();
+  await flow.payment();
+  await expect.poll(() => flow.state.calls.filter(({ path }) => path === "/api/payment/quote").at(-1)?.body.referralCode).toBe("friend");
 });

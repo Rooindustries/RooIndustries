@@ -114,14 +114,7 @@
 })();</script>
 <script>document.addEventListener("DOMContentLoaded", function () {
   var code = (new URLSearchParams(window.location.search).get("ref") || "").trim();
-  if (!code) return;
-  document.querySelector("a.metallic-button").href = "/?ref=" + encodeURIComponent(code);
-  try {
-    var store = window.sessionStorage;
-    if (!store.getItem("referral_session") && !store.getItem("booking_draft") && !store.getItem("checkout_booking_state")) {
-      store.setItem("referral_session", code);
-    }
-  } catch (_) {}
+  if (code) document.querySelector("a.metallic-button").href = "/?ref=" + encodeURIComponent(code);
 });</script>
 <link rel="preload" href="/BIOSGuide/fonts/syne-cb4eeaf6.woff2" as="font" type="font/woff2" crossorigin/>
 <link rel="preload" href="/BIOSGuide/fonts/dm-sans-c0e16213.woff2" as="font" type="font/woff2" crossorigin/>
