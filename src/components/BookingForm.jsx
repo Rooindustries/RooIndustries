@@ -338,6 +338,17 @@ const fetchJsonWithRetry = async (url) => {
   }
 };
 
+let latestReserveAttempt = 0;
+
+const isStoredHold = (hold) => {
+  try {
+    const stored = JSON.parse(readBrowserStorage("sessionStorage", HOLD_STORAGE_KEY) || "null");
+    return !stored || (stored.holdId === hold?.holdId && stored.holdToken === hold?.holdToken);
+  } catch {
+    return true;
+  }
+};
+
 const broadcastHold = (payload) => {
   try {
     window.dispatchEvent(new CustomEvent("hold-state", { detail: payload }));
@@ -1551,7 +1562,7 @@ export default function BookingForm() {
       return;
     }
     const bookingConfirmation = createBookingConfirmation(data);
-    clearHoldState(true);
+    if (isStoredHold(myHold)) clearHoldState(true);
     const backgroundLocation = location.state?.backgroundLocation || null;
     navigate("/payment-success", {
       replace: true,
@@ -1569,7 +1580,7 @@ export default function BookingForm() {
     const holdTokenToDelete = myHold.holdToken;
     const hasExpired = () => new Date(myHold.expiresAt).getTime() <= Date.now();
     const isCurrentHold = () =>
-      currentHoldRef.current?.holdId === holdIdToDelete && currentHoldRef.current?.holdToken === holdTokenToDelete;
+      currentHoldRef.current?.holdId === holdIdToDelete && currentHoldRef.current?.holdToken === holdTokenToDelete && isStoredHold(myHold);
     if (classifyHoldResponse({ endpoint: "release", expired: hasExpired() }) === "clear") clearHoldState(resetStep);
     if (releaseInFlightRef.current) return hasExpired();
     releaseInFlightRef.current = true;
@@ -1675,6 +1686,7 @@ export default function BookingForm() {
     setErrorStep1("");
     if (recheckingPayment) setErrorStep2("");
     setLockingSlot(true);
+    const attempt = ++latestReserveAttempt;
     const previousHoldId = myHold?.holdId || null;
     const previousHoldToken = myHold?.holdToken || null;
     if (myHold && !isSameAsExisting) await releaseHold(false, { suppressError: true });
@@ -1707,6 +1719,17 @@ export default function BookingForm() {
         code: data?.code,
         networkError,
       });
+
+      if (attempt !== latestReserveAttempt && !isStoredHold(myHold)) {
+        if (outcome === "replace") {
+          fetch("/api/releaseHold", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ holdId: data.holdId, holdToken: data.holdToken }),
+          }).catch(() => console.error("Failed to release hold on server"));
+        }
+        return;
+      }
 
       if (outcome !== "replace") {
         if (res?.status === 409 && data?.code === "hold_payment_in_progress" && isSameAsExisting) {

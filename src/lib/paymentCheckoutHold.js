@@ -132,12 +132,13 @@ export async function runBookingPaymentRelease({ hold, checkout, packageTitle, h
     const data = await res.json().catch(() => ({}));
     const status = str(data?.status).toLowerCase();
     const affirmative = isAffirmativeTerminalRelease(res.status === 200, data);
-    if (affirmative || (data?.captured && (status === "booked" || status === "email_partial") && data?.cleanupPending !== true && data?.manualReviewRequired !== true)) {
+    const completedBooking = Boolean(data?.captured && (status === "booked" || status === "email_partial") && data?.cleanupPending !== true && data?.manualReviewRequired !== true);
+    if (affirmative || completedBooking) {
       markReservationTerminal(sk, status);
     }
-    if (!isCurrent()) return;
+    if (!completedBooking && !isCurrent()) return;
     if (data?.captured) {
-      if ((status === "booked" || status === "email_partial") && data?.cleanupPending !== true && data?.manualReviewRequired !== true) {
+      if (completedBooking) {
         clearMatchingSess();
         try { const cc = JSON.parse(sessionStorage.getItem(checkoutKey) || "null"); if (cc?.slotHoldId === holdId && (!holdNonce || extractTokenNonce(cc.slotHoldToken) === holdNonce)) sessionStorage.removeItem(checkoutKey); } catch {}
       }

@@ -226,6 +226,9 @@ export async function runResumePaymentSession(ctx) {
   throw new Error(data?.error || reopen.reason || "This payment session cannot be reopened right now. Click 'Check payment status' or 'Change payment method'.");
 }
 
+const isCompletedBooking = (data) =>
+  ["booked", "email_partial"].includes(normalizeCode(data?.status)) && data?.cleanupPending !== true && data?.manualReviewRequired !== true;
+
 export async function runCheckPaymentStatus(ctx) {
   const {
     activeSession, operation, currentScopeKeyRef, fetchJson = fetchPaymentJson, setPaymentStatusBusy,
@@ -251,12 +254,12 @@ export async function runCheckPaymentStatus(ctx) {
     ]);
     const status = normalizeCode(data?.status);
     const affirmative = ["failed", "abandoned", "refunded"].includes(status) && isAffirmativeTerminalRelease(response.status === 200, data);
-    const completedBooking = response.ok && (status === "booked" || status === "email_partial") && data?.cleanupPending !== true && data?.manualReviewRequired !== true;
+    const completedBooking = response.ok && isCompletedBooking(data);
     if (affirmative || completedBooking) markReservationTerminal(scopeKey, status);
     if (affirmative) {
       const wasCurrent = operation.current();
       const owns = flow.ownsHold(activeSession);
-      const nextCheckout = wasCurrent && status === "abandoned" && owns
+      const nextCheckout = status === "abandoned" && owns
         ? outcomeMod.applyCancelRefreshedHold({
             activeSession, refreshedHold: data?.refreshedHold || null,
             storedCheckout: readStoredCheckout?.(), liveHold: readLiveSlotHold(),
@@ -278,7 +281,10 @@ export async function runCheckPaymentStatus(ctx) {
       if (!handled) showBanner("error", data?.paymentFailureMessage || data?.recoveryReason || "This payment session is no longer payable.", { persistent: true });
       return data;
     }
-    if (!operation.current()) return null;
+    if (!operation.current()) {
+      if (completedBooking) await navigateToConfirmation("paid", data, operation, activeSession);
+      return null;
+    }
     if (isNonResumablePaymentData(data)) flow.scrubPayload(token, data);
     if (response.ok && data?.manualReviewRequired === true) {
       showBanner("info", data.recoveryReason, { persistent: true });
@@ -357,9 +363,20 @@ export async function runChangePaymentMethod(ctx) {
     const status = normalizeCode(data?.status);
     const isTerminal409 = response.status === 409 && (status === "failed" || status === "refunded") && isAffirmativeTerminalRelease(true, data);
     const affirmative = isAffirmativeTerminalRelease(response.status === 200, data);
-    const completedBooking = Boolean(data?.captured && (status === "booked" || status === "email_partial") && data?.cleanupPending !== true && data?.manualReviewRequired !== true);
+    const completedBooking = Boolean(data?.captured && isCompletedBooking(data));
     if (affirmative || isTerminal409 || completedBooking) markReservationTerminal(scopeKey, status);
     if (!stillActiveLock) {
+      if (completedBooking) {
+        await navigateToConfirmation("paid", data, operation, activeSession);
+        return;
+      }
+      if (affirmative && data?.refreshedHold) {
+        outcomeMod.applyCancelRefreshedHold({
+          activeSession, refreshedHold: data.refreshedHold, storedCheckout: readStoredCheckout(),
+          liveHold: readLiveSlotHold(), initialHoldId, initialHoldNonce, bookingData, packageTitle,
+          packagePrice, setSessionHold, writeStoredCheckout,
+        });
+      }
       if ((affirmative && (data?.cancelled === true || ["failed", "abandoned", "refunded"].includes(status))) || isTerminal409) {
         releasePaymentSessionLock({ token, scopeKey, seq: cancelSeq });
       }
@@ -452,7 +469,7 @@ export async function runFinalizeSessionCheckout(ctx) {
     const wasCurrent = operation.current();
     const targetSession = resolvedSession || readStoredPaymentSessionState();
     const owns = flow.ownsHold(targetSession);
-    const nextCheckout = wasCurrent && st === "abandoned" && owns
+    const nextCheckout = st === "abandoned" && owns
       ? outcomeMod.applyCancelRefreshedHold({
           activeSession: targetSession, refreshedHold: payload?.refreshedHold || null,
           storedCheckout: readStoredCheckout?.(), liveHold: readLiveSlotHold(),
@@ -478,7 +495,6 @@ export async function runFinalizeSessionCheckout(ctx) {
   const poll = async () => {
     const deadline = Date.now() + pollTimeoutMs;
     while (Date.now() < deadline) {
-      if (!operation.current()) return null;
       let response, data;
       try {
         ({ response, data } = await fetchJson(
@@ -487,11 +503,9 @@ export async function runFinalizeSessionCheckout(ctx) {
           Math.min(fetchTimeoutMs, deadline - Date.now())
         ));
       } catch (error) {
-        if (!operation.current()) return null;
         if (error?.name === "AbortError") continue;
         throw error;
       }
-      if (!operation.current()) return null;
       if (isNonResumablePaymentData(data)) flow.scrubPayload(paymentAccessToken, data);
       if (!response.ok) throw new Error(data?.error || "Unable to load payment status.");
       const st = normalizeCode(data?.status);
@@ -500,6 +514,13 @@ export async function runFinalizeSessionCheckout(ctx) {
       if (rem > 0) await new Promise((r) => setTimeout(r, Math.min(pollIntervalMs, rem)));
     }
     throw new Error("Timed out waiting for payment confirmation.");
+  };
+
+  const finishDetached = async (payload) => {
+    if (!isCompletedBooking(payload)) return null;
+    if (scopeKey) markReservationTerminal(scopeKey, payload.status);
+    await navigateToConfirmation("paid", payload, operation, resolvedSession);
+    return payload;
   };
 
   try {
@@ -518,7 +539,6 @@ export async function runFinalizeSessionCheckout(ctx) {
         headers: { Authorization: `Bearer ${paymentAccessToken}`, "Content-Type": "application/json" },
         body: "{}",
       });
-      if (!operation.current()) return null;
       response = fallback.response;
       data = fallback.data;
       fellBackToStatus = true;
@@ -532,7 +552,7 @@ export async function runFinalizeSessionCheckout(ctx) {
     if (affirmative) {
       return finishTerminal(outcomeMod, data, status, "Payment finalization failed.");
     }
-    if (!operation.current()) return null;
+    if (!operation.current()) return finishDetached(["needs_recovery", "finalizing", "started"].includes(status) ? await poll() : data);
     if (isNonResumablePaymentData(data)) flow.scrubPayload(paymentAccessToken, data);
     if (response.ok && data?.manualReviewRequired === true) {
       showBanner("info", data.recoveryReason, { persistent: true });
@@ -563,7 +583,7 @@ export async function runFinalizeSessionCheckout(ctx) {
     if (status === "needs_recovery" || status === "finalizing" || status === "started") {
       showBanner("info", "Finalizing your payment and booking...");
       const settled = await poll();
-      if (!operation.current()) return null;
+      if (!operation.current()) return finishDetached(settled);
       const settledStatus = normalizeCode(settled?.status);
       if (settled?.manualReviewRequired === true) {
         flow.scrubPayload(paymentAccessToken, settled);

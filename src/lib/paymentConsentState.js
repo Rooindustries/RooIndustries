@@ -298,7 +298,7 @@ export const createPaymentConsentActions = (c) => {
       ]),
     ]);
     const outcomeMod = await m.loadTerminalOutcome();
-    if (!operation.current()) return;
+    if (kind !== "paid" && !operation.current()) return;
     if (kind === "paid") {
       c.clearPaymentSession("", operation.token);
       operation.token = "";
