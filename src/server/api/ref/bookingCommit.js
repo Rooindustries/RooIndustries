@@ -205,7 +205,7 @@ export const createRequiresRescheduleBooking = async ({
   const commission = calculateCreatorCommission(pricing);
   const originalCommissionAmount = commission.originalAmount;
   const dodoTotalAmount = Number(paymentRecord.providerPublicData?.totalAmount || Number(pricing.netAmount) * 100) / 100;
-  const resolvedReferralId = preserveHistoricalAccounting ? "" : normalize(referralId || pricing.effectiveReferralId || "");
+  const resolvedReferralId = normalize(referralId || pricing.effectiveReferralId || "");
   const resolvedSalesAttribution = await resolveValidatedServerSalesAttribution({
     salesAttribution: payload.salesAttribution, cookieHeader: "", client,
   });
@@ -242,7 +242,8 @@ export const createRequiresRescheduleBooking = async ({
       packagePrice: `$${Number(pricing.grossAmount || pricing.netAmount || 0).toFixed(2)}`,
       grossAmount: Number(pricing.grossAmount || 0), netAmount: Number(pricing.netAmount || 0),
       discountPercent: Number(pricing.discountPercent || 0), discountAmount: Number(pricing.discountAmount || 0),
-      referralCode: pricing.effectiveReferralCode || (isKnownAdRefTag(payload.referralCode) ? "" : payload.referralCode) || "",
+      referralCode: preserveHistoricalAccounting && resolvedReferralId ? ""
+        : pricing.effectiveReferralCode || (isKnownAdRefTag(payload.referralCode) ? "" : payload.referralCode) || "",
       ...(resolvedReferralId ? { referral: { _type: "reference", _ref: resolvedReferralId }, referralAccountingApplied: true } : {}),
       ...(couponReservation?.redemption?._id ? { couponRedemptionId: couponReservation.redemption._id } : {}),
       ...(payload.couponCode ? {
@@ -280,7 +281,8 @@ export const createRequiresRescheduleBooking = async ({
     }
     appendSharedCommitOps({
       transaction, booking, now, creditSources, upgradeLockToCreate,
-      proofClaim, couponReservation, allowReleasedRecovery: true, referralId: resolvedReferralId, paymentRecordMutation,
+      proofClaim, couponReservation, allowReleasedRecovery: true,
+      referralId: preserveHistoricalAccounting ? "" : resolvedReferralId, paymentRecordMutation,
     });
     await commitCommerceTransaction({ client, transaction, commandId: `booking-reschedule:${booking._id}` });
     resolvedBooking = (await client.fetch(`*[_type == "booking" && _id == $id][0]{...}`, { id: booking._id })) || booking;
