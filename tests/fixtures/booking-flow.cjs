@@ -17,8 +17,11 @@ const startedCheckout = (baseURL, checkouts, request) => {
   const provider = String(reqBody?.provider || "dodo").trim().toLowerCase();
   const checkoutCreated = !checkouts.has(holdId);
   checkouts.add(holdId);
-  const providerPayload = provider === "razorpay"
-    ? { orderId: `fixture-order-${holdId}`, key: "rzp_test_fixture", currency: "USD", amount: Math.round(overhaulPrice * 100) }
+  const providerPayload = ["razorpay", "paypal"].includes(provider)
+    ? {
+        orderId: `fixture-order-${holdId}`, currency: "USD", amount: Math.round(overhaulPrice * 100),
+        ...(provider === "paypal" ? { clientId: "fixture-paypal-client" } : { key: "rzp_test_fixture" }),
+      }
     : { checkoutUrl: `${baseURL}/__test/checkout-handoff`, orderId: `fixture-order-${holdId}`, dodoReturnTag: "fixture-dodo-tag" };
   return {
     ok: true, paymentAccessToken: "fixture-payment", status: "started", checkoutCreated,
