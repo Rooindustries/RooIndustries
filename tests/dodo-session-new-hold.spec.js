@@ -217,14 +217,14 @@ test("ready session Check payment status falls back from /finalize 401 to /statu
   expect(await page.evaluate(() => sessionStorage.getItem("payment_session_state"))).toBeNull();
 });
 
-const gateRoute = async (page, path, json) => {
+const gateRoute = async (page, path, json, status = 200) => {
   const gate = { calls: 0 };
   const open = new Promise((resolve) => { gate.release = resolve; });
   await page.route(`**${path}`, async (route) => {
     gate.calls += 1;
     if (gate.calls > 1) return route.fallback();
     await open;
-    return json ? route.fulfill({ json }) : route.fallback();
+    return json ? route.fulfill({ status, json }) : route.fallback();
   });
   return gate;
 };
@@ -433,7 +433,7 @@ for (const captured of [false, true]) {
   });
 }
 
-test("a Razorpay payment approved after closing payment opens its receipt", async ({ page, flow }) => {
+const openRazorpay = async (page, flow) => {
   const providers = { dodo: { enabled: false, mode: "disabled" }, razorpay: { enabled: true, mode: "test" }, paypal: { enabled: false, mode: "disabled" } };
   await page.route("https://checkout.razorpay.com/v1/checkout.js", (route) => route.fulfill({
     contentType: "application/javascript",
@@ -443,18 +443,55 @@ test("a Razorpay payment approved after closing payment opens its receipt", asyn
   await page.route("**/api/payment/quote", (route) => route.fulfill({
     json: { ok: true, quoteFingerprint: "fixture-razorpay", providers, quote: { currency: "USD", grossAmount: 84.99, netAmount: 84.99, isFree: false } },
   }));
-  await page.route("**/api/payment/finalize", (route) => route.fulfill({ status: 202, json: { ...statusBody("finalizing", "", false), provider: "razorpay" } }));
-  await page.route("**/api/payment/status", (route) => route.fulfill({ json: { ...booked, provider: "razorpay" } }));
+  await page.route("**/api/payment/start", (route) => {
+    const { slotHoldId, slotHoldToken, slotHoldExpiresAt } = route.request().postDataJSON().bookingPayload;
+    return route.fulfill({ json: {
+      ok: true, status: "started", provider: "razorpay", paymentAccessToken: "fixture-payment",
+      providerPayload: { orderId: "order", key: "rzp_test_fixture", currency: "USD", amount: 8499 },
+      refreshedHold: { slotHoldId, slotHoldToken: `${slotHoldToken}-started`, slotHoldExpiresAt, phase: "payment_pending" },
+    } });
+  });
   await flow.review();
   await flow.payment();
   await page.getByRole("button", { name: "Pay with Razorpay", exact: true }).click();
   await expect.poll(() => page.evaluate(() => typeof window.approve)).toBe("function");
+};
+const approveRazorpay = (page) => page.evaluate(() => { window.approve({ razorpay_order_id: "order", razorpay_payment_id: "payment", razorpay_signature: "signature" }); });
+
+test("a Razorpay payment approved after closing payment opens its receipt", async ({ page, flow }) => {
+  await page.route("**/api/payment/finalize", (route) => route.fulfill({ status: 202, json: { ...statusBody("finalizing", "", false), provider: "razorpay" } }));
+  await page.route("**/api/payment/status", (route) => route.fulfill({ json: { ...booked, provider: "razorpay" } }));
+  await openRazorpay(page, flow);
   await closeDialog(page);
   await expect(page).not.toHaveURL(/\/payment/);
-  await page.evaluate(() => { window.approve({ razorpay_order_id: "order", razorpay_payment_id: "payment", razorpay_signature: "signature" }); });
+  await approveRazorpay(page);
   await expect(page).toHaveURL(/\/payment-success$/);
   expect(await receiptId(page)).toBe("booking-closed");
 });
+
+for (const [name, status, reply] of [
+  ["a rejected", 503, {}],
+  ["a manual review", 200, { manualReviewRequired: true }],
+  ["a cleanup pending", 200, { cleanupPending: true }],
+]) {
+  test(`${name} finalize reply after closing an approved payment does not start checking`, async ({ page, flow }) => {
+    let checks = 0;
+    await page.route("**/api/payment/status", (route) => {
+      checks += 1;
+      return route.fulfill({ json: { ...finalizing, provider: "razorpay" } });
+    });
+    await page.route("**/api/payment/finalize", (route) => route.fulfill({ json: { ...booked, provider: "razorpay" } }));
+    const gate = await gateRoute(page, "/api/payment/finalize", { ...statusBody("started", "", false), provider: "razorpay", ...reply }, status);
+    await openRazorpay(page, flow);
+    await approveRazorpay(page);
+    await closeWhileWaiting(page, gate);
+    await answerLate(page, "/api/payment/finalize", gate);
+    await reopenPayment(page);
+    await page.getByRole("button", { name: "Check payment status", exact: true }).click();
+    await expect(page).toHaveURL(/\/payment-success$/);
+    expect(checks).toBe(0);
+  });
+}
 
 test("a captured Release payment reply opens its receipt and keeps a newer reservation", async ({ page, flow }) => {
   await startDodoCheckout(page, flow, await routeAbandonedDodo(page, (booking) => makeHoldToken("started", booking.slotHoldId)));
@@ -501,5 +538,40 @@ for (const operation of ["release", "reserve"]) {
     await page.getByRole("button", { name: "Review before payment", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Review your booking", exact: true })).toBeVisible();
     expect(await storedHold(page)).toEqual(newer);
+  });
+}
+
+for (const [source, path, status, message] of [["reservation", "/api/holdSlot", 403], ["payment start", "/api/payment/start", 409, "Payment has started for this slot."]]) {
+  test(`Release Slot answers ${status} in a reopened form after a late ${source} reply`, async ({ page, flow }) => {
+    await page.addInitScript(() => { AbortSignal.timeout = () => new AbortController().signal; });
+    await page.route("**/api/releaseHold", (route) => route.fulfill({ status, json: { ok: false, message } }));
+    if (message) {
+      await flow.review();
+      await routeAbandonedDodo(page);
+      await flow.payment();
+    } else {
+      await flow.reserve();
+      await page.getByRole("button", { name: "Back", exact: true }).last().click();
+      await expect(page.getByRole("textbox", { name: "Booking email", exact: true })).toHaveCount(0);
+    }
+    const old = await storedHold(page);
+    const reply = await gateRoute(page, path);
+    await page.getByRole("button", { name: message ? "Pay your way" : "Next", exact: true }).last().click();
+    await expect.poll(() => reply.calls).toBe(1);
+    await closeDialog(page);
+    await expect(page).not.toHaveURL(/\/(booking|payment)/);
+    await page.getByRole("link", { name: "Book Now" }).first().click();
+    const release = page.getByRole("button", { name: "Release Slot", exact: true });
+    await expect(release).toBeVisible();
+    reply.release();
+    await expect.poll(async () => (await storedHold(page)).holdToken).not.toBe(old.holdToken);
+    await release.click();
+    if (message) {
+      await expect(page.getByText(message, { exact: true })).toBeVisible();
+      return;
+    }
+    await expect(page.getByRole("button", { name: "10:00 AM", exact: true })).toBeVisible();
+    await expect(release).toHaveCount(0);
+    expect(await storedHold(page)).toBeNull();
   });
 }

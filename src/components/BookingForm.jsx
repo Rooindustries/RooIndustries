@@ -1581,7 +1581,7 @@ export default function BookingForm() {
     const holdTokenToDelete = myHold.holdToken;
     const hasExpired = () => new Date(myHold.expiresAt).getTime() <= Date.now();
     const isCurrentHold = () =>
-      currentHoldRef.current?.holdId === holdIdToDelete && currentHoldRef.current?.holdToken === holdTokenToDelete && isStoredHold(myHold);
+      currentHoldRef.current?.holdId === holdIdToDelete && currentHoldRef.current?.holdToken === holdTokenToDelete && (mountedRef.current || isStoredHold(myHold));
     if (classifyHoldResponse({ endpoint: "release", expired: hasExpired() }) === "clear") clearHoldState(resetStep);
     if (releaseInFlightRef.current) return hasExpired();
     releaseInFlightRef.current = true;

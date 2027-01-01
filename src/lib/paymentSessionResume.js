@@ -545,7 +545,7 @@ export async function runFinalizeSessionCheckout(ctx) {
       data = fallback.data;
       fellBackToStatus = true;
     }
-    if (!operation.current() && !stopLate(data) && FINALIZING_STATUSES.includes(normalizeCode(data?.status))) {
+    if (!operation.current() && response.ok && data?.manualReviewRequired !== true && data?.cleanupPending !== true && !stopLate(data) && FINALIZING_STATUSES.includes(normalizeCode(data?.status))) {
       data = await poll();
       response = { ok: true, status: data?._httpStatus };
     }
