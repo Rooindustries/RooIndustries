@@ -1000,12 +1000,12 @@ export default function BookingForm() {
           const paySync = Boolean(
             pay?.code &&
             String(pay.packageTitle || "").trim() === getDraftKey(draftForPkg.selectedPackage || selectedPackage) &&
-            (!pay.slotHoldId || pay.slotHoldId === storedHold?.holdId)
+            (!pay.slotHoldId || (pay.slotHoldId === storedHold?.holdId && pay.slotHoldToken === storedHold?.holdToken))
           );
           const referralCode = paySync ? stripReservedCode(pay.referralCode) : draftRef;
           const couponCode = paySync ? stripReservedCode(pay.couponCode) : draftCoupon;
           const draftDismissed = stripReservedCode(cc?.dismissedReferralCode);
-          const reapplied = paySync && referralCode && pay.slotHoldToken === storedHold?.holdToken && referralCode.toLowerCase() === draftDismissed.toLowerCase();
+          const reapplied = paySync && pay.slotHoldId && referralCode && referralCode.toLowerCase() === draftDismissed.toLowerCase();
           const dismissedCode = reapplied ? "" : draftDismissed || (paySync && !referralCode ? draftRef : "");
           setDismissedReferralCode(dismissedCode);
           if (referralCode || couponCode) setRestoredCodeCandidates({ referralCode, couponCode, dismissedCode });
