@@ -33,6 +33,11 @@ after(async () => {
   await fixture?.stop();
 });
 
+test('the fixture database opens no Unix socket, so a long temp path cannot stop it', async () => {
+  const [settings] = await fixture.database.sql`select current_setting('unix_socket_directories') as sockets`;
+  assert.equal(settings.sockets, '');
+});
+
 const paymentInProgress = 'This slot already has a payment session in progress.';
 const cron = () => fixture.post('/api/payment/reconcile', {}, 'fixture-only-cron');
 const holdFor = (payload) => fixture.commerce.getDocument(payload.slotHoldId);
