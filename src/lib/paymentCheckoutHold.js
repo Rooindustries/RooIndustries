@@ -2,8 +2,9 @@ import { fetchJsonWithTimeout } from "./clientRequest";
 import { extractTokenNonce } from "./checkoutConfirmation";
 import { CODE_VALIDATION_UNAVAILABLE_MESSAGE, formatCouponValue, sanitizeCouponForCheckout, sanitizeReferralForCheckout } from "./checkoutCodes";
 import { areSameLineageScopeKeys, clearDodoNavQuery, isNonResumablePaymentData, mergeLineageCheckout, ownsSessionHold, stripDodoReturnFromHistory, syncCheckoutRef, syncHistoryCheckoutBooking } from "./checkoutSessionGuard";
+import { acceptPaymentReply } from "./confirmationReceipt";
 import { fetchPaymentJson, isAffirmativeTerminalRelease, isCompletedBooking, STORAGE_SAVE_CHANGE_ONLY_ERROR, STORAGE_SAVE_ERROR, verifyProviderLaunchPayload } from "./paymentSessionLocks";
-import { areSameLineageNonces, markReservationTerminal, recordHoldNonceRotation, reservationScopeKey } from "./reservationScope";
+import { areSameLineageNonces, recordHoldNonceRotation, reservationScopeKey } from "./reservationScope";
 
 export async function runPreApplyCheckoutCodes(c) {
   let nextReferral = null, referralUnavailable = false, referralRejected = false, nextCoupon = null;
@@ -118,7 +119,7 @@ export const hasSessionOwnedHoldForCancel = (hold, session) => {
   if (session.scopeKey) { try { const p = JSON.parse(session.scopeKey); return p?.k === "b" && str(p.h) === holdId && areSameLineageNonces(holdId, p.n, holdNonce); } catch { return false; } }
   return false;
 };
-export async function runBookingPaymentRelease({ hold, checkout, packageTitle, holdKey, sessKey, checkoutKey, timeoutMs, writeHold, updateCheckout, broadcast, onCaptured, onExpired, onReleased, onError }) {
+export async function runBookingPaymentRelease({ hold, checkout, packageTitle, holdKey, sessKey, checkoutKey, timeoutMs, writeHold, updateCheckout, broadcast, onCaptured, onExpired, onReleased, onError, isOpen }) {
   const holdId = str(hold?.holdId), holdToken = str(hold?.holdToken), holdNonce = extractTokenNonce(holdToken);
   let tok = "";
   const isCurrent = () => { try { const lh = JSON.parse(sessionStorage.getItem(holdKey) || "null"), ls = JSON.parse(sessionStorage.getItem(sessKey) || "null"); return lh?.holdId === holdId && lh?.holdToken === holdToken && (!ls?.paymentAccessToken || ls.paymentAccessToken === tok); } catch { return false; } };
@@ -133,10 +134,8 @@ export async function runBookingPaymentRelease({ hold, checkout, packageTitle, h
     const status = str(data?.status).toLowerCase();
     const affirmative = isAffirmativeTerminalRelease(res.status === 200, data);
     const completedBooking = Boolean(data?.captured && isCompletedBooking(data));
-    if (affirmative || completedBooking) {
-      markReservationTerminal(sk, status);
-    }
     const current = isCurrent();
+    if (!acceptPaymentReply({ token: tok, data, late: !current || !isOpen(), final: affirmative || completedBooking, scopeKey: sk })) return;
     if (!completedBooking && !current) return;
     if (data?.captured) {
       if (completedBooking) {

@@ -7,13 +7,14 @@ import {
   mergeLineageCheckout, readStoredPaymentSessionState,
   stripDodoReturnFromHistory, syncHistoryCheckoutBooking,
 } from "./checkoutSessionGuard";
+import { acceptPaymentReply } from "./confirmationReceipt";
 import {
   allocatePaymentSessionSeq, canWriteRefreshedHold, commitPaymentSessionState,
   doesLiveHoldMatchLineage, fetchPaymentJson, isAffirmativeTerminalRelease,
   persistDetachedStartResult, quoteExceedsAcceptedCeiling, readLiveSlotHold,
 } from "./paymentSessionLocks";
 import { runResumePaymentSession } from "./paymentSessionResume";
-import { markReservationTerminal, recordHoldNonceRotation, reservationScopeKey } from "./reservationScope";
+import { recordHoldNonceRotation, reservationScopeKey } from "./reservationScope";
 
 const CLAIMED_CODES = ["payment_provider_already_claimed", "payment_quote_already_claimed", "provider_order_creation_in_progress"];
 const REPRICING_CODES = ["quote_changed", "quote_fingerprint_mismatch", "quote_fingerprint_required"];
@@ -67,9 +68,8 @@ export async function runNewPaymentStart(ctx) {
     await countCheckoutStartOnce(data, provider, () => trackCheckoutSessionStarted({ packageTitle: bookingData.packageTitle, price: data.quote?.netAmount, provider, moment }));
   }
   if (!paymentMountedRef.current) {
-    if ((booked && data?.cleanupPending !== true && data?.manualReviewRequired !== true) || isAffirmativeTerminalRelease(response.ok, data)) {
-      markReservationTerminal(startScope, responseStatus);
-    }
+    const final = booked || isAffirmativeTerminalRelease(response.ok, data);
+    if (!acceptPaymentReply({ token: data?.paymentAccessToken, data, late: true, final, scopeKey: startScope })) return { terminal: true, stale: true };
     if (booked) {
       await showConfirmation(provider === "free" ? "free" : "paid", data, operation, {
         provider, fingerprint: checkoutFingerprint, scopeKey: startScope, sessionHoldId: initialHoldId || fallbackHoldId,

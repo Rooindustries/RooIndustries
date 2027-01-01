@@ -1,4 +1,6 @@
 import { asBookingSummary } from "./bookingSummary";
+import { extractPaymentLockId } from "./checkoutSessionGuard";
+import { markReservationTerminal } from "./reservationScope";
 import { useHydrating } from "./useHydrating";
 import { useLocation } from "react-router-dom";
 import { writeBrowserStorage } from "./browserStorage";
@@ -33,10 +35,14 @@ export const useConfirmationReceipt = () => {
   return readConfirmationReceipt(location.state, !useHydrating());
 };
 
-const shownBookings = new Set();
-export const claimConfirmation = (bookingId, late) => {
-  if (late && (!bookingId || shownBookings.has(bookingId))) return false;
-  shownBookings.add(bookingId);
+const finalResults = new Map();
+export const acceptPaymentReply = ({ token, data, late, final = true, scopeKey = "" }) => {
+  const key = extractPaymentLockId(token) || String(data?.bookingId || "").trim();
+  if (late && finalResults.has(key) && finalResults.get(key) !== data) return false;
+  if (final) {
+    finalResults.set(key, data);
+    markReservationTerminal(scopeKey, data?.status);
+  }
   return true;
 };
 

@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatCheckoutAmount, normalizeCurrencyCode } from "../lib/checkoutCodes";
+import { acceptPaymentReply } from "../lib/confirmationReceipt";
 import { allocatePaymentSessionSeq, fetchPaymentJson, isAffirmativeTerminalRelease, releasePaymentSessionLock } from "../lib/paymentSessionLocks";
-import { markReservationTerminal, reservationScopeKey } from "../lib/reservationScope";
+import { reservationScopeKey } from "../lib/reservationScope";
 
 export default function ActiveUpgradeBlocker({
   alreadyTargetInfo,
@@ -59,7 +60,7 @@ export default function ActiveUpgradeBlocker({
       const isTerminal409 = isRelease && response.status === 409 && (status === "failed" || status === "refunded") && isAffirmativeTerminalRelease(true, data);
       const doneOk = isRelease ? data?.captured : response.ok;
       const completedBooking = Boolean(doneOk && (status === "booked" || status === "email_partial") && data?.cleanupPending !== true && data?.manualReviewRequired !== true);
-      if (affirmative || isTerminal409 || completedBooking) markReservationTerminal(blockScope, status);
+      if (!acceptPaymentReply({ token, data, late: !stillCurrent(), final: affirmative || isTerminal409 || completedBooking, scopeKey: blockScope })) return;
       if ((affirmative && (data?.cancelled === true || ["failed", "abandoned", "refunded"].includes(status))) || isTerminal409) {
         releasePaymentSessionLock({ token, scopeKey: blockScope, seq: actionSeq });
       }

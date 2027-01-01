@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate, useNavigationType, Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { claimConfirmation, clearBookingConfirmation, createBookingConfirmation } from "../lib/confirmationReceipt";
+import { clearBookingConfirmation, createBookingConfirmation } from "../lib/confirmationReceipt";
 import { useDialogFocus } from "../lib/useDialogFocus";
 import { useBookingDialogPending } from "../lib/bookingDialogHold";
 import { useHydrating } from "../lib/useHydrating";
@@ -1561,7 +1561,6 @@ export default function BookingForm() {
       if (current) returnToPayment();
       return;
     }
-    if (!claimConfirmation(bookingId, !current)) return;
     const bookingConfirmation = createBookingConfirmation(data);
     if (isStoredHold(myHold)) clearHoldState(true);
     const backgroundLocation = location.state?.backgroundLocation || null;
@@ -1644,6 +1643,7 @@ export default function BookingForm() {
         },
         updateCheckout: updateStoredCheckoutHold,
         broadcast: broadcastHold,
+        isOpen: () => mountedRef.current,
         onCaptured: showCapturedPaymentResult,
         onExpired: (m) => {
           clearHoldState(true);
