@@ -70,22 +70,13 @@ export const getSessionAvailability = (availability, nowValue = Date.now()) => {
 
   const leadMs = start.getTime() - now;
   const isOnline = leadMs <= HOUR_MS;
-  if (isOnline) {
-    return {
-      startTimeUTC: start.toISOString(),
-      leadMs,
-      isOnline,
-      label: "Engineer Online",
-    };
-  }
-
   const hours = Math.ceil(leadMs / HOUR_MS);
-  const label =
-    hours < 24
+  const days = Math.ceil(hours / 24);
+  const label = isOnline
+    ? "Engineer Online"
+    : hours < 24
       ? `Available in ${hours} hours`
-      : `Available in ${Math.ceil(hours / 24)} ${
-          Math.ceil(hours / 24) === 1 ? "day" : "days"
-        }`;
+      : `Available in ${days} ${days === 1 ? "day" : "days"}`;
 
   return {
     startTimeUTC: start.toISOString(),

@@ -186,7 +186,7 @@ const IntercomRuntime = ({ disabledRoutes, disabled }) => {
     return () => { active = false; };
   }, [isDisabled]);
 
-  return Messenger ? <Messenger disabledRoutes={disabledRoutes} disabled={isDisabled} /> : null;
+  return Messenger ? <Messenger disabled={isDisabled} /> : null;
 };
 
 const RouteFallback = () => {

@@ -1,4 +1,4 @@
-const { waitForRouteCommitted } = require("./fixtures/react-hydration.cjs");
+const { waitForHydrated, waitForRouteCommitted } = require("./fixtures/react-hydration.cjs");
 const { test, expect } = require("@playwright/test");
 
 test.use({ javaScriptEnabled: true });
@@ -215,6 +215,37 @@ test.describe("Route smoke", () => {
     expect((await page.locator(".tourney-page").evaluate(node => getComputedStyle(node).getPropertyValue("--tourney-accent").trim())).toLowerCase()).toBe("#22d3ee");
     await page.reload(); await expect(toggle).toHaveAttribute("aria-checked", "false"); await expect(page.locator("html")).toHaveAttribute("data-theme", "default");
   });
+  for (const route of ["/tourney", "/reviews"]) {
+    test(`theme switch on ${route} toggles the theme the page shows`, async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.addInitScript(() => localStorage.setItem("roo-theme", "default"));
+      await page.goto(route);
+      const toggle = page.getByRole("switch");
+      await expect(toggle).toHaveAttribute("aria-checked", "false");
+      await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+      await toggle.click();
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "default");
+      expect(await page.evaluate(() => localStorage.getItem("roo-theme"))).toBe("default");
+    });
+    test(`theme on ${route} survives a storage event when storage cannot be read`, async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.addInitScript(() => {
+        const getItem = Storage.prototype.getItem;
+        Storage.prototype.getItem = function (key) {
+          if (key === "roo-theme") throw new DOMException("Blocked", "SecurityError");
+          return getItem.call(this, key);
+        };
+      });
+      await page.goto(route);
+      await waitForHydrated(page, "[role=switch]");
+      const toggle = page.getByRole("switch");
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-checked", "false");
+      await page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "roo-theme" })));
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "default");
+      await expect(toggle).toHaveAttribute("aria-checked", "false");
+    });
+  }
 });
 
 test("desktop nav marks the current page inside its menus", async ({ page }) => {

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import BookingEmailDispatchEffect from "./BookingEmailDispatchEffect";
 import { readBookingConfirmationSummary, useConfirmationReceipt } from "../lib/confirmationReceipt";
 import { formatBookingAppointment } from "../lib/bookingSummary";
+import GlowLines from "./GlowLines";
 
 export default function BookingConfirmation({ free = false }) {
   const receipt = useConfirmationReceipt();
@@ -65,10 +66,7 @@ export default function BookingConfirmation({ free = false }) {
         {(receipt ? [{ to: "/", label: "Back to Home" }, { to: "/contact", label: "Contact us" }] : [{ to: "/booking", label: "Book a session" }, { to: "/contact", label: "Contact us" }]).map(({ to, label }) => (
           <Link key={to} to={to} className="glow-button inline-flex h-full min-w-0 items-center justify-center gap-2 py-3 px-6 rounded-lg font-semibold transition-all">
             {label}
-            <span className="glow-line glow-line-top" />
-            <span className="glow-line glow-line-right" />
-            <span className="glow-line glow-line-bottom" />
-            <span className="glow-line glow-line-left" />
+            <GlowLines />
           </Link>
         ))}
       </div>

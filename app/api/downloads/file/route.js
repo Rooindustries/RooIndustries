@@ -138,18 +138,8 @@ export async function GET(request) {
 
   const backend = getDownloadStorageBackend(download);
   const sign = signers.get(backend);
-  if (wantsTurbo && backend === DOWNLOAD_STORAGE_BLOB) {
-    return jsonResponse(
-      {
-        ok: false,
-        fallback: true,
-        error: "Multi-stream download is unavailable for this storage backend.",
-      },
-      409,
-      { Vary: "X-Roo-Download-Mode" },
-    );
-  }
-  if (sign && canRedirectToSignedBlobDownload(download)) {
+  const turboFromBlob = wantsTurbo && backend === DOWNLOAD_STORAGE_BLOB;
+  if (sign && !turboFromBlob && canRedirectToSignedBlobDownload(download)) {
     try {
       const signedUrl = await sign(download);
       if (wantsTurbo) {

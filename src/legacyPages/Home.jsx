@@ -11,6 +11,7 @@ import ReferralBox from "../components/ReferralBox";
 import SupportedGames from "../components/SupportedGames";
 import { isHomeSectionHash, normalizeSectionHash, readPendingSectionTarget } from "../lib/sectionNavigation";
 import useHomeSectionLinkHandler from "../lib/useHomeSectionLinkHandler";
+import GlowLines from "../components/GlowLines";
 
 const DEFERRED_HEIGHTS = {
   packages: "[--deferred-height:2800px] xl:[--deferred-height:1370px]",
@@ -84,10 +85,7 @@ export default function Home({ initialData = null, heroHeadingTag = "h1" }) {
           className="glow-button book-optimization-button relative inline-flex items-center justify-center gap-2 rounded-md px-4 sm:px-6 py-2.5 sm:py-3.5 text-sm sm:text-base font-semibold text-white ring-2 ring-line-accent hover:text-white active:translate-y-px transition-all duration-300"
         >
           Tune My PC
-          <span className="glow-line glow-line-top" />
-          <span className="glow-line glow-line-right" />
-          <span className="glow-line glow-line-bottom" />
-          <span className="glow-line glow-line-left" />
+          <GlowLines />
         </Link>
       </div>
       <DeferredSection heightClass={DEFERRED_HEIGHTS.supportedGames} contentStyle={contentStyle}>

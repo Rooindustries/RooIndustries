@@ -1,33 +1,9 @@
-import { asConfirmationReceipt, clearBookingConfirmation } from "../lib/confirmationReceipt";
+import { asConfirmationReceipt, clearBookingConfirmation, readStoredReceipt, storeReceipt } from "../lib/confirmationReceipt";
 import React, { useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { requestDeadline } from "../lib/clientRequest";
 
-const BOOKING_CONFIRMATION_STORAGE_KEY = "booking_confirmation_state";
 const TERMINAL_FAILURE_STATUSES = new Set([400, 401, 403, 404]);
-
-const readStoredBookingConfirmation = () => {
-  try {
-    const raw = sessionStorage.getItem(BOOKING_CONFIRMATION_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed?.bookingId && parsed?.emailDispatchToken) {
-      return asConfirmationReceipt(parsed);
-    }
-  } catch {}
-
-  return null;
-};
-
-const writeStoredBookingConfirmation = (confirmation) => {
-  try {
-    if (confirmation) {
-      sessionStorage.setItem(BOOKING_CONFIRMATION_STORAGE_KEY, JSON.stringify(confirmation));
-    } else {
-      sessionStorage.removeItem(BOOKING_CONFIRMATION_STORAGE_KEY);
-    }
-  } catch {}
-};
 
 export default function BookingEmailDispatchEffect() {
   const location = useLocation();
@@ -37,7 +13,7 @@ export default function BookingEmailDispatchEffect() {
     typeof window !== "undefined" ? window.history?.state?.usr : null;
   const navState = location.state || historyUsrState || {};
   const bookingConfirmation =
-    asConfirmationReceipt(navState.bookingConfirmation) || readStoredBookingConfirmation();
+    asConfirmationReceipt(navState.bookingConfirmation) || readStoredReceipt();
   const bookingId = String(bookingConfirmation?.bookingId || "").trim();
   const emailDispatchToken = String(
     bookingConfirmation?.emailDispatchToken || ""
@@ -83,7 +59,7 @@ export default function BookingEmailDispatchEffect() {
           } else {
             const receipt = { ...bookingConfirmation, bookingId };
             delete receipt.emailDispatchToken;
-            writeStoredBookingConfirmation(receipt);
+            storeReceipt(receipt);
             nextState.bookingConfirmation = receipt;
           }
           navigate({ pathname: location.pathname, search: location.search, hash: location.hash },
