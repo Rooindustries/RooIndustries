@@ -1,4 +1,5 @@
 import { logSafeError } from "../../safeErrorLog.js";
+import { isPayloadBudgetError } from "../../supabase/documentClient.js";
 import { inspectDodoCheckout, settledDodoPaymentState } from "./dodoProvider.js";
 import {
   buildCaptureLineageUpdates,
@@ -286,19 +287,19 @@ export const resumeParkedDodoCaptureChecks = async ({ client, patchRecord, ownsR
   const parked = await client.fetch(
     `*[_type == $type && provider == $provider && status == $status && providerRecoveryTerminal == $terminal && providerRecoveryTerminalReason in $reasons && reconciliationRecoveryTerminal in $open && recoveryOwnerReviewRequired in $open][0...50]`,
     { type: PAYMENT_RECORD_TYPE, provider: "dodo", status: PAYMENT_STATUS_NEEDS_RECOVERY, terminal: true, reasons: CAPTURE_ONLY_CHECK_REASONS, open: [false, null] },
-    { onOversized }
+    { perRecord: true }
   );
-  for (const record of Array.isArray(parked) ? parked : []) {
-    if (hasExplicitOwnerReview(record) || !ownsRecord(record)) continue;
+  const resume = async (record) => {
+    if (hasExplicitOwnerReview(record) || !ownsRecord(record)) return;
     const inspection = await inspectDodoCheckout({ record });
     if (inspection.retryable === false && inspection.state !== "disabled") {
       await escalateDodoMismatchToOwnerReview({
         client, record, reason: inspection.reason,
         providerPaymentState: inspection.providerPaymentState || "", patchRecord,
       });
-      continue;
+      return;
     }
-    if (inspection.noPaymentId !== true && !(inspection.coreValidated === true && inspection.recognizedStatus === true)) continue;
+    if (inspection.noPaymentId !== true && !(inspection.coreValidated === true && inspection.recognizedStatus === true)) return;
     try {
       await patchRecord({
         client, record,
@@ -310,6 +311,14 @@ export const resumeParkedDodoCaptureChecks = async ({ client, patchRecord, ownsR
       });
     } catch (error) {
       if (!isConflict(error)) throw error;
+    }
+  };
+  for (const record of Array.isArray(parked) ? parked : []) {
+    try {
+      await resume(record);
+    } catch (error) {
+      if (!isPayloadBudgetError(error)) throw error;
+      onOversized(error);
     }
   }
 };

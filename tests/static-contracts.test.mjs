@@ -136,9 +136,11 @@ test("serializeJsonLd escapes hostile script-closing and line-separator payloads
   assert.deepEqual(JSON.parse(serialized), payload);
 });
 
-test("recovery reports an oversized or missing record and still handles the rest", async (t) => {
+test("recovery isolates a record over the size limit and still handles the rest", async (t) => {
   Object.assign(process.env, {
     SUPABASE_URL: "http://127.0.0.1:9", SUPABASE_SERVICE_ROLE_KEY: "fixture", CRON_SECRET: "fixture-cron",
+    DODO_PAYMENTS_ENVIRONMENT: "test_mode", DODO_PAYMENTS_API_KEY: "fixture", DODO_PAYMENTS_PRODUCT_ID: "pdt_fixture",
+    DODO_PAYMENTS_WEBHOOK_KEY: "whsec_Zml4dHVyZS1vbmx5", DODO_PAYMENTS_RETURN_URL: "http://127.0.0.1:9/return", FROM_EMAIL: "",
   });
   const hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
@@ -149,45 +151,74 @@ test("recovery reports an oversized or missing record and still handles the rest
     },
   });
   t.after(() => hooks.deregister());
+  t.mock.method(globalThis, "fetch", async (url) =>
+    Response.json({ id: String(url?.url || url).split("/").pop(), payment_id: null }));
   const errors = t.mock.method(console, "error", () => {});
   const { createCommerceStore } = await import("../src/server/commerce/store.js");
   const { SupabaseDocumentClient } = await import("../src/server/supabase/documentClient.js");
   const { reconcilePaymentSessions } = await import("../src/server/api/payment/flow.js");
   const { reconcileBookingEmailDispatches } = await import("../src/server/api/ref/bookingEmails.js");
-  const ids = (type, count) => Array.from({ length: count }, (_, index) => `${type}.${index}`);
-  const payments = ids("paymentRecord", 50).map((_id, index) => ({
-    _id, _type: "paymentRecord", _rev: "1", provider: "paypal", status: "email_partial",
-    bookingId: "booking.0", emailDispatch: { suppressed: true }, pad: "x".repeat(index ? 6000 : 260_000),
-  }));
-  const bookings = ids("booking", 99).map((_id, index) => ({
-    _id, _type: "booking", _rev: "1", status: "cancelled",
-    emailDispatchLastError: "booking_inactive", pad: "x".repeat(index === 1 ? 260_000 : 3000),
-  }));
-  bookings.push({ _id: "booking.due", _type: "booking", status: "cancelled", emailDispatchStatus: "retry" });
+
+  const store = new Map();
+  const add = (_id, fields, bytes = 0) => {
+    const doc = { _id, _rev: "1", ...fields, pad: "" };
+    doc.pad = "x".repeat(Math.max(0, bytes - Buffer.byteLength(JSON.stringify(doc))));
+    store.set(_id, doc);
+  };
+  const parked = {
+    _type: "paymentRecord", provider: "dodo", status: "needs_recovery", providerRecoveryTerminal: true,
+    providerRecoveryTerminalReason: "dodo_amount_mismatch", reconciliationRecoveryTerminal: false, recoveryOwnerReviewRequired: false,
+  };
+  const payment = { _type: "paymentRecord", provider: "paypal", status: "email_partial", bookingId: "booking.inactive.0", emailDispatch: { suppressed: true } };
+  add("parked.over", { ...parked, providerOrderId: "cks_over" }, 255_999);
+  add("parked.ok", { ...parked, providerOrderId: "cks_ok" });
+  for (const bytes of [255_998, 255_999, 256_000]) add(`payment.${bytes}`, payment, bytes);
+  add("payment.ok", payment);
+  const inactive = { _type: "booking", status: "cancelled", emailDispatchLastError: "booking_inactive" };
+  for (let index = 0; index < 95; index += 1) add(`booking.inactive.${index}`, inactive, index === 1 ? 260_000 : 3000);
+  const due = { _type: "booking", status: "captured", emailDispatchStatus: "retry" };
+  add("booking.over", due, 255_999);
+  add("booking.grows", due, 255_998);
+  add("booking.ok", due);
+  add("booking.extra", due);
+  const ledgerIds = [...store.keys()].filter((id) => id.startsWith("booking.") && id !== "booking.extra");
+  ledgerIds.splice(95, 0, "booking.missing.1", "booking.missing.2");
+
   const cleared = [];
   const rpc = async (name, args) => {
+    const docs = [...store.values()];
     const data = {
       roo_start_reconcile_cleanup_run: () => ({ run_id: "run" }),
-      roo_fetch_recovery_payment_documents: () => payments,
+      roo_fetch_recovery_payment_documents: () => docs.filter((doc) => doc.status === "email_partial"),
       roo_clear_reconcile_cleanup_block: () => (cleared.push(args.p_payment_record_id), { ok: true }),
-      roo_list_email_dispatch_recovery_bookings: () => ids("booking", 100),
-      roo_fetch_shadow_documents_targeted: () => [...payments, ...bookings].filter((doc) =>
+      roo_list_email_dispatch_recovery_bookings: () => ledgerIds,
+      roo_claim_booking_email_dispatch: () => ({ claimed: true }),
+      roo_fetch_shadow_documents_targeted: () => docs.filter((doc) =>
         (!args.p_document_types || args.p_document_types.includes(doc._type)) &&
         (!args.p_ids || args.p_ids.includes(doc._id)) &&
         args.p_filters.every(({ path: key, value }) => [value].flat().includes(doc[key]))),
+      roo_apply_commerce_document_mutations: () => ({
+        results: args.p_mutations.map(({ document }) => (store.set(document._id, document), document)),
+      }),
     }[name]?.();
     return { data: data ?? [], error: null };
   };
   const client = createCommerceStore({ client: new SupabaseDocumentClient({ commerceOnly: true, shadowClient: { rpc } }) });
+  const reported = (label) => errors.mock.calls.map(({ arguments: args }) => args)
+    .filter(([message]) => message.startsWith(label)).map(([, error]) => error.documentId);
 
-  const { httpStatus, body } = await reconcilePaymentSessions({
-    client, req: { headers: { authorization: "Bearer fixture-cron" } },
-  });
-  assert.deepEqual(cleared, ids("paymentRecord", 50).slice(1).sort());
-  assert.deepEqual([httpStatus, body.summary.failed, body.summary.reconcileRunCompleted], [503, 1, false]);
+  const { httpStatus, body } = await reconcilePaymentSessions({ client, req: { headers: { authorization: "Bearer fixture-cron" } } });
+  assert.deepEqual(reported("Parked Dodo payment is too large"), ["parked.over"]);
+  assert.equal(store.get("parked.ok").providerRecoveryTerminal, false);
+  assert.deepEqual(cleared, ["payment.255998", "payment.ok"]);
+  assert.deepEqual(reported("Payment record reconciliation failed"), ["payment.255999", "payment.256000"]);
+  assert.deepEqual([httpStatus, body.summary.failed, body.summary.reconcileRunCompleted], [503, 3, false]);
 
   const emails = await reconcileBookingEmailDispatches({ client });
-  assert.deepEqual(emails, { scanned: 1, sent: 0, pending: 3 });
-  const reported = errors.mock.calls.map(({ arguments: [, error] }) => error?.documentId).filter(Boolean);
-  assert.deepEqual(reported, ["paymentRecord.0", "booking.1", "booking.99"]);
+  assert.deepEqual(reported("Booking email recovery could not read"),
+    ["booking.missing.1", "booking.missing.2", "booking.over", "booking.grows"]);
+  assert.deepEqual(emails, { scanned: 1, sent: 0, pending: 5 });
+  assert.equal(store.get("booking.ok").emailDispatchStatus, "delivery_disabled");
+  assert.deepEqual(reported("Additional booking email recovery read failed"), [undefined]);
+  assert.equal(store.get("booking.extra").emailDispatchStatus, "retry");
 });

@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { Resend } from "resend";
 import envValue from "../../supabase/envValue.cjs";
 import { createDataClient as createClient } from "../../data/documentClient.js";
+import { isPayloadBudgetError } from "../../supabase/documentClient.js";
 import { getSafeErrorCode, logSafeError } from "../../safeErrorLog.js";
 import { formatAppointmentTime } from "../../email/appointmentTime.js";
 import { isIdempotencyPayloadConflict } from "../../email/resendOutcome.js";
@@ -664,12 +665,12 @@ export const reconcileBookingEmailDispatches = async ({
     logSafeError("Booking email recovery could not read a booking", error);
   };
   const readLedgerBookings = async () => {
-    const readable = [];
-    for await (const outcome of client.documentBatches({ documentType: "booking", ids: ledgerBookingIds })) {
-      if (outcome.status === "document") readable.push(outcome.document);
-      else onUnreadable(outcome.error);
+    const found = [];
+    for await (const { document, error } of client.documentBatches({ documentType: "booking", ids: ledgerBookingIds })) {
+      if (document) found.push(document);
+      else onUnreadable(error);
     }
-    return readable;
+    return found;
   };
   const bookings = Array.isArray(ledgerBookingIds)
     ? await readLedgerBookings()
@@ -679,8 +680,7 @@ export const reconcileBookingEmailDispatches = async ({
           && (!defined(emailDispatchNextAttemptAt) || emailDispatchNextAttemptAt == "" || emailDispatchNextAttemptAt <= $now)
           && (!defined(emailDispatchClientSentAt) || !defined(emailDispatchOwnerSentAt))
         ] | order(emailDispatchNextAttemptAt asc, _updatedAt asc)[0...20]{...}`,
-        { now },
-        { onOversized: onUnreadable }
+        { now }
       );
   const byId = new Map((Array.isArray(bookings) ? bookings : []).map((b) => [b?._id, b]));
   const ordered = Array.isArray(ledgerBookingIds)
@@ -697,20 +697,31 @@ export const reconcileBookingEmailDispatches = async ({
   if (ledgerBookingIds?.length === 100 && eligible.length < Math.min(20, Number(limit) || 20)) {
     const additional = await client.fetch(
       `*[_type == "booking"
-        && emailDispatchStatus in $statuses
-      ] | order(emailDispatchNextAttemptAt asc, _updatedAt asc)[0...1000]`,
-      { statuses: ["partial", "failed", "retry"] },
-      { onOversized: (error) => { if (!ledgerBookingIds.includes(error.id)) onUnreadable(error); } }
-    );
+        && emailDispatchStatus in ["partial", "failed", "retry"]
+        && emailDispatchLastError != "booking_inactive"
+        && (!defined(emailDispatchNextAttemptAt) || emailDispatchNextAttemptAt == "" || emailDispatchNextAttemptAt <= $now)
+        && (!defined(emailDispatchClientSentAt) || !defined(emailDispatchOwnerSentAt))
+      ] | order(emailDispatchNextAttemptAt asc, _updatedAt asc)[0...20]{...}`,
+      { now }
+    ).catch((error) => {
+      if (!isPayloadBudgetError(error)) throw error;
+      logSafeError("Additional booking email recovery read failed", error);
+    });
     for (const booking of additional || []) {
-      if (!byId.has(booking._id) && booking.emailDispatchLastError !== "booking_inactive" &&
-          (!booking.emailDispatchNextAttemptAt || booking.emailDispatchNextAttemptAt <= now) &&
-          (!booking.emailDispatchClientSentAt || !booking.emailDispatchOwnerSentAt)) eligible.push(booking);
+      if (!ledgerBookingIds.includes(booking._id)) eligible.push(booking);
     }
   }
-  for (const booking of eligible.slice(0, Math.max(1, Math.min(20, Number(limit) || 20)))) {
+  for (const booking of eligible) {
+    if (summary.scanned >= Math.max(1, Math.min(20, Number(limit) || 20))) break;
+    let result;
+    try {
+      result = await sendBookingEmailsForBooking({ bookingId: booking._id, booking, client });
+    } catch (error) {
+      if (!isPayloadBudgetError(error)) throw error;
+      onUnreadable(error);
+      continue;
+    }
     summary.scanned += 1;
-    const result = await sendBookingEmailsForBooking({ bookingId: booking._id, booking, client });
     if (result?.body?.emailDispatch?.allSent === true) summary.sent += 1;
     else summary.pending += 1;
   }

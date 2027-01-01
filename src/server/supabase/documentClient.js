@@ -20,6 +20,13 @@ const readPath = (object, path) => splitPath(path).reduce((v, p) => (v == null ?
 const uniqueStrings = (values = []) => [...new Set(values.map((v) => String(v || "").trim()).filter(Boolean))];
 const statusErr = (message, status, code) => Object.assign(new Error(message), { ...(code ? { code } : {}), status, statusCode: status });
 const payloadBudgetError = () => statusErr("Commerce query exceeded its database payload budget.", 503, "COMMERCE_PAYLOAD_BUDGET_EXCEEDED");
+export const isPayloadBudgetError = (error) => error?.code === "COMMERCE_PAYLOAD_BUDGET_EXCEEDED";
+export const assertPayloadBudget = (documents) => {
+  const bytes = Buffer.byteLength(JSON.stringify(documents), "utf8");
+  if (bytes <= MAX_COMMERCE_PAYLOAD_BYTES) return;
+  const [{ _id: id, _type: documentType }] = documents;
+  throw Object.assign(payloadBudgetError(), documents.length === 1 ? { id, documentType, bytes } : { bytes });
+};
 const revisionConflict = () => statusErr("Document revision conflict.", 409, WRITE_CONFLICT_CODE);
 
 const inferLiteralTypes = (query) => {
@@ -288,7 +295,7 @@ export class SupabaseDocumentClient {
           yield* readBatch(batch.slice(middle), client);
         } else {
           const id = batch[0];
-          yield { id, status: "oversized", bytes, error: Object.assign(payloadBudgetError(), { id, documentType, bytes }) };
+          yield { id, status: "oversized", document: documents[0], bytes, error: Object.assign(payloadBudgetError(), { id, documentType, bytes }) };
         }
         return;
       }
@@ -309,20 +316,6 @@ export class SupabaseDocumentClient {
       yield* readBatch(batch, this);
       offset += batch.length;
     }
-  }
-
-  withinBudget(documents, onOversized) {
-    if (!this.commerceOnly) return documents;
-    if (onOversized) {
-      return documents.filter((doc) => {
-        const bytes = Buffer.byteLength(JSON.stringify(doc), "utf8");
-        if (bytes <= MAX_COMMERCE_PAYLOAD_BYTES) return true;
-        onOversized(Object.assign(payloadBudgetError(), { id: doc._id, documentType: doc._type, bytes }));
-        return false;
-      });
-    }
-    if (Buffer.byteLength(JSON.stringify(documents), "utf8") > MAX_COMMERCE_PAYLOAD_BYTES) throw payloadBudgetError();
-    return documents;
   }
 
   async dataset(scope = {}) {
@@ -350,7 +343,8 @@ export class SupabaseDocumentClient {
       });
       documents = [...new Map([...documents, ...pinned].map((doc) => [doc._id, doc])).values()];
     }
-    return this.withinBudget(documents, scope.onOversized);
+    if (this.commerceOnly && !scope.perRecord) assertPayloadBudget(documents);
+    return documents;
   }
 
   async fetchUpgradeLinkDataset(slug, selector, params) {
@@ -384,7 +378,7 @@ export class SupabaseDocumentClient {
     return [selected, ...targets];
   }
 
-  async fetch(query, params = {}, { onOversized } = {}) {
+  async fetch(query, params = {}, { perRecord = false } = {}) {
     const source = String(query || "");
     const tree = parse(source);
     const scope = inferShadowScope({ query, params, configuredTypes: this.documentTypes, tree });
@@ -399,7 +393,7 @@ export class SupabaseDocumentClient {
     const bookingSettingsQuery = source.match(
       /^\s*\*\[\s*_id\s*==\s*\$([A-Za-z_][A-Za-z0-9_]*)\s*&&\s*_type\s*==\s*["']bookingSettings["']\s*\]\s*\[\s*0\s*\]\s*\{/
     );
-    const documents = bookingSettingsQuery
+    const dataset = bookingSettingsQuery
       ? await this.fetchBookingSettingsDataset(params[bookingSettingsQuery[1]], tree.base, params)
       : upgradeLinkQuery
       ? await this.fetchUpgradeLinkDataset(params[upgradeLinkQuery[1]], tree.base, params)
@@ -410,8 +404,8 @@ export class SupabaseDocumentClient {
           abandonedStatus: params.abandonedStatus, dodoEnabled: params.dodoEnabled,
           now: params.now, limit: 50, runId: params.runId || null,
         })
-      : await this.dataset({ ...scope, onOversized });
-    const dataset = this.withinBudget(documents, onOversized);
+      : await this.dataset({ ...scope, perRecord });
+    if (this.commerceOnly && !perRecord) assertPayloadBudget(dataset);
     return (await evaluate(tree, { dataset, params: params || {} })).get();
   }
 
