@@ -282,3 +282,78 @@ test("only a clean merchant review reply can keep a payment readable", async () 
   assert.equal(canReadReviewedPayment({ merchantReviewReadUntil: new Date(Date.now() - 1).toISOString() }), false);
   assert.equal(canReadReviewedPayment({ merchantReviewReadUntil: new Date(Date.now() + 60_000).toISOString() }), true);
 });
+
+test("only a buyer starting a Razorpay or PayPal checkout is held to 14 seconds in total", async (t) => {
+  const env = {
+    VERCEL_ENV: "development", PAYPAL_ENV: "sandbox", PAYPAL_CURRENCY: "USD", RAZORPAY_CURRENCY: "USD",
+    PAYPAL_CLIENT_ID: "fixture", PAYPAL_CLIENT_SECRET: "fixture", RAZORPAY_KEY_ID: "rzp_test_fixture", RAZORPAY_KEY_SECRET: "fixture",
+  };
+  const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) value === undefined ? delete process.env[key] : process.env[key] = value;
+  });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
+    return controller.signal;
+  });
+  let replies;
+  t.mock.method(globalThis, "fetch", async (url, { signal }) => {
+    signal.throwIfAborted();
+    const [delay, body] = replies.shift() || [];
+    if (!body) return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+    return new Response(new ReadableStream({
+      start(stream) {
+        signal.addEventListener("abort", () => stream.error(signal.reason));
+        setTimeout(() => {
+          if (signal.aborted) return;
+          stream.enqueue(new TextEncoder().encode(JSON.stringify(body)));
+          stream.close();
+        }, delay);
+      },
+    }));
+  });
+  const clients = await import("../src/server/api/payment/providerClients.js");
+  const flow = await fs.readFile(new URL("../src/server/api/payment/flow.js", import.meta.url), "utf8");
+  assert.deepEqual(flow.match(/(?<!const )createProviderOrderForRecord\b.*?\)/g), [
+    "createProviderOrderForRecord(record, { allowProviderCreate: true })", "createProviderOrderForRecord(record)",
+  ]);
+  const [source] = flow.match(/const createProviderOrderForRecord = [\s\S]*?\n};\n/);
+  const dodoCalls = [];
+  const scope = {
+    ...clients, createDodoCheckout: (input) => dodoCalls.push(input), resolvePaymentProviders: () => ({}), defaultProviderCurrency: () => "USD",
+    resolvePaymentCurrency: () => "USD", sanitizeBookingPayload: (payload) => payload, normalizeObject: (value) => value,
+    lower: (value) => String(value).toLowerCase(), trim: (value) => String(value || "").trim(), createFlowError: (message) => new Error(message),
+  };
+  const createOrder = new Function(...Object.keys(scope), `${source}return createProviderOrderForRecord;`)(...Object.values(scope));
+  const record = (provider) => ({ provider, _id: "record", bookingPayload: {}, pricingSnapshot: { netAmount: 10 }, providerIdempotencyKey: "receipt" });
+  const start = (provider) => createOrder(record(provider), { allowProviderCreate: true });
+  const recover = (provider) => createOrder(record(provider));
+  const amount = { currency_code: "USD", value: "10.00" };
+  const token = { access_token: "token" };
+  const created = { id: "created", purchase_units: [{ amount }] };
+  const paid = { id: "paid", status: "COMPLETED", purchase_units: [{ payments: { captures: [{ id: "capture", status: "COMPLETED", amount }] } }] };
+  const run = async (call, answers) => {
+    replies = answers;
+    let result;
+    let elapsed = 0;
+    call().then((value) => { result = value.orderId || value.ok; }, () => { result = "failed"; });
+    for (; result === undefined && elapsed <= 30000; elapsed += 100) {
+      await new Promise(setImmediate);
+      if (result === undefined) t.mock.timers.tick(100);
+    }
+    return [result, elapsed - 100];
+  };
+  assert.deepEqual(await run(() => start("razorpay"), []), ["failed", 14000]);
+  assert.deepEqual(await run(() => start("paypal"), [[6000, token], [6000, { id: "no-units" }]]), ["failed", 14000]);
+  assert.deepEqual(await run(() => start("paypal"), [[7200, token], [7200, created]]), ["failed", 14000]);
+  assert.deepEqual(await run(() => start("paypal"), [[6000, token], [6000, created]]), ["created", 12000]);
+  assert.deepEqual(await run(() => recover("paypal"), [[7200, token], [7200, created]]), ["created", 14400]);
+  const verify = () => clients.verifyPayPalOrder({ orderId: "paid", expectedAmount: 10 });
+  assert.deepEqual(await run(verify, [[7200, token], [7200, paid]]), [true, 14400]);
+  await start("dodo");
+  await recover("dodo");
+  assert.deepEqual(dodoCalls, [false, true].map((lookupOnly) => ({ record: record("dodo"), lookupOnly })));
+});

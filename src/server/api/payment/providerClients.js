@@ -17,7 +17,9 @@ const PAYPAL_ORIGINS = [
 const trim = (value) => String(value || "").trim();
 const upper = (value) => trim(value).toUpperCase();
 const lower = (value) => trim(value).toLowerCase();
-const timedFetch = (url, options = {}) => fetch(url, { signal: AbortSignal.timeout(8000), ...options });
+const timedFetch = (url, options = {}) => fetch(url, {
+  ...options, signal: AbortSignal.any([AbortSignal.timeout(8000), options.signal].filter(Boolean)),
+});
 const createError = (message, status, code) => Object.assign(new Error(message), { status, code });
 
 const verifyHmacSha256Hex = ({ payload, signature, secret }) => {
@@ -95,14 +97,14 @@ const normalizeRazorpayOrder = ({ order = {}, credentials, receipt }) => ({
 });
 
 export const inspectRazorpayOrderByReceipt = async ({
-  receipt, amount, currency = getRazorpayCurrency(), credentials = resolveRazorpayCredentials(),
+  receipt, amount, currency = getRazorpayCurrency(), credentials = resolveRazorpayCredentials(), signal,
 }) => {
   if (!credentials.enabled || !receipt) {
     return { state: "unavailable", reason: !receipt ? "razorpay_receipt_missing" : "razorpay_credentials_missing" };
   }
   let response;
   try {
-    response = await razorpayFetch(`/v1/orders?receipt=${encodeURIComponent(receipt)}&count=10`, credentials);
+    response = await razorpayFetch(`/v1/orders?receipt=${encodeURIComponent(receipt)}&count=10`, credentials, { signal });
   } catch {
     return { state: "unavailable", reason: "razorpay_receipt_lookup_exception" };
   }
@@ -124,7 +126,7 @@ export const verifyRazorpaySignature = ({ orderId, paymentId, signature, secret 
   verifyHmacSha256Hex({ payload: `${orderId}|${paymentId}`, signature, secret });
 
 export const createRazorpayOrder = async ({
-  amount, currency = getRazorpayCurrency(), notes = {}, receipt = `booking_${Date.now()}`, lookupOnly = false,
+  amount, currency = getRazorpayCurrency(), notes = {}, receipt = `booking_${Date.now()}`, lookupOnly = false, signal,
 }) => {
   const expectedCurrency = upper(currency);
   assertRazorpayAmountIncrement(amount, expectedCurrency);
@@ -140,7 +142,7 @@ export const createRazorpayOrder = async ({
   }
 
   const stableReceipt = trim(receipt);
-  const lookupOrder = () => inspectRazorpayOrderByReceipt({ receipt: stableReceipt, amount, currency, credentials });
+  const lookupOrder = () => inspectRazorpayOrderByReceipt({ receipt: stableReceipt, amount, currency, credentials, signal });
   const lookup = await lookupOrder();
   if (lookup.state === "found" && lookup.order?.orderId) return lookup.order;
   if (lookupOnly) {
@@ -157,6 +159,7 @@ export const createRazorpayOrder = async ({
   try {
     upstream = await razorpayFetch("/v1/orders", credentials, {
       method: "POST",
+      signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ amount: toSubunits(amount, currency), currency, receipt: stableReceipt, notes }),
     });
@@ -327,7 +330,7 @@ export const getRazorpayWebhookSignatureFailure = ({ rawBody, signature, secret 
 
 export const verifyRazorpayWebhookSignature = (input) => !getRazorpayWebhookSignatureFailure(input);
 
-export const getPayPalToken = async () => {
+export const getPayPalToken = async (signal) => {
   const runtimePolicy = resolvePaymentRuntimePolicy();
   const { clientId, clientSecret } = getPayPalCredentials();
   if (!allowProviderModeInRuntime(resolvePayPalMode(runtimePolicy), runtimePolicy)) {
@@ -338,6 +341,7 @@ export const getPayPalToken = async () => {
   try {
     const response = await timedFetch(`${getPayPalBaseUrl(runtimePolicy)}/v1/oauth2/token`, {
       method: "POST",
+      signal,
       headers: { Authorization: `Basic ${basic}`, "Content-Type": "application/x-www-form-urlencoded" },
       body: "grant_type=client_credentials",
     });
@@ -361,16 +365,17 @@ const paypalFetch = (path, token, options = {}) =>
   });
 
 export const createPayPalOrder = async ({
-  amount, currency = getPayPalCurrency(), description = "", customId = "", requestId = "",
+  amount, currency = getPayPalCurrency(), description = "", customId = "", requestId = "", signal,
 }) => {
   const expectedCurrency = upper(currency);
   const expectedAmount = toSubunits(amount, expectedCurrency);
-  const tokenResult = await getPayPalToken();
+  const tokenResult = await getPayPalToken(signal);
   if (!tokenResult.ok) {
     throw createError(tokenResult.reason || "PayPal token unavailable", 500, tokenResult.reason || "paypal_token_unavailable");
   }
   const response = await paypalFetch("/v2/checkout/orders", tokenResult.token, {
     method: "POST",
+    signal,
     headers: {
       "Content-Type": "application/json",
       Prefer: "return=representation",
@@ -392,7 +397,7 @@ export const createPayPalOrder = async ({
 
   let units = Array.isArray(data.purchase_units) && data.purchase_units.length > 0 ? data.purchase_units : null;
   if (!units) {
-    const lookup = await paypalFetch(`/v2/checkout/orders/${encodeURIComponent(String(data.id))}`, tokenResult.token);
+    const lookup = await paypalFetch(`/v2/checkout/orders/${encodeURIComponent(String(data.id))}`, tokenResult.token, { signal });
     const details = lookup.ok ? await lookup.json().catch(() => ({})) : {};
     if (trim(details?.id) === trim(data.id)) units = Array.isArray(details.purchase_units) ? details.purchase_units : null;
   }

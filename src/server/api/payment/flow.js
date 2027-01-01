@@ -1925,9 +1925,10 @@ const createProviderOrderForRecord = async (record = {}, { allowProviderCreate =
     if (currency !== "USD") throw createFlowError("Dodo checkout currency is invalid.", 409, "dodo_currency_mismatch");
     return createDodoCheckout({ record, lookupOnly: !allowProviderCreate });
   }
+  const signal = allowProviderCreate ? AbortSignal.timeout(14000) : undefined;
   if (provider === "razorpay") {
     return createRazorpayOrder({
-      amount, currency, receipt: idempotencyKey, lookupOnly: !allowProviderCreate,
+      amount, currency, receipt: idempotencyKey, lookupOnly: !allowProviderCreate, signal,
       notes: {
         paymentRecordId: record._id, bookingSeedKey: record.bookingSeedKey || "",
         holdId: bookingPayload.slotHoldId || "", startTimeUTC: bookingPayload.startTimeUTC || "",
@@ -1938,7 +1939,7 @@ const createProviderOrderForRecord = async (record = {}, { allowProviderCreate =
   }
   if (provider === "paypal") {
     const providerPayload = await createPayPalOrder({
-      amount, currency, description: `${bookingPayload.packageTitle} booking`, customId: record._id, requestId: idempotencyKey,
+      amount, currency, description: `${bookingPayload.packageTitle} booking`, customId: record._id, requestId: idempotencyKey, signal,
     });
     return { ...providerPayload, clientId: resolvePaymentProviders()?.paypal?.clientId || "" };
   }
