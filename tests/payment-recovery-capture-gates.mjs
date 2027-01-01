@@ -6,12 +6,14 @@ import { createBookingContactFixture } from './fixtures/booking-contact.mjs';
 let fixture;
 let finalizePaymentSession;
 let handleDodoWebhook;
+let reconcilePaymentSessions;
 
 before(async () => {
   fixture = await createBookingContactFixture({ artifactName: 'payment-recovery-capture-gates' });
   const flow = await import('../src/server/api/payment/flow.js');
   finalizePaymentSession = flow.finalizePaymentSession;
   handleDodoWebhook = flow.handleDodoWebhook;
+  reconcilePaymentSessions = flow.reconcilePaymentSessions;
 });
 
 beforeEach(async () => {
@@ -335,3 +337,332 @@ test('late webhook clears sole late-watch review, blocks independent review, and
   assert.equal(res.httpStatus, 200, JSON.stringify(res));
   assert.equal(await fixture.commerce.getDocument(failedLockId), null);
 });
+
+const DAY_MS = 24 * 60 * 60_000;
+const withReviewClock = async (run) => {
+  const RealDate = globalThis.Date;
+  const monitor = Symbol.for('roo.reportServerError');
+  const previousMonitor = globalThis[monitor];
+  const alerts = [];
+  let now = RealDate.now();
+  globalThis.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  };
+  globalThis[monitor] = (label, error) => alerts.push(error.code);
+  const advance = (ms) => { now += ms; };
+  const cronEvery = async (hours, runs) => {
+    for (let index = 0; index < runs; index += 1) {
+      advance(hours * 61 * 60_000);
+      assert.equal((await cron()).status, 200);
+    }
+  };
+  const cleanupAgedHolds = async (checkouts, hours) => {
+    const { sql } = fixture.database;
+    await sql`delete from commerce.reconcile_hold_cleanup_blocks`;
+    await sql`delete from commerce.reconcile_cleanup_runs`;
+    const expiresAt = new RealDate(RealDate.now() - hours * 60 * 60_000).toISOString();
+    for (const { payload } of checkouts) {
+      await sql.begin(async (tx) => {
+        await tx`set local session_replication_role = replica`;
+        await tx`update migration.source_documents set payload = jsonb_set(payload, '{expiresAt}', to_jsonb(${expiresAt}::text)) where legacy_sanity_id = ${payload.slotHoldId}`;
+        await tx`update commerce.slot_holds set expires_at = ${expiresAt} where legacy_sanity_id = ${payload.slotHoldId}`;
+        await tx`update commerce.slot_claims set expires_at = ${expiresAt} where hold_id = (select id from commerce.slot_holds where legacy_sanity_id = ${payload.slotHoldId})`;
+      });
+    }
+    const [{ res }] = await sql`select public.roo_cleanup_expired_supabase_holds(0, 100) as res`;
+    return res.expired_holds;
+  };
+  try {
+    await run({ alerts, advance, cronEvery, cleanupAgedHolds });
+  } finally {
+    globalThis.Date = RealDate;
+    if (previousMonitor === undefined) delete globalThis[monitor];
+    else globalThis[monitor] = previousMonitor;
+  }
+};
+const stored = ({ record }) => fixture.commerce.getDocument(record._id);
+const read = ({ started }) => fixture.post('/api/payment/status', {}, started.body.paymentAccessToken);
+const exhaustCleanup = ({ record }, extra = {}) =>
+  fixture.commerce.patch(record._id).set({
+    status: 'failed', providerPaymentState: 'failed', recoveryReason: 'resource_release_exhausted', recoveryFailureCount: 12, recoveryAttemptCount: 12,
+    reconciliationRecoveryTerminal: true, resourceReleasePending: true, resourceReleaseTargetStatus: 'failed', resourceReleaseReason: 'dodo_payment_failed',
+    lateCaptureWatchUntil: new Date(Date.now() - 60_000).toISOString(), nextRecoveryAt: new Date(Date.now() - 60_000).toISOString(), ...extra,
+  }).commit();
+const webhook = ({ record }, type, label = 'review') =>
+  fixture.dodoWebhook(`payment_${record.providerOrderId}`, type, `${label}_${type}_${record._id}`);
+
+test('merchant review outlasting a provider outage and the checkout token keeps the slot and stays readable for a day after', () =>
+  withReviewClock(async ({ alerts, advance, cronEvery, cleanupAgedHolds }) => {
+    const readAll = async (checkouts) => {
+      const results = {};
+      for (const [name, checkout] of Object.entries(checkouts)) {
+        const { status, body } = await read(checkout);
+        results[name] = status === 200 ? body.status : status;
+      }
+      return results;
+    };
+    fixture.setPaymentAmountOverrides({ status: 'cancelled' });
+    const late = await startCheckout();
+    assert.equal((await webhook(late, 'payment.cancelled')).status, 200);
+
+    fixture.setPaymentAmountOverrides({ status: 'requires_merchant_action', refunds: null });
+    const approved = await startCheckout();
+    assert.equal((await webhook(approved, 'payment.processing')).status, 409);
+    assert.equal((await stored(approved)).providerPaymentState, 'requires_merchant_action');
+    assert.equal((await stored(approved)).merchantReviewReadUntil, undefined);
+    fixture.setPaymentAmountOverrides({ status: 'requires_merchant_action' });
+    assert.equal((await webhook(approved, 'payment.processing', 'valid')).status, 503);
+    assert.equal((await stored(approved)).merchantReviewReadUntil, undefined);
+
+    const waiting = { approved, declined: await startCheckout(), refunded: await startCheckout(), disputed: await startCheckout() };
+    const parked = await startCheckout();
+    advance(2 * 60_000);
+    assert.equal((await cron()).status, 200);
+    fixture.setProviderLookupFailure(true);
+    await cronEvery(1, 1);
+    fixture.setProviderLookupFailure(false);
+    await cronEvery(3, 9);
+    for (const checkout of Object.values(waiting)) {
+      assert.equal((await stored(checkout)).reconciliationRecoveryTerminal, false);
+      assert.equal((await holdFor(checkout.payload)).phase, 'payment_pending');
+    }
+    assert.equal(alerts.filter((code) => code === 'payment_merchant_review_pending').length, 6);
+
+    await fixture.commerce.patch(parked.record._id).set({
+      reconciliationRecoveryTerminal: true, providerRecoveryTerminal: true, nextRecoveryAt: '9999-12-31T23:59:59.999Z',
+    }).commit();
+    await cronEvery(9, 4);
+    const beforeRead = await stored(approved);
+    assert.deepEqual(await readAll({ late, ...waiting, parked }), {
+      late: 'abandoned', approved: 'needs_recovery', declined: 'needs_recovery', refunded: 'needs_recovery', disputed: 'needs_recovery', parked: 401,
+    });
+    assert.equal((await stored(approved))._rev, beforeRead._rev);
+
+    fixture.setCheckoutPaymentStarted(false);
+    const unpaid = await startCheckout();
+    fixture.setCheckoutPaymentStarted(true);
+    const { sql } = fixture.database;
+    assert.equal(await cleanupAgedHolds([unpaid, ...Object.values(waiting)], 64), 1);
+    assert.equal((await holdFor(unpaid.payload)).phase, 'expired');
+    for (const { payload } of Object.values(waiting)) {
+      assert.equal((await holdFor(payload)).phase, 'payment_pending');
+      const [claims] = await sql`select count(*)::int as total from commerce.slot_claims where hold_id = (select id from commerce.slot_holds where legacy_sanity_id = ${payload.slotHoldId})`;
+      assert.ok(claims.total > 0);
+    }
+
+    fixture.setPaymentAmountOverrides({ status: 'failed' });
+    assert.equal((await webhook(waiting.declined, 'payment.failed')).status, 200);
+    const disputedId = `payment_${waiting.disputed.record.providerOrderId}`;
+    fixture.setPaymentAmountOverrides({ disputes: [{
+      dispute_id: 'dsp_review', payment_id: disputedId, currency: 'USD', dispute_stage: 'dispute', dispute_status: 'dispute_opened', amount: '29.95',
+    }] });
+    assert.equal((await webhook(waiting.disputed, 'dispute.opened')).status, 200);
+    fixture.setPaymentAmountOverrides({});
+    const refundedId = `payment_${waiting.refunded.record.providerOrderId}`;
+    const refundHook = await fixture.refundPayment(refundedId, [
+      { refund_id: 'refund_review', payment_id: refundedId, status: 'succeeded', amount: 2995, currency: 'USD', is_partial: false },
+    ], `review_refund_${waiting.refunded.record._id}`);
+    assert.equal(refundHook.status, 200, JSON.stringify(refundHook));
+    assert.equal((await stored(waiting.disputed)).dodoDisputeActive, true);
+    assert.deepEqual(await readAll(waiting), {
+      approved: 'needs_recovery', declined: 'failed', refunded: 'refunded', disputed: 'needs_recovery',
+    });
+    await cronEvery(1, 2);
+    assert.ok((await stored(approved)).bookingId);
+    assert.ok((await stored(late)).bookingId);
+    assert.deepEqual(await readAll({ late, approved }), { late: 'booked', approved: 'booked' });
+    advance(23 * 60 * 60_000);
+    assert.deepEqual(await readAll({ late, ...waiting, parked }), {
+      late: 401, approved: 401, declined: 401, refunded: 401, disputed: 401, parked: 401,
+    });
+  }));
+
+test('a review reply that lands after a failure or cancel committed leaves the outcome alone', async () => {
+  for (const status of ['failed', 'cancelled']) {
+    const finishFirst = async (checkout) => {
+      fixture.setPaymentAmountOverrides({ status });
+      assert.equal((await webhook(checkout, `payment.${status}`, 'finished')).status, 200);
+    };
+    fixture.setPaymentAmountOverrides({ status: 'requires_merchant_action' });
+    const checkout = await startCheckout();
+    let raced = false;
+    const client = new Proxy(fixture.commerce, {
+      get(target, prop) {
+        if (prop === 'create') {
+          return async (doc) => {
+            if (!raced) {
+              raced = true;
+              await finishFirst(checkout);
+            }
+            return target.create(doc);
+          };
+        }
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    await runDirectDodoWebhook({
+      client, paymentId: `payment_${checkout.record.providerOrderId}`, type: 'payment.processing', eventId: `stale_review_${checkout.record._id}`,
+    });
+    assert.equal(raced, true);
+    const finished = await stored(checkout);
+    assert.equal(finished.providerPaymentState, status);
+    assert.equal(finished.status, status === 'failed' ? 'failed' : 'abandoned');
+    assert.equal(finished.resourceReleasePending, false);
+    assert.equal(finished.merchantReviewReadUntil, undefined);
+    assert.notEqual((await holdFor(checkout.payload)).phase, 'payment_pending');
+    assert.equal((await webhook(checkout, `payment.${status}`, 'replayed')).status, 200);
+    assert.equal((await read(checkout)).body.terminalOutcomeComplete, true);
+
+    fixture.setPaymentAmountOverrides({ status: 'requires_merchant_action' });
+    const polled = await startCheckout();
+    let conflicted = false;
+    await finalizePaymentSession({
+      body: { paymentAccessToken: polled.started.body.paymentAccessToken, providerData: { dodoCheckoutSessionId: polled.record.providerOrderId } },
+      client: createInterceptingClient(fixture.commerce, {
+        onPatch: async ({ set }) => {
+          if (set.merchantReviewReadUntil && !conflicted) {
+            conflicted = true;
+            await finishFirst(polled);
+          }
+        },
+      }),
+    });
+    assert.equal(conflicted, true);
+    assert.equal((await stored(polled)).merchantReviewReadUntil, undefined);
+  }
+});
+
+test('a review reply carrying a dispute mismatch does not extend the read', () =>
+  withReviewClock(async ({ cronEvery }) => {
+    fixture.setPaymentAmountOverrides({ status: 'requires_merchant_action' });
+    const checkout = await startCheckout();
+    const finalize = () => fixture.post('/api/payment/finalize', {}, checkout.started.body.paymentAccessToken);
+    await finalize();
+    const { merchantReviewReadUntil } = await stored(checkout);
+    assert.ok(Date.parse(merchantReviewReadUntil) > Date.now());
+    fixture.setPaymentAmountOverrides({ status: 'requires_merchant_action', disputes: [{
+      dispute_id: 'dsp_early', payment_id: 'payment_other', currency: 'USD', dispute_stage: 'dispute', dispute_status: 'dispute_opened', amount: '29.95',
+    }] });
+    await cronEvery(1, 2);
+    assert.equal((await finalize()).body.code, 'dodo_dispute_mismatch');
+    assert.equal((await stored(checkout)).merchantReviewReadUntil, merchantReviewReadUntil);
+  }));
+
+test('a malformed refund status or a stored refund neither extends the read nor renews a watch', () =>
+  withReviewClock(async ({ alerts }) => {
+    const refusals = [
+      { reply: { refund_status: false } }, { reply: { refund_status: 0 } },
+      { refund: true },
+    ];
+    const storedRefund = ({ record }) => ({ refundState: 'pending', refunds: [{ providerRefundId: `refund_${record._id}`, status: 'pending' }] });
+    for (const { reply = {}, refund } of refusals) {
+      fixture.setPaymentAmountOverrides({ status: 'requires_merchant_action', ...reply });
+      const polled = await startCheckout();
+      if (refund) await fixture.commerce.patch(polled.record._id).set(storedRefund(polled)).commit();
+      const { body } = await fixture.post('/api/payment/finalize', {}, polled.started.body.paymentAccessToken);
+      assert.equal(body.code, refund ? undefined : 'dodo_refund_mismatch');
+      assert.equal((await stored(polled)).merchantReviewReadUntil, undefined);
+
+      const exhausted = await startCheckout();
+      await exhaustCleanup(exhausted, refund && storedRefund(exhausted));
+      assert.equal((await cron()).status, 200);
+      const parked = await stored(exhausted);
+      assert.equal(parked.merchantReviewReadUntil, undefined);
+      assert.equal(parked.recoveryOwnerReviewRequired, true);
+      assert.equal(parked.reconciliationRecoveryTerminal, true);
+      assert.ok(Date.parse(parked.lateCaptureWatchUntil) < Date.now());
+      assert.equal((await holdFor(exhausted.payload)).phase, 'payment_pending');
+    }
+
+    for (const status of ['needs_recovery', 'abandoned']) {
+      for (const kind of ['stored', 'reply', 'clean']) {
+        fixture.setPaymentAmountOverrides({ status: 'requires_merchant_action' });
+        const watched = await startCheckout();
+        const { _id, providerOrderId } = watched.record;
+        if (kind === 'reply') {
+          fixture.setPaymentAmountOverrides({ status: 'requires_merchant_action', refunds: [
+            { refund_id: `refund_${_id}`, payment_id: `payment_${providerOrderId}`, status: 'pending', amount: 2995, currency: 'USD' },
+          ] });
+        }
+        const past = new Date(Date.now() - 60_000).toISOString();
+        await fixture.commerce.patch(_id).set({
+          status, providerPaymentState: 'requires_merchant_action', recoveryReason: 'provider_payment_pending',
+          lateCaptureWatchUntil: past, nextRecoveryAt: past, ...(kind === 'stored' ? storedRefund(watched) : {}),
+        }).commit();
+        alerts.length = 0;
+        assert.equal((await cron()).status, 200);
+        const after = await stored(watched);
+        const clean = kind === 'clean';
+        assert.deepEqual(alerts, [clean ? 'payment_merchant_review_pending' : 'late_capture_watch_unverified_owner_review'], `${status} ${kind}`);
+        assert.equal(after.status, status);
+        assert.equal(after.recoveryReason, clean ? 'provider_payment_pending' : 'late_capture_watch_unverified_owner_review');
+        assert.equal(after.reconciliationRecoveryTerminal, !clean);
+        assert.equal(after.nextRecoveryAt.startsWith('9999-12-31'), !clean);
+        assert.equal(Date.parse(after.lateCaptureWatchUntil) > Date.now(), clean);
+        assert.equal((await holdFor(watched.payload)).phase, 'payment_pending');
+      }
+    }
+  }));
+
+test('renewing exhausted cleanup never touches a payment another writer just finished', async () => {
+  const book = ({ record }) => fixture.commerce.patch(record._id).set({
+    status: 'booked', providerPaymentState: 'succeeded', bookingId: `booking_${record._id}`, resourceReleasePending: false,
+  }).commit();
+  const fail = async (checkout) => {
+    fixture.setPaymentAmountOverrides({ status: 'failed' });
+    assert.equal((await webhook(checkout, 'payment.failed')).status, 200);
+  };
+  for (const [field, conflicts, finish, status] of [
+    ['recoveryReason', 4, book, 'booked'], ['recoveryReason', 4, fail, 'failed'], ['merchantReviewReadUntil', 1, fail, 'failed'],
+  ]) {
+    fixture.setPaymentAmountOverrides({ status: 'requires_merchant_action' });
+    const checkout = await startCheckout();
+    await exhaustCleanup(checkout);
+    let writes = 0;
+    let finished;
+    const client = createInterceptingClient(fixture.commerce, {
+      onPatch: async ({ id, set }) => {
+        if (id !== checkout.record._id || !set[field] || writes === conflicts) return;
+        writes += 1;
+        if (writes < conflicts) await fixture.commerce.patch(id).set({ updatedAt: new Date().toISOString() }).commit();
+        else {
+          await finish(checkout);
+          finished = await stored(checkout);
+        }
+      },
+    });
+    const result = await reconcilePaymentSessions({ req: { headers: { authorization: 'Bearer fixture-only-cron' } }, client });
+    assert.equal(result.httpStatus, 200, JSON.stringify(result));
+    assert.equal(writes, conflicts);
+    assert.equal(finished.status, status);
+    assert.equal(finished.resourceReleasePending, false);
+    assert.deepEqual(await stored(checkout), finished, `${field} ${status}`);
+    if (status === 'failed') assert.notEqual((await holdFor(checkout.payload)).phase, 'payment_pending');
+  }
+});
+
+test('exhausted cleanup past its deadline keeps a payment in merchant review readable, held and polled', () =>
+  withReviewClock(async ({ advance, cronEvery, cleanupAgedHolds }) => {
+    fixture.setPaymentAmountOverrides({ status: 'requires_merchant_action' });
+    const checkout = await startCheckout();
+    advance(DAY_MS + 2 * 60 * 60_000);
+    await exhaustCleanup(checkout);
+    assert.equal((await cron()).status, 200);
+    const renewed = await stored(checkout);
+    assert.equal(renewed.recoveryOwnerReviewRequired || false, false);
+    assert.equal(renewed.reconciliationRecoveryTerminal, false);
+    assert.equal(renewed.recoveryFailureCount, 0);
+    assert.equal(renewed.providerPaymentState, 'requires_merchant_action');
+    assert.ok(Date.parse(renewed.lateCaptureWatchUntil) > Date.now() + DAY_MS - 60_000);
+    assert.equal((await read(checkout)).status, 200);
+    assert.equal(await cleanupAgedHolds([checkout], 26), 0);
+    assert.equal((await holdFor(checkout.payload)).phase, 'payment_pending');
+    await cronEvery(9, 4);
+    assert.equal((await read(checkout)).status, 200);
+    fixture.setPaymentAmountOverrides({});
+    await cronEvery(1, 2);
+    assert.ok((await stored(checkout)).bookingId);
+    assert.equal((await read(checkout)).body.status, 'booked');
+  }));

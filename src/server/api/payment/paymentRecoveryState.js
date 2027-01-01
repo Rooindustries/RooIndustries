@@ -7,6 +7,8 @@ export const ALL_PENDING_AND_PARTIAL_DODO_STATES = new Set([
   "requires_confirmation", "requires_capture", ...PARTIAL_CAPTURE_DODO_STATES,
 ]);
 
+const MERCHANT_REVIEW_STATE = "requires_merchant_action";
+
 export const isPendingDodoStateBlockingRelease = (state = "", verifiedPriorPendingState = "") => {
   const ps = String(state || "").trim().toLowerCase();
   if (!ALL_PENDING_AND_PARTIAL_DODO_STATES.has(ps)) return false;
@@ -91,6 +93,16 @@ export const hasKnownCaptureRecord = (r = {}) => {
     Boolean(String(r?.bookingId || "").trim())
   );
 };
+
+export const canReadReviewedPayment = (r = {}) =>
+  Date.parse(r?.merchantReviewReadUntil || "") > Date.now();
+
+export const hasNoRefundStatus = (payment) => [undefined, null, ""].includes(payment.refund_status);
+
+export const isCleanMerchantReview = (record, inspection) =>
+  inspection?.settledState === MERCHANT_REVIEW_STATE &&
+  !hasKnownCaptureRecord(record) && !record.refundState && record.dodoDisputeActive !== true && !record.dodoDisputes?.length &&
+  !inspection.payment.disputes.length && !inspection.payment.refunds.length && hasNoRefundStatus(inspection.payment);
 
 export const isCleanupPending = (r = {}) =>
   r?.resourceReleasePending === true && !hasPreservedOwnerReview(r);
