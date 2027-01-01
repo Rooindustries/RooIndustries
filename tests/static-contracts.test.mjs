@@ -257,3 +257,28 @@ test("recovery isolates a record over the size limit and still handles the rest"
   assert.deepEqual(await reconcileBookingEmailDispatches({ client }), { scanned: 20, sent: 19, pending: 1 });
   assert.equal(emailed.filter((to) => to !== "owner@example.test").length, 20);
 });
+
+test("only a clean merchant review reply can keep a payment readable", async () => {
+  const { canReadReviewedPayment, isCleanMerchantReview } = await import("../src/server/api/payment/paymentRecoveryState.js");
+  const review = "requires_merchant_action";
+  const payment = { disputes: [], refunds: [], refund_status: null };
+  assert.equal(isCleanMerchantReview({}, { settledState: review, payment }), true);
+  for (const refund_status of [undefined, null, ""]) {
+    assert.equal(isCleanMerchantReview({}, { settledState: review, payment: { ...payment, refund_status } }), true);
+  }
+  for (const record of [
+    { dodoDisputeActive: true }, { dodoDisputes: [{}] }, { refundState: "pending" }, { status: "refunded" },
+    { providerPaymentState: "refunded", providerReversalVerified: true }, { providerPaymentState: "disputed" },
+  ]) {
+    assert.equal(isCleanMerchantReview(record, { settledState: review, payment }), false, JSON.stringify(record));
+  }
+  for (const change of [{ disputes: [{}] }, { refunds: [{}] }, ...["full", "partial", "none", " ", false, 0].map((refund_status) => ({ refund_status }))]) {
+    assert.equal(isCleanMerchantReview({}, { settledState: review, payment: { ...payment, ...change } }), false);
+  }
+  for (const inspection of [null, { payment }, { settledState: "processing", payment }, { providerPaymentState: review }]) {
+    assert.equal(isCleanMerchantReview({}, inspection), false);
+  }
+  assert.equal(canReadReviewedPayment({ status: "needs_recovery", providerPaymentState: review }), false);
+  assert.equal(canReadReviewedPayment({ merchantReviewReadUntil: new Date(Date.now() - 1).toISOString() }), false);
+  assert.equal(canReadReviewedPayment({ merchantReviewReadUntil: new Date(Date.now() + 60_000).toISOString() }), true);
+});

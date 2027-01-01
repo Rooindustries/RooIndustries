@@ -3,14 +3,17 @@ import { buildBrowserCompletionBody } from "./bookingSummary.js";
 import { buildLockedSessionPayload as buildLockedSession, buildProviderPayloadForRecord as buildProviderPayloadFromRecord, buildStatusLockExtension, buildUpgradeLockConflictError } from "./lockedSession.js";
 import {
   ALL_PENDING_AND_PARTIAL_DODO_STATES,
+  canReadReviewedPayment,
   computePaymentRecoveryFlags,
   hasExplicitOwnerReview,
   hasKnownCaptureRecord,
   hasPreservedOwnerReview,
+  hasNoRefundStatus,
   hasVerifiedReversal,
   isPendingDodoStateBlockingRelease,
   isCleanupPending,
   isCompletedTerminalOutcome,
+  isCleanMerchantReview,
   isManualReviewRequired,
   isUpgradeCreditReviewRecord as isUpgradeCreditReview,
   isWebhookLateWatchRecovery,
@@ -674,7 +677,7 @@ const resolveRecordFromAccessToken = async ({
   }
   if (tokenResult.expired) {
     const status = lower(record.status);
-    const withinHardCap = isWithinPaymentAccessRecoveryWindow({ payload });
+    const withinHardCap = isWithinPaymentAccessRecoveryWindow({ payload }) || (allowStatusReadExtension && canReadReviewedPayment(record));
     const recoveryMutationAllowed = allowRecoveryExtension && status === PAYMENT_STATUS_NEEDS_RECOVERY;
     const completedReplayAllowed = allowCompletedReplayExtension && [PAYMENT_STATUS_FAILED, PAYMENT_STATUS_ABANDONED].includes(status) && isCompletedTerminalOutcome(record);
     if (!withinHardCap || (!allowStatusReadExtension && !recoveryMutationAllowed && !completedReplayAllowed)) {
@@ -2657,20 +2660,41 @@ const scheduleProviderRecoveryCheck = async ({ client, record, reason, failed = 
   }
 };
 
-const sendExpiredWatchToOwnerReview = async ({ client, record, providerReason }) => {
+const extendMerchantReviewRead = async ({ client, record, inspection }) => {
+  const readUntil = getFutureIso(24 * 60 * 60);
+  if (!isCleanMerchantReview(record, inspection) ||
+      Date.parse(readUntil) - (Date.parse(record.merchantReviewReadUntil) || 0) <= 60_000) return record;
+  try {
+    const committed = await guardPaymentRevision(client.patch(record._id), record).set({ merchantReviewReadUntil: readUntil }).commit();
+    return { ...record, ...normalizeObject(committed), merchantReviewReadUntil: readUntil };
+  } catch (error) {
+    if (!isConflictError(error)) throw error;
+    return record;
+  }
+};
+
+const resolveExpiredWatch = async ({ client, record, inspection, providerReason }) => {
   const operation = await currentPaymentOperation({ client, record });
   if (!operation.owned) return operation.owned;
+  const inMerchantReview = isCleanMerchantReview(record, inspection);
+  const code = inMerchantReview ? "payment_merchant_review_pending" : "late_capture_watch_unverified_owner_review";
   try {
     await patchPaymentRecord({
       client, record,
-      set: { recoveryReason: "late_capture_watch_unverified_owner_review", reconciliationRecoveryTerminal: true, nextRecoveryAt: "9999-12-31T23:59:59.999Z" },
-      event: buildPaymentRecordEvent({ status: lower(record.status), source: "reconcile", reason: "late_capture_watch_unverified_owner_review", data: { providerReason } }),
+      set: inMerchantReview
+        ? {
+            recoveryReason: "provider_payment_pending", reconciliationRecoveryTerminal: false, recoveryFailureCount: 0,
+            lateCaptureWatchUntil: getFutureIso(LATE_CAPTURE_WATCH_HOURS * 60 * 60),
+            nextRecoveryAt: getNextPaymentRecoveryAt(Number(record.recoveryAttemptCount || 0) + 1),
+          }
+        : { recoveryReason: code, reconciliationRecoveryTerminal: true, nextRecoveryAt: "9999-12-31T23:59:59.999Z" },
+      event: buildPaymentRecordEvent({ status: lower(record.status), source: "reconcile", reason: code, data: { providerReason } }),
     });
   } catch (error) {
     if (!isConflictError(error)) throw error;
     return false;
   }
-  logSafeError("Late payment status requires owner review", Object.assign(new Error(), { code: "late_capture_watch_unverified_owner_review" }));
+  logSafeError("Late payment status requires owner review", Object.assign(new Error(), { code }));
   return operation.owned;
 };
 
@@ -3127,14 +3151,15 @@ export const reconcilePaymentSessions = async ({
           }
           const liveSt = lower(dodoInspection.payment?.status);
           const liveCaptured = liveSt === "succeeded" || dodoInspection.state === "captured";
-          if (isExhaustedDeadline && !liveCaptured) {
+          Object.assign(record, await extendMerchantReviewRead({ client, record, inspection: dodoInspection }));
+          if (isExhaustedDeadline && !liveCaptured && !isCleanMerchantReview(record, dodoInspection)) {
             const deadlineRes = await handleExhaustedCleanupWatchDeadline({ ...dodoDeps, record, dodoEnabled, inspection: dodoInspection });
             Object.assign(record, deadlineRes.paymentRecord || {});
             conclusiveProviderEvidence = dodoInspection.noPaymentId === true || (dodoInspection.coreValidated === true && dodoInspection.recognizedStatus === true);
             bumpOutcome(record);
             continue;
           }
-          Object.assign(record, await persistDodoInspectionEvidence({
+          if (!isExhaustedDeadline) Object.assign(record, await persistDodoInspectionEvidence({
             client, record, inspection: dodoInspection, patchRecord: patchPaymentRecord,
             recordState: Boolean(record.providerPaymentState) || PARTIAL_CAPTURE_DODO_STATES.includes(liveSt),
           }));
@@ -3171,6 +3196,7 @@ export const reconcilePaymentSessions = async ({
                 patchRecord: patchPaymentRecord,
               });
               Object.assign(record, vetoed.paymentRecord || {});
+              if (isExhaustedDeadline && vetoed.reason === "dodo_payment_still_live") await resolveExpiredWatch({ client, record, inspection: dodoInspection, providerReason: "dodo_payment_still_live" });
               conclusiveProviderEvidence = dodoInspection.coreValidated === true;
               summary.recovery += 1;
               continue;
@@ -3301,8 +3327,8 @@ export const reconcilePaymentSessions = async ({
               /^(paypal|razorpay|dodo)_lookup_failed_404$/.test(inspection.reason || "") &&
               !(record.provider === "paypal" && record.providerOrderLastSeenState === "unpaid" && !hasKnownCapture(record)))) &&
               !isFutureIso(record.lateCaptureWatchUntil)) {
-            const owned = await sendExpiredWatchToOwnerReview({
-              client, record,
+            const owned = await resolveExpiredWatch({
+              client, record, inspection,
               providerReason: conflictingCapture ? "provider_unpaid_after_capture_observed" : inspection.reason || "provider_status_unavailable",
             });
             if (!owned) continue;
@@ -3312,7 +3338,7 @@ export const reconcilePaymentSessions = async ({
             await closeExpiredLateCaptureWatch({ client, record });
             summary.abandoned += 1;
           } else if (inspection.state === "unavailable" && !isFutureIso(record.lateCaptureWatchUntil) && buildRecoveryFailureState(record).reconciliationRecoveryTerminal) {
-            const owned = await sendExpiredWatchToOwnerReview({ client, record, providerReason: inspection.reason || "abandoned_provider_status_unavailable" });
+            const owned = await resolveExpiredWatch({ client, record, inspection, providerReason: inspection.reason || "abandoned_provider_status_unavailable" });
             if (!owned) continue;
             summary.recovery += 1;
           } else {
@@ -3470,7 +3496,7 @@ export const reconcilePaymentSessions = async ({
             continue;
           } else if (inspection.state === "pending") {
             if (record.lateCaptureWatchUntil && !isFutureIso(record.lateCaptureWatchUntil)) {
-              const owned = await sendExpiredWatchToOwnerReview({ client, record, providerReason: inspection.reason || "provider_payment_pending" });
+              const owned = await resolveExpiredWatch({ client, record, inspection, providerReason: inspection.reason || "provider_payment_pending" });
               if (owned) summary.recovery += 1;
               continue;
             }
@@ -4360,6 +4386,7 @@ export const refreshDodoPayment = async ({
     return { httpStatus: 409, body: { ok: false, code: validation.reason, error: "The payment does not match this checkout." } };
   }
   requirePaymentRevision(record);
+  record = await extendMerchantReviewRead({ client, record, inspection });
   const persistCaptureBeforeReject = async () => {
     if (payment.status !== "succeeded") return;
     const capPatch = observedProviderState(record, "succeeded");
@@ -4521,8 +4548,9 @@ export const refreshDodoPayment = async ({
     }
     succeededRefunds.push(refund);
   }
-  const rawRefundStatus = payment.refund_status === undefined ? null : payment.refund_status;
-  if (![null, "", "partial", "full"].includes(rawRefundStatus)) {
+  const rawRefundStatus = payment.refund_status;
+  const noRefundStatus = hasNoRefundStatus(payment);
+  if (!noRefundStatus && !["partial", "full"].includes(rawRefundStatus)) {
     await persistCaptureBeforeReject();
     return { httpStatus: 409, body: { ok: false, code: "dodo_refund_mismatch" } };
   }
@@ -4538,7 +4566,7 @@ export const refreshDodoPayment = async ({
   if ((rawRefundStatus === "full" && (succeededRefundAmount !== payment.total_amount || priorProcessedAmount + succeededRefundAmount !== payment.total_amount)) ||
       (rawRefundStatus === "partial" && (!(succeededRefundAmount > 0 && succeededRefundAmount < payment.total_amount) || priorProcessedAmount + succeededRefundAmount >= payment.total_amount)) ||
       succeededRefundAmount > payment.total_amount ||
-      ((rawRefundStatus === null || rawRefundStatus === "") && succeededRefundAmount !== 0)) {
+      (noRefundStatus && succeededRefundAmount !== 0)) {
     await persistCaptureBeforeReject();
     return { httpStatus: 409, body: { ok: false, code: "dodo_refund_mismatch", error: "The refund status does not match the settled refunds." } };
   }
