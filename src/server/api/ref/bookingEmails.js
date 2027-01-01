@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { Resend } from "resend";
 import envValue from "../../supabase/envValue.cjs";
 import { createDataClient as createClient } from "../../data/documentClient.js";
+import { assertPayloadBudget, isPayloadBudgetError } from "../../supabase/documentClient.js";
 import { getSafeErrorCode, logSafeError } from "../../safeErrorLog.js";
 import { formatAppointmentTime } from "../../email/appointmentTime.js";
 import { isIdempotencyPayloadConflict } from "../../email/resendOutcome.js";
@@ -658,8 +659,21 @@ export const reconcileBookingEmailDispatches = async ({
   const ledgerBookingIds = await listEmailDispatchRecoveryBookingIds({
     client, dispatchKind: "booking_confirmation", now, limit: 100,
   });
+  const summary = { scanned: 0, sent: 0, pending: 0 };
+  const onUnreadable = (error) => {
+    summary.pending += 1;
+    logSafeError("Booking email recovery could not read a booking", error);
+  };
+  const readLedgerBookings = async () => {
+    const found = [];
+    for await (const { document, error } of client.documentBatches({ documentType: "booking", ids: ledgerBookingIds })) {
+      if (document) found.push(document);
+      else onUnreadable(error);
+    }
+    return found;
+  };
   const bookings = Array.isArray(ledgerBookingIds)
-    ? await client.fetch(`*[_type == "booking" && _id in $ids]{...}`, { ids: ledgerBookingIds })
+    ? await readLedgerBookings()
     : await client.fetch(
         `*[_type == "booking"
           && emailDispatchStatus in ["partial", "failed", "retry"]
@@ -668,7 +682,6 @@ export const reconcileBookingEmailDispatches = async ({
         ] | order(emailDispatchNextAttemptAt asc, _updatedAt asc)[0...20]{...}`,
         { now }
       );
-  const summary = { scanned: 0, sent: 0, pending: 0 };
   const byId = new Map((Array.isArray(bookings) ? bookings : []).map((b) => [b?._id, b]));
   const ordered = Array.isArray(ledgerBookingIds)
     ? ledgerBookingIds.map((id) => byId.get(id)).filter(Boolean)
@@ -690,14 +703,26 @@ export const reconcileBookingEmailDispatches = async ({
         && (!defined(emailDispatchClientSentAt) || !defined(emailDispatchOwnerSentAt))
       ] | order(emailDispatchNextAttemptAt asc, _updatedAt asc)[0...20]{...}`,
       { now }
-    );
+    ).catch((error) => {
+      if (!isPayloadBudgetError(error)) throw error;
+      logSafeError("Additional booking email recovery read failed", error);
+    });
     for (const booking of additional || []) {
-      if (!byId.has(booking._id)) eligible.push(booking);
+      if (!ledgerBookingIds.includes(booking._id)) eligible.push(booking);
     }
   }
-  for (const booking of eligible.slice(0, Math.max(1, Math.min(20, Number(limit) || 20)))) {
-    summary.scanned += 1;
-    const result = await sendBookingEmailsForBooking({ bookingId: booking._id, booking, client });
+  for (const booking of eligible) {
+    if (summary.scanned >= Math.max(1, Math.min(20, Number(limit) || 20))) break;
+    let result;
+    try {
+      assertPayloadBudget([booking]);
+      summary.scanned += 1;
+      result = await sendBookingEmailsForBooking({ bookingId: booking._id, booking, client });
+    } catch (error) {
+      if (!isPayloadBudgetError(error)) throw error;
+      onUnreadable(error);
+      continue;
+    }
     if (result?.body?.emailDispatch?.allSent === true) summary.sent += 1;
     else summary.pending += 1;
   }
