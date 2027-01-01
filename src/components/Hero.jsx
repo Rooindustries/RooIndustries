@@ -5,19 +5,11 @@ import { getPublicContent } from "../lib/publicContentClient";
 import homeCopy from "../lib/homeCopy";
 import useHomeSectionLinkHandler from "../lib/useHomeSectionLinkHandler";
 import { trackEvent } from "../lib/analytics";
+import GlowLines from "./GlowLines";
 
 const { resolveHeroCopy } = homeCopy;
 const HERO_HEADING_STYLE = { fontSize: "clamp(1.75rem, 0.5rem + 5vw, 3.75rem)", lineHeight: 1.08 };
 const normalizeText = (s = "") => String(s).replace(/\\u00a0/g, " ").replace(/\u00a0/g, " ");
-
-const GlowLines = () => (
-  <>
-    <span className="glow-line glow-line-top" />
-    <span className="glow-line glow-line-right" />
-    <span className="glow-line glow-line-bottom" />
-    <span className="glow-line glow-line-left" />
-  </>
-);
 
 function CtaNote({ text }) {
   const parts = normalizeText(text).trim().split(/\s+·\s+/).filter(Boolean);

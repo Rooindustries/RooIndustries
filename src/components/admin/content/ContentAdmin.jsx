@@ -30,6 +30,8 @@ import { clearDraft, draftKey, listNewDrafts, readDraft, saveDraft } from "./dra
 import { contentErrorLabel, getIn, indexErrors, newUuid, resolveStablePath, setIn, stableJson, toStablePath } from "./documentPaths";
 import { hasCommittedCreateReceipt, publishedContentMatches, removedContentPaths } from "./publishStatus";
 
+const NOT_CONFIGURED_MESSAGE = "The content admin is not configured on this deployment.";
+
 const GROUPS = [
   { id: "site", title: "Site content" },
   { id: "commerce", title: "Commerce" },
@@ -131,7 +133,7 @@ export default function ContentAdmin() {
       setUnlocked(false);
       setGateError(
         error.code === "ADMIN_NOT_CONFIGURED"
-          ? "The content admin is not configured on this deployment."
+          ? NOT_CONFIGURED_MESSAGE
           : "Your session ended. Sign in again."
       );
       return true;
@@ -238,6 +240,14 @@ export default function ContentAdmin() {
     if (!editorState.current.dirty) return true;
     if (!window.confirm("You have unpublished changes. They are kept as a local draft on this device. Leave this document?")) return false;
     return flushDraft() || window.confirm("Your draft could not be saved in this browser. Leave and lose these edits?");
+  };
+
+  const noteCredentialEdit = () => {
+    credentialEdit.current += 1;
+    const stale = credentialError.current;
+    if (!stale) return;
+    credentialError.current = "";
+    setGateError(current => current === stale ? "" : current);
   };
 
   const resetEditorState = () => {
@@ -359,7 +369,7 @@ export default function ContentAdmin() {
       } else {
         setGateError(
           error instanceof AdminApiError && error.code === "ADMIN_NOT_CONFIGURED"
-            ? "The content admin is not configured on this deployment."
+            ? NOT_CONFIGURED_MESSAGE
             : error instanceof AdminApiError && error.status === 429
               ? "Too many attempts. Wait a minute and try again."
               : error.message
@@ -374,7 +384,7 @@ export default function ContentAdmin() {
     let active = true;
     const selectedGeneration = selection.current;
     api.getSession().then(data => { if (active && isCurrentSelection(selectedGeneration) && data.signedIn === true) setUnlocked(true); }).catch(error => {
-      if (active && isCurrentSelection(selectedGeneration) && error.status !== 401) setGateError(error.code === "ADMIN_NOT_CONFIGURED" ? "The content admin is not configured on this deployment." : error.message);
+      if (active && isCurrentSelection(selectedGeneration) && error.status !== 401) setGateError(error.code === "ADMIN_NOT_CONFIGURED" ? NOT_CONFIGURED_MESSAGE : error.message);
     });
     return () => { active = false; };
   }, [api, isCurrentSelection]);
@@ -678,23 +688,13 @@ export default function ContentAdmin() {
           <form className={styles.accessForm} onSubmit={unlock}>
             <label htmlFor="content-admin-email">Email</label>
             <input id="content-admin-email" type="email" autoComplete="username" value={email} onChange={event => {
-              credentialEdit.current += 1;
+              noteCredentialEdit();
               setEmail(event.target.value);
-              const stale = credentialError.current;
-              if (stale) {
-                credentialError.current = "";
-                setGateError(current => current === stale ? "" : current);
-              }
             }} maxLength={254} required />
             <label htmlFor="content-admin-password">Password</label>
             <input id="content-admin-password" type="password" autoComplete="current-password" value={password} onChange={event => {
-              credentialEdit.current += 1;
+              noteCredentialEdit();
               setPassword(event.target.value);
-              const stale = credentialError.current;
-              if (stale) {
-                credentialError.current = "";
-                setGateError(current => current === stale ? "" : current);
-              }
             }} maxLength={128} required />
             <button type="submit" className={styles.primaryButton} disabled={unlocking || !email.trim() || !password}>
               {unlocking ? "Signing in…" : "Sign in"}

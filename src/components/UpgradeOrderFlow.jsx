@@ -4,6 +4,7 @@ import { writeBrowserStorage } from "../lib/browserStorage";
 import { formatCheckoutAmount, normalizeCurrencyCode, toMoney } from "../lib/checkoutMoney";
 import { reportRequestError } from "../lib/clientRequest";
 import useUpgradeEligibility, { fetchUpgradeInfo } from "../lib/useUpgradeEligibility";
+import GlowLines from "./GlowLines";
 
 const formatLocalDate = (utcDate, timeZone) => {
   try {
@@ -30,15 +31,6 @@ const formatLocalTime = (utcDate, timeZone) => {
     return "";
   }
 };
-
-const GlowLines = () => (
-  <>
-    <span className="glow-line glow-line-top" />
-    <span className="glow-line glow-line-right" />
-    <span className="glow-line glow-line-bottom" />
-    <span className="glow-line glow-line-left" />
-  </>
-);
 
 export default function UpgradeOrderFlow({
   heading,

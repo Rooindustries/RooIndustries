@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getPublicContent } from "../lib/publicContentClient";
 import { REFERRAL_BOX_DEFAULTS } from "../lib/referralBoxDefaults";
+import GlowLines from "./GlowLines";
 
 const normalizeReferralLoginPath = (path) =>
   !path || path === "/login" ? "/referrals/login" : path;
@@ -110,10 +111,7 @@ export default function ReferralBox({ initialData = null }) {
             {content.startButtonText}
           </span>
 
-          <span className="glow-line glow-line-top" />
-          <span className="glow-line glow-line-right" />
-          <span className="glow-line glow-line-bottom" />
-          <span className="glow-line glow-line-left" />
+          <GlowLines />
         </button>
 
         <button

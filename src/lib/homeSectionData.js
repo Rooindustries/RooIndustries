@@ -17,60 +17,15 @@ export const HOME_SECTION_DATA_KEYS = Object.freeze({
   faqQuestions: "faq-questions",
 });
 
+const sectionKeysInOrder = Object.values(HOME_SECTION_DATA_KEYS);
+
 export const HOME_SECTION_PREFETCH_BY_HASH = Object.freeze({
-  "#services": [
-    HOME_SECTION_DATA_KEYS.reviews,
-    HOME_SECTION_DATA_KEYS.about,
-    HOME_SECTION_DATA_KEYS.services,
-  ],
-  "#packages": [
-    HOME_SECTION_DATA_KEYS.reviews,
-    HOME_SECTION_DATA_KEYS.about,
-    HOME_SECTION_DATA_KEYS.services,
-    HOME_SECTION_DATA_KEYS.packagesList,
-    HOME_SECTION_DATA_KEYS.packagesSettings,
-  ],
-  "#how-it-works": [
-    HOME_SECTION_DATA_KEYS.reviews,
-    HOME_SECTION_DATA_KEYS.about,
-    HOME_SECTION_DATA_KEYS.services,
-    HOME_SECTION_DATA_KEYS.packagesList,
-    HOME_SECTION_DATA_KEYS.packagesSettings,
-    HOME_SECTION_DATA_KEYS.howItWorks,
-  ],
-  "#faq": [
-    HOME_SECTION_DATA_KEYS.reviews,
-    HOME_SECTION_DATA_KEYS.about,
-    HOME_SECTION_DATA_KEYS.services,
-    HOME_SECTION_DATA_KEYS.packagesList,
-    HOME_SECTION_DATA_KEYS.packagesSettings,
-    HOME_SECTION_DATA_KEYS.howItWorks,
-    HOME_SECTION_DATA_KEYS.supportedGames,
-    HOME_SECTION_DATA_KEYS.faqSettings,
-    HOME_SECTION_DATA_KEYS.faqQuestions,
-  ],
-  "#upgrade-path": [
-    HOME_SECTION_DATA_KEYS.reviews,
-    HOME_SECTION_DATA_KEYS.about,
-    HOME_SECTION_DATA_KEYS.services,
-    HOME_SECTION_DATA_KEYS.packagesList,
-    HOME_SECTION_DATA_KEYS.packagesSettings,
-    HOME_SECTION_DATA_KEYS.howItWorks,
-    HOME_SECTION_DATA_KEYS.supportedGames,
-    HOME_SECTION_DATA_KEYS.faqSettings,
-    HOME_SECTION_DATA_KEYS.faqQuestions,
-  ],
-  "#trust": [
-    HOME_SECTION_DATA_KEYS.reviews,
-    HOME_SECTION_DATA_KEYS.about,
-    HOME_SECTION_DATA_KEYS.services,
-    HOME_SECTION_DATA_KEYS.packagesList,
-    HOME_SECTION_DATA_KEYS.packagesSettings,
-    HOME_SECTION_DATA_KEYS.howItWorks,
-    HOME_SECTION_DATA_KEYS.supportedGames,
-    HOME_SECTION_DATA_KEYS.faqSettings,
-    HOME_SECTION_DATA_KEYS.faqQuestions,
-  ],
+  "#services": sectionKeysInOrder.slice(0, 3),
+  "#packages": sectionKeysInOrder.slice(0, 5),
+  "#how-it-works": sectionKeysInOrder.slice(0, 6),
+  "#faq": sectionKeysInOrder,
+  "#upgrade-path": sectionKeysInOrder,
+  "#trust": sectionKeysInOrder,
 });
 
 const STORAGE_PREFIX = "roo-home-data:";
@@ -79,7 +34,7 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
 const memoryCache = new Map();
 const inflightCache = new Map();
 
-const homeSectionResources = new Set(Object.values(HOME_SECTION_DATA_KEYS));
+const homeSectionResources = new Set(sectionKeysInOrder);
 
 const getStorageKey = (key) => `${STORAGE_PREFIX}${key}`;
 

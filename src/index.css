@@ -627,9 +627,6 @@ html[data-theme="dark"] [role="button"].text-accent, html[data-theme="dark"] svg
   background-clip: text;
   color: transparent;
 }
-html[data-theme="dark"] .text-gradient-display {
-  background-image: var(--gradient-display-text);
-}
 html[data-theme="dark"] h2.text-info-text {
   background-image: var(--gradient-display-text);
   -webkit-background-clip: text;
@@ -1115,11 +1112,7 @@ html.low-performance-mode .is-modal-blur .site-nav {
   filter: none !important;
   opacity: 1 !important;
 }
-html.low-performance-mode .low-perf-overlay, html.low-performance-mode .glass-overlay {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  background: var(--color-overlay-solid) !important;
-}
+html.low-performance-mode .low-perf-overlay, html.low-performance-mode .glass-overlay,
 html.low-performance-mode .booking-modal-overlay {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;

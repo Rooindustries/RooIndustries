@@ -12,6 +12,7 @@ import { trackEvent, trackPackageView } from "../lib/analytics";
 import { bookingPackagePath } from "../lib/bookingPackagePath";
 import { getSessionAvailability } from "../lib/sessionAvailability";
 import { reportRequestError, requestDeadline } from "../lib/clientRequest";
+import GlowLines from "./GlowLines";
 
 const loadPackageDetails = () => import("./PackageDetailsModal");
 const PackageDetailsModal = lazy(loadPackageDetails);
@@ -298,10 +299,7 @@ export default function Packages({
                       className="ri-package-book-button glow-button w-full sm:w-1/2 xl:w-full text-white text-base py-3 rounded-md font-semibold shadow-[var(--shadow-button-accent)] transition-all duration-300 text-center inline-flex items-center justify-center gap-2"
                     >
                       {p.buttonText || "Book Now"}
-                      <span className="glow-line glow-line-top" />
-                      <span className="glow-line glow-line-right" />
-                      <span className="glow-line glow-line-bottom" />
-                      <span className="glow-line glow-line-left" />
+                      <GlowLines />
                     </Link>
 
                     <button
