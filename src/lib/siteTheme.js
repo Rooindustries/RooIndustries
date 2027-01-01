@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { readBrowserStorage, writeBrowserStorage } from "./browserStorage";
+import { writeBrowserStorage } from "./browserStorage";
 
 // Two themes only: "dark" (Blackout Gold, the site default) and "default"
 // (Roo Blue). There is no light mode. Legacy stored values normalize to dark.
@@ -19,7 +19,13 @@ const applyTheme = (theme, { persist = true } = {}) => {
   return normalized;
 };
 
-const readTheme = () => normalizeTheme(readBrowserStorage("localStorage", THEME_STORAGE_KEY));
+const readTheme = () => {
+  try {
+    return normalizeTheme(window.localStorage.getItem(THEME_STORAGE_KEY));
+  } catch {
+    return normalizeTheme(document.documentElement.dataset.theme);
+  }
+};
 
 export const useSiteTheme = () => {
   const [theme, setTheme] = useState("dark");
