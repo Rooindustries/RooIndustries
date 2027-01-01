@@ -12,6 +12,9 @@ export const getSafeErrorMetadata = (error) => ({
   ...(error?.documentType === "referral" && error?.id
     ? { referralId: cleanLabel(error.id, "unknown") }
     : {}),
+  ...(["booking", "paymentRecord"].includes(error?.documentType) && error?.id
+    ? { documentId: cleanLabel(error.id, "unknown") }
+    : {}),
 });
 
 export const getSafeErrorCode = (error, fallback = "server_error") => {

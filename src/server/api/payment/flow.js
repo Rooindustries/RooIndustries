@@ -2990,11 +2990,15 @@ export const reconcilePaymentSessions = async ({
     abandonedStatus: PAYMENT_STATUS_ABANDONED,
     now: nowIso(),
     ...(runId ? { runId } : {}),
-  });
+  }, { onOversized });
 
   const summary = {
     scanned: 0, finalized: 0, abandoned: 0, recovery: 0, pending: 0,
     providerUnavailable: 0, refundsSynced: 0, failed: 0, normalizedEmailCompletions: 0, reconcileRunCompleted: true,
+  };
+  const onOversized = (error) => {
+    summary.failed += 1;
+    logSafeError("Payment record is too large to reconcile", error);
   };
   const dodoDeps = { client, loadCouponReservationHandlers, patchRecord: patchPaymentRecord, getNextPaymentRecoveryAt, buildPublicStatusBody };
   const bumpOutcome = (rec) => {
@@ -3009,7 +3013,7 @@ export const reconcilePaymentSessions = async ({
       runId = startedRun?.run_id || null;
       if (!runId) throw createFlowError("Unable to start reconcile cleanup run.", 503, "reconcile_run_start_failed");
     }
-    if (dodoEnabled) await resumeParkedDodoCaptureChecks({ client, patchRecord: patchPaymentRecord, ownsRecord });
+    if (dodoEnabled) await resumeParkedDodoCaptureChecks({ client, patchRecord: patchPaymentRecord, ownsRecord, onOversized });
     const records = await fetchRecoveryRecords(runId);
 
     for (const record of Array.isArray(records) ? records : []) {
@@ -3584,6 +3588,11 @@ export const catchUpPayPalRefunds = async ({ client, now }) => {
   const run = Math.floor(now / 300000);
   const windows = Math.ceil(PAYPAL_CATCH_UP_MS / PAYPAL_CATCH_UP_WINDOW_MS) + 1;
   const bucket = Math.floor(now / PAYPAL_CATCH_UP_WINDOW_MS) - (run % windows);
+  const summary = { checked: 0, applied: 0, failed: 0 };
+  const onOversized = (error) => {
+    summary.failed += 1;
+    logSafeError("PayPal refund catch-up failed", error);
+  };
   const records = (await client.fetch(
     `*[_type == $type && provider == $provider && status in $statuses && updatedAt >= $since && createdAt >= $from && createdAt < $to]`,
     {
@@ -3592,7 +3601,8 @@ export const catchUpPayPalRefunds = async ({ client, now }) => {
       since: new Date(now - PAYPAL_CATCH_UP_MS).toISOString(),
       from: new Date(run % windows === windows - 1 ? 0 : bucket * PAYPAL_CATCH_UP_WINDOW_MS).toISOString(),
       to: new Date((bucket + 1) * PAYPAL_CATCH_UP_WINDOW_MS).toISOString(),
-    }
+    },
+    { onOversized }
   )).filter((record) => record.providerOrderId &&
     (record.status !== PAYMENT_STATUS_NEEDS_RECOVERY || record.dodoDisputeActive === true) &&
     selectPaymentAuthority({ backendOwner: record.backendOwner, cutoverGeneration: record.cutoverGeneration, policy }) === backend &&
@@ -3601,7 +3611,7 @@ export const catchUpPayPalRefunds = async ({ client, now }) => {
   const batch = records.slice(page * PAYPAL_CATCH_UP_READS, (page + 1) * PAYPAL_CATCH_UP_READS);
   const lookups = await Promise.all(batch.map((record) => inspectPayPalOrder({ orderId: record.providerOrderId })));
   const refundHandler = await loadBookingRefundHandler();
-  const summary = { checked: batch.length, applied: 0, failed: 0 };
+  summary.checked = batch.length;
   const fail = (code) => {
     summary.failed += 1;
     logSafeError("PayPal refund catch-up failed", Object.assign(new Error(code), { code }));

@@ -21,8 +21,12 @@ export class CommerceStore {
     }
   }
 
-  fetch(query, params) {
-    return this.client.fetch(query, params);
+  fetch(query, params, options) {
+    return this.client.fetch(query, params, options);
+  }
+
+  documentBatches(options) {
+    return this.client.documentBatches(options);
   }
 
   referralEarnings(options) {

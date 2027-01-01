@@ -311,6 +311,20 @@ export class SupabaseDocumentClient {
     }
   }
 
+  withinBudget(documents, onOversized) {
+    if (!this.commerceOnly) return documents;
+    if (onOversized) {
+      return documents.filter((doc) => {
+        const bytes = Buffer.byteLength(JSON.stringify(doc), "utf8");
+        if (bytes <= MAX_COMMERCE_PAYLOAD_BYTES) return true;
+        onOversized(Object.assign(payloadBudgetError(), { id: doc._id, documentType: doc._type, bytes }));
+        return false;
+      });
+    }
+    if (Buffer.byteLength(JSON.stringify(documents), "utf8") > MAX_COMMERCE_PAYLOAD_BYTES) throw payloadBudgetError();
+    return documents;
+  }
+
   async dataset(scope = {}) {
     const types = scope.documentTypes || this.documentTypes;
     const hasTargetedScope =
@@ -336,10 +350,7 @@ export class SupabaseDocumentClient {
       });
       documents = [...new Map([...documents, ...pinned].map((doc) => [doc._id, doc])).values()];
     }
-    if (this.commerceOnly && Buffer.byteLength(JSON.stringify(documents), "utf8") > MAX_COMMERCE_PAYLOAD_BYTES) {
-      throw payloadBudgetError();
-    }
-    return documents;
+    return this.withinBudget(documents, scope.onOversized);
   }
 
   async fetchUpgradeLinkDataset(slug, selector, params) {
@@ -373,7 +384,7 @@ export class SupabaseDocumentClient {
     return [selected, ...targets];
   }
 
-  async fetch(query, params = {}) {
+  async fetch(query, params = {}, { onOversized } = {}) {
     const source = String(query || "");
     const tree = parse(source);
     const scope = inferShadowScope({ query, params, configuredTypes: this.documentTypes, tree });
@@ -388,7 +399,7 @@ export class SupabaseDocumentClient {
     const bookingSettingsQuery = source.match(
       /^\s*\*\[\s*_id\s*==\s*\$([A-Za-z_][A-Za-z0-9_]*)\s*&&\s*_type\s*==\s*["']bookingSettings["']\s*\]\s*\[\s*0\s*\]\s*\{/
     );
-    const dataset = bookingSettingsQuery
+    const documents = bookingSettingsQuery
       ? await this.fetchBookingSettingsDataset(params[bookingSettingsQuery[1]], tree.base, params)
       : upgradeLinkQuery
       ? await this.fetchUpgradeLinkDataset(params[upgradeLinkQuery[1]], tree.base, params)
@@ -399,10 +410,8 @@ export class SupabaseDocumentClient {
           abandonedStatus: params.abandonedStatus, dodoEnabled: params.dodoEnabled,
           now: params.now, limit: 50, runId: params.runId || null,
         })
-      : await this.dataset(scope);
-    if (this.commerceOnly && Buffer.byteLength(JSON.stringify(dataset), "utf8") > MAX_COMMERCE_PAYLOAD_BYTES) {
-      throw payloadBudgetError();
-    }
+      : await this.dataset({ ...scope, onOversized });
+    const dataset = this.withinBudget(documents, onOversized);
     return (await evaluate(tree, { dataset, params: params || {} })).get();
   }
 

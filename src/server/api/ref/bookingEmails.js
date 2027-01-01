@@ -658,17 +658,30 @@ export const reconcileBookingEmailDispatches = async ({
   const ledgerBookingIds = await listEmailDispatchRecoveryBookingIds({
     client, dispatchKind: "booking_confirmation", now, limit: 100,
   });
+  const summary = { scanned: 0, sent: 0, pending: 0 };
+  const onUnreadable = (error) => {
+    summary.pending += 1;
+    logSafeError("Booking email recovery could not read a booking", error);
+  };
+  const readLedgerBookings = async () => {
+    const readable = [];
+    for await (const outcome of client.documentBatches({ documentType: "booking", ids: ledgerBookingIds })) {
+      if (outcome.status === "document") readable.push(outcome.document);
+      else onUnreadable(outcome.error);
+    }
+    return readable;
+  };
   const bookings = Array.isArray(ledgerBookingIds)
-    ? await client.fetch(`*[_type == "booking" && _id in $ids]{...}`, { ids: ledgerBookingIds })
+    ? await readLedgerBookings()
     : await client.fetch(
         `*[_type == "booking"
           && emailDispatchStatus in ["partial", "failed", "retry"]
           && (!defined(emailDispatchNextAttemptAt) || emailDispatchNextAttemptAt == "" || emailDispatchNextAttemptAt <= $now)
           && (!defined(emailDispatchClientSentAt) || !defined(emailDispatchOwnerSentAt))
         ] | order(emailDispatchNextAttemptAt asc, _updatedAt asc)[0...20]{...}`,
-        { now }
+        { now },
+        { onOversized: onUnreadable }
       );
-  const summary = { scanned: 0, sent: 0, pending: 0 };
   const byId = new Map((Array.isArray(bookings) ? bookings : []).map((b) => [b?._id, b]));
   const ordered = Array.isArray(ledgerBookingIds)
     ? ledgerBookingIds.map((id) => byId.get(id)).filter(Boolean)
@@ -684,15 +697,15 @@ export const reconcileBookingEmailDispatches = async ({
   if (ledgerBookingIds?.length === 100 && eligible.length < Math.min(20, Number(limit) || 20)) {
     const additional = await client.fetch(
       `*[_type == "booking"
-        && emailDispatchStatus in ["partial", "failed", "retry"]
-        && emailDispatchLastError != "booking_inactive"
-        && (!defined(emailDispatchNextAttemptAt) || emailDispatchNextAttemptAt == "" || emailDispatchNextAttemptAt <= $now)
-        && (!defined(emailDispatchClientSentAt) || !defined(emailDispatchOwnerSentAt))
-      ] | order(emailDispatchNextAttemptAt asc, _updatedAt asc)[0...20]{...}`,
-      { now }
+        && emailDispatchStatus in $statuses
+      ] | order(emailDispatchNextAttemptAt asc, _updatedAt asc)[0...1000]`,
+      { statuses: ["partial", "failed", "retry"] },
+      { onOversized: (error) => { if (!ledgerBookingIds.includes(error.id)) onUnreadable(error); } }
     );
     for (const booking of additional || []) {
-      if (!byId.has(booking._id)) eligible.push(booking);
+      if (!byId.has(booking._id) && booking.emailDispatchLastError !== "booking_inactive" &&
+          (!booking.emailDispatchNextAttemptAt || booking.emailDispatchNextAttemptAt <= now) &&
+          (!booking.emailDispatchClientSentAt || !booking.emailDispatchOwnerSentAt)) eligible.push(booking);
     }
   }
   for (const booking of eligible.slice(0, Math.max(1, Math.min(20, Number(limit) || 20)))) {

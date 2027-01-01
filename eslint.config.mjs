@@ -17,6 +17,21 @@ export default [
     rules: {},
   },
   {
+    files: ["src/server/api/payment/**/*.js", "src/server/api/ref/bookingEmails.js"],
+    ignores: ["src/server/api/payment/providerPaymentState.js"],
+    rules: {
+      "no-restricted-syntax": ["error",
+        ...[
+          "TemplateLiteral.arguments:first-child:not(:has(TemplateElement[value.raw=/\\]\\s*\\[0\\]/]))",
+          "Identifier.arguments:first-child",
+        ].map((selector) => ({
+          selector: `CallExpression[callee.object.name='client'][callee.property.name='fetch']:not(:has(Property[key.name='onOversized'])) > ${selector}`,
+          message: "Recovery reads of several records must pass onOversized, so one large record cannot stop the run.",
+        })),
+      ],
+    },
+  },
+  {
     files: ["src/**/*.jsx", "app/**/*.jsx"],
     rules: { "react-hooks/rules-of-hooks": "error" },
   },

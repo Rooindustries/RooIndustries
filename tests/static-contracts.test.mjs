@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { createRequire } from "node:module";
+import { createRequire, registerHooks } from "node:module";
 import {
   extractGrantStatements,
   hasBoundedMigrationPrefix,
@@ -134,4 +134,60 @@ test("serializeJsonLd escapes hostile script-closing and line-separator payloads
   assert.equal(serialized.includes("\\u003c/script\\u003e"), true);
   assert.equal(serialized.includes("\\u0026"), true);
   assert.deepEqual(JSON.parse(serialized), payload);
+});
+
+test("recovery reports an oversized or missing record and still handles the rest", async (t) => {
+  Object.assign(process.env, {
+    SUPABASE_URL: "http://127.0.0.1:9", SUPABASE_SERVICE_ROLE_KEY: "fixture", CRON_SECRET: "fixture-cron",
+  });
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      try { return nextResolve(specifier, context); } catch (error) {
+        if (!specifier.startsWith(".")) throw error;
+        try { return nextResolve(`${specifier}.js`, context); } catch { return nextResolve(`${specifier}.ts`, context); }
+      }
+    },
+  });
+  t.after(() => hooks.deregister());
+  const errors = t.mock.method(console, "error", () => {});
+  const { createCommerceStore } = await import("../src/server/commerce/store.js");
+  const { SupabaseDocumentClient } = await import("../src/server/supabase/documentClient.js");
+  const { reconcilePaymentSessions } = await import("../src/server/api/payment/flow.js");
+  const { reconcileBookingEmailDispatches } = await import("../src/server/api/ref/bookingEmails.js");
+  const ids = (type, count) => Array.from({ length: count }, (_, index) => `${type}.${index}`);
+  const payments = ids("paymentRecord", 50).map((_id, index) => ({
+    _id, _type: "paymentRecord", _rev: "1", provider: "paypal", status: "email_partial",
+    bookingId: "booking.0", emailDispatch: { suppressed: true }, pad: "x".repeat(index ? 6000 : 260_000),
+  }));
+  const bookings = ids("booking", 99).map((_id, index) => ({
+    _id, _type: "booking", _rev: "1", status: "cancelled",
+    emailDispatchLastError: "booking_inactive", pad: "x".repeat(index === 1 ? 260_000 : 3000),
+  }));
+  bookings.push({ _id: "booking.due", _type: "booking", status: "cancelled", emailDispatchStatus: "retry" });
+  const cleared = [];
+  const rpc = async (name, args) => {
+    const data = {
+      roo_start_reconcile_cleanup_run: () => ({ run_id: "run" }),
+      roo_fetch_recovery_payment_documents: () => payments,
+      roo_clear_reconcile_cleanup_block: () => (cleared.push(args.p_payment_record_id), { ok: true }),
+      roo_list_email_dispatch_recovery_bookings: () => ids("booking", 100),
+      roo_fetch_shadow_documents_targeted: () => [...payments, ...bookings].filter((doc) =>
+        (!args.p_document_types || args.p_document_types.includes(doc._type)) &&
+        (!args.p_ids || args.p_ids.includes(doc._id)) &&
+        args.p_filters.every(({ path: key, value }) => [value].flat().includes(doc[key]))),
+    }[name]?.();
+    return { data: data ?? [], error: null };
+  };
+  const client = createCommerceStore({ client: new SupabaseDocumentClient({ commerceOnly: true, shadowClient: { rpc } }) });
+
+  const { httpStatus, body } = await reconcilePaymentSessions({
+    client, req: { headers: { authorization: "Bearer fixture-cron" } },
+  });
+  assert.deepEqual(cleared, ids("paymentRecord", 50).slice(1).sort());
+  assert.deepEqual([httpStatus, body.summary.failed, body.summary.reconcileRunCompleted], [503, 1, false]);
+
+  const emails = await reconcileBookingEmailDispatches({ client });
+  assert.deepEqual(emails, { scanned: 1, sent: 0, pending: 3 });
+  const reported = errors.mock.calls.map(({ arguments: [, error] }) => error?.documentId).filter(Boolean);
+  assert.deepEqual(reported, ["paymentRecord.0", "booking.1", "booking.99"]);
 });
