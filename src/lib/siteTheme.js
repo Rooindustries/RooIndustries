@@ -46,6 +46,9 @@ export const useSiteTheme = () => {
     theme,
     themeLabel: THEME_LABELS[theme],
     nextThemeLabel: THEME_LABELS[nextTheme],
-    toggleTheme: () => setTheme(applyTheme(nextTheme)),
+    toggleTheme: () => {
+      const current = normalizeTheme(document.documentElement.dataset.theme || readTheme());
+      setTheme(applyTheme(current === "dark" ? "default" : "dark"));
+    },
   };
 };
