@@ -254,6 +254,54 @@ test("legacy paid booking creates its payment record and Razorpay webhook recove
     assert.equal(fixture.evidence.providerRequests.filter((r) => r.path === "/emails").length, emailsBefore);
     assert.equal((await fixture.content.getDocument(refId)).successfulReferrals, 4);
     assert.equal((await fixture.commerce.getDocument(histFin.body.bookingId)).emailDispatchClientSentAt, completedAt);
+
+    const { applyBookingRefund } = await import("../src/server/api/ref/bookingRefunds.js");
+    for (const flagged of [true, false]) {
+      fixture.setPaymentStatus("succeeded");
+      const latePayload = await fixture.hold();
+      const lateStart = await fixture.start(latePayload);
+      assert.equal(lateStart.status, 200, JSON.stringify(lateStart));
+      const lateRec = await fixture.commerce.fetch(
+        '*[_type == "paymentRecord" && bookingPayload.slotHoldId == $id][0]',
+        { id: latePayload.slotHoldId }
+      );
+      const lateRef = `referral.fixture.late.${flagged}`;
+      await fixture.content.create({
+        _id: lateRef,
+        _type: "referral",
+        registrationStatus: "active",
+        successfulReferrals: flagged ? 4 : 3,
+      });
+      await fixture.commerce
+        .patch(lateRec._id)
+        .set({
+          capturedAfterAbandonment: true,
+          ...(flagged ? { historicalBookingReconstruction: true, historicalAccountingPreserved: true } : {}),
+          pricingSnapshot: {
+            ...lateRec.pricingSnapshot,
+            effectiveReferralId: lateRef,
+            commissionPercent: 20,
+            commissionAmount: 10.99,
+          },
+        })
+        .commit();
+      const lateFin = await fixture.post("/api/payment/finalize", {}, `Bearer ${lateStart.body.paymentAccessToken}`);
+      assert.equal(lateFin.status, 200, JSON.stringify(lateFin));
+      const rebuilt = await fixture.commerce.getDocument(lateFin.body.bookingId);
+      assert.equal(rebuilt.requiresReschedule, true);
+      assert.equal(rebuilt.commissionAmount, 10.99);
+      assert.equal((await fixture.content.getDocument(lateRef)).successfulReferrals, 4);
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        await applyBookingRefund({
+          client: fixture.commerce,
+          paymentRecord: await fixture.commerce.getDocument(lateRec._id),
+          refund: { full: true, type: "full", id: `refund_late_${flagged}` },
+        });
+        assert.equal((await fixture.content.getDocument(lateRef)).successfulReferrals, 3);
+      }
+      assert.equal(rebuilt.referral?._ref, lateRef);
+      assert.equal((await fixture.commerce.getDocument(rebuilt._id)).commissionAmount, 0);
+    }
   } finally {
     fixture.setPaymentStatus(null);
   }

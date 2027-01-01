@@ -2762,7 +2762,7 @@ const recoverCapturedPaymentAsReschedule = async ({
   const couponReservation = couponRedemption?._id ? { coupon, redemption: couponRedemption, idempotent: false } : null;
   const paymentHold = candidateHold?._id && ["payment_pending", "consumed"].includes(candidateHold.phase) &&
     trim(candidateHold.paymentRecordId) === String(record._id) ? candidateHold : null;
-  const referralId = trim(preserveHistoricalAccounting ? "" : record?.pricingSnapshot?.effectiveReferralId);
+  const referralId = trim(record?.pricingSnapshot?.effectiveReferralId);
   const normalizedReason = reason || "captured_payment_requires_reschedule";
   const recoveryAttemptCount = Number(record.recoveryAttemptCount || 0) + 1;
   const pendingSet = {
@@ -2786,7 +2786,7 @@ const recoverCapturedPaymentAsReschedule = async ({
     finalizationLeaseExpiresAt: "",
     ...(holdId ? { holdSnapshot: { ...normalizeObject(record.holdSnapshot), phase: paymentHold ? "consumed" : "released", slotHoldExpiresAt: nowIso() } } : {}),
     couponAccountingRecoveredAfterRelease: couponRedemption?.status === "released",
-    referralAccountingApplied: preserveHistoricalAccounting ? record.referralAccountingApplied === true : !!referralId,
+    referralAccountingApplied: !!referralId,
     ...(record.historicalBookingReconstruction === true
       ? { historicalBookingReconstruction: false, historicalBookingReconstructedAt: nowIso(), historicalAccountingPreserved: true } : {}),
     nextRecoveryAt: getNextPaymentRecoveryAt(recoveryAttemptCount),

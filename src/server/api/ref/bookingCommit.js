@@ -205,7 +205,7 @@ export const createRequiresRescheduleBooking = async ({
   const commission = calculateCreatorCommission(pricing);
   const originalCommissionAmount = commission.originalAmount;
   const dodoTotalAmount = Number(paymentRecord.providerPublicData?.totalAmount || Number(pricing.netAmount) * 100) / 100;
-  const resolvedReferralId = preserveHistoricalAccounting ? "" : normalize(referralId || pricing.effectiveReferralId || "");
+  const resolvedReferralId = normalize(referralId || pricing.effectiveReferralId || "");
   const resolvedSalesAttribution = await resolveValidatedServerSalesAttribution({
     salesAttribution: payload.salesAttribution, cookieHeader: "", client,
   });
@@ -280,7 +280,8 @@ export const createRequiresRescheduleBooking = async ({
     }
     appendSharedCommitOps({
       transaction, booking, now, creditSources, upgradeLockToCreate,
-      proofClaim, couponReservation, allowReleasedRecovery: true, referralId: resolvedReferralId, paymentRecordMutation,
+      proofClaim, couponReservation, allowReleasedRecovery: true,
+      referralId: preserveHistoricalAccounting ? "" : resolvedReferralId, paymentRecordMutation,
     });
     await commitCommerceTransaction({ client, transaction, commandId: `booking-reschedule:${booking._id}` });
     resolvedBooking = (await client.fetch(`*[_type == "booking" && _id == $id][0]{...}`, { id: booking._id })) || booking;
