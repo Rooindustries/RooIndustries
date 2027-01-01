@@ -1,5 +1,5 @@
 import { logSafeError } from "../../safeErrorLog.js";
-import { isPayloadBudgetError } from "../../supabase/documentClient.js";
+import { assertPayloadBudget, isPayloadBudgetError } from "../../supabase/documentClient.js";
 import { inspectDodoCheckout, settledDodoPaymentState } from "./dodoProvider.js";
 import {
   buildCaptureLineageUpdates,
@@ -291,6 +291,7 @@ export const resumeParkedDodoCaptureChecks = async ({ client, patchRecord, ownsR
   );
   const resume = async (record) => {
     if (hasExplicitOwnerReview(record) || !ownsRecord(record)) return;
+    assertPayloadBudget([record]);
     const inspection = await inspectDodoCheckout({ record });
     if (inspection.retryable === false && inspection.state !== "disabled") {
       await escalateDodoMismatchToOwnerReview({

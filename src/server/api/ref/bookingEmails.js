@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { Resend } from "resend";
 import envValue from "../../supabase/envValue.cjs";
 import { createDataClient as createClient } from "../../data/documentClient.js";
-import { isPayloadBudgetError } from "../../supabase/documentClient.js";
+import { assertPayloadBudget, isPayloadBudgetError } from "../../supabase/documentClient.js";
 import { getSafeErrorCode, logSafeError } from "../../safeErrorLog.js";
 import { formatAppointmentTime } from "../../email/appointmentTime.js";
 import { isIdempotencyPayloadConflict } from "../../email/resendOutcome.js";
@@ -715,13 +715,14 @@ export const reconcileBookingEmailDispatches = async ({
     if (summary.scanned >= Math.max(1, Math.min(20, Number(limit) || 20))) break;
     let result;
     try {
+      assertPayloadBudget([booking]);
+      summary.scanned += 1;
       result = await sendBookingEmailsForBooking({ bookingId: booking._id, booking, client });
     } catch (error) {
       if (!isPayloadBudgetError(error)) throw error;
       onUnreadable(error);
       continue;
     }
-    summary.scanned += 1;
     if (result?.body?.emailDispatch?.allSent === true) summary.sent += 1;
     else summary.pending += 1;
   }

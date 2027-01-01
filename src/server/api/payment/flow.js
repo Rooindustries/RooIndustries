@@ -3592,6 +3592,11 @@ export const catchUpPayPalRefunds = async ({ client, now }) => {
   const run = Math.floor(now / 300000);
   const windows = Math.ceil(PAYPAL_CATCH_UP_MS / PAYPAL_CATCH_UP_WINDOW_MS) + 1;
   const bucket = Math.floor(now / PAYPAL_CATCH_UP_WINDOW_MS) - (run % windows);
+  const summary = { checked: 0, applied: 0, failed: 0 };
+  const fail = (code, { id, documentType } = {}) => {
+    summary.failed += 1;
+    logSafeError("PayPal refund catch-up failed", Object.assign(new Error(code), { code, id, documentType }));
+  };
   const records = (await client.fetch(
     `*[_type == $type && provider == $provider && status in $statuses && updatedAt >= $since && createdAt >= $from && createdAt < $to]`,
     {
@@ -3605,16 +3610,20 @@ export const catchUpPayPalRefunds = async ({ client, now }) => {
   )).filter((record) => record.providerOrderId &&
     (record.status !== PAYMENT_STATUS_NEEDS_RECOVERY || record.dodoDisputeActive === true) &&
     selectPaymentAuthority({ backendOwner: record.backendOwner, cutoverGeneration: record.cutoverGeneration, policy }) === backend &&
-    Number(record.cutoverGeneration || 0) <= currentGeneration);
+    Number(record.cutoverGeneration || 0) <= currentGeneration).filter((record) => {
+    try {
+      assertPayloadBudget([record]);
+      return true;
+    } catch (error) {
+      fail(getSafeErrorCode(error, "paypal_refund_catch_up_failed"), error);
+      return false;
+    }
+  });
   const page = Math.floor(run / windows) % Math.max(1, Math.ceil(records.length / PAYPAL_CATCH_UP_READS));
   const batch = records.slice(page * PAYPAL_CATCH_UP_READS, (page + 1) * PAYPAL_CATCH_UP_READS);
   const lookups = await Promise.all(batch.map((record) => inspectPayPalOrder({ orderId: record.providerOrderId })));
   const refundHandler = await loadBookingRefundHandler();
-  const summary = { checked: batch.length, applied: 0, failed: 0 };
-  const fail = (code, { id, documentType } = {}) => {
-    summary.failed += 1;
-    logSafeError("PayPal refund catch-up failed", Object.assign(new Error(code), { code, id, documentType }));
-  };
+  summary.checked = batch.length;
   for (const [index, record] of batch.entries()) {
     const lookup = lookups[index];
     if (!["captured", "refunded"].includes(lookup.state) || (record.providerPaymentId && lookup.providerPaymentId !== record.providerPaymentId)) {
