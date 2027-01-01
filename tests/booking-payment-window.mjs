@@ -324,3 +324,30 @@ test('payment holds are not tied to the original hold expiry in PostgreSQL funct
       and pg_get_functiondef(oid) ~ ${pattern}`;
   assert.equal(result.functions, null);
 });
+
+test('the calendar answers with every upcoming slot after 3,000 past bookings', async () => {
+  await startCheckoutBeforeExpiry();
+  minutesLater(0);
+  const before = (await fixture.availability()).body.bookedSlots;
+  assert.ok(before.some((slot) => slot.isHold));
+  await fixture.database.sql.begin(async (sql) => {
+    await sql`set local session_replication_role = replica`;
+    await sql.unsafe(`create temp table seeded on commit drop as
+      select 'booking.calendar' || n as id, date_trunc('hour', now(), 'UTC') + interval '7 minutes' - n * interval '1 hour' as start
+      from generate_series(-20, 3000) n where n <> 0`);
+    await sql`insert into commerce.bookings (legacy_sanity_id, status, package_title, start_time_utc)
+      select id, 'captured', 'Performance Vertex Overhaul', start from seeded`;
+    await sql`insert into commerce.booking_slots (legacy_sanity_id, booking_id, start_time_utc)
+      select 'slot.' || seeded.id, booking.id, start from seeded join commerce.bookings booking on legacy_sanity_id = seeded.id`;
+    await sql`insert into migration.source_documents (legacy_sanity_id, document_type, source_hash, payload)
+      select id, 'booking', repeat('a', 64), '{}'::jsonb from seeded
+      union all select 'slot.' || id, 'bookingSlot', repeat('a', 64), '{}'::jsonb from seeded`;
+  });
+  const availability = await fixture.availability();
+  assert.equal(availability.status, 200, JSON.stringify(availability.body));
+  const now = new RealDate().toISOString();
+  const upcoming = availability.body.bookedSlots.filter((slot) => slot.startTimeUTC > now);
+  const earlier = before.filter((slot) => slot.startTimeUTC > now);
+  assert.equal(upcoming.filter((slot) => slot.startTimeUTC.endsWith(':07:00.000Z')).length, 20);
+  assert.deepEqual(upcoming.filter((slot) => !slot.startTimeUTC.endsWith(':07:00.000Z')), earlier);
+});

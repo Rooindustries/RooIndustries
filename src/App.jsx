@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, Suspense, lazy, useRef } from "react";
-import { BrowserRouter as Router, Routes, Route, useLocation, useNavigate, useNavigationType, Navigate } from "react-router-dom";
+import { Routes, Route, useLocation, useNavigate, useNavigationType, Navigate } from "react-router-dom";
 import Navbar from "./components/Navbar";
 import JsonLd from "./next/JsonLd";
 import { isProductionBrowser } from "./lib/productionBrowser";
@@ -343,7 +343,6 @@ export function AppContent({
   initialRoutePath = null,
   initialHomeComponent = null,
   initialBookingModalComponent = null,
-  routeShell = "browser",
   notFound = false,
 }) {
   const InitialRouteComponent = initialRouteComponent;
@@ -441,7 +440,6 @@ export function AppContent({
   }, []);
 
   useEffect(() => {
-    if (routeShell !== "memory") return undefined;
     const restoreBrowserEntry = (event) => {
       if (!event.state?.__rooLegacy) return;
       const marker = event.state[SECTION_TRIP_ENTRY];
@@ -452,7 +450,7 @@ export function AppContent({
     };
     window.addEventListener("popstate", restoreBrowserEntry);
     return () => window.removeEventListener("popstate", restoreBrowserEntry);
-  }, [navigate, routeShell]);
+  }, [navigate]);
 
   useIsomorphicLayoutEffect(() => {
     const rawHash = location.hash || (window.location.pathname === location.pathname ? window.location.hash : "");
@@ -468,29 +466,25 @@ export function AppContent({
     const nextUrl = `${location.pathname}${sanitizeBrowserSearch(location.pathname, location.search)}${keepHash}`;
     const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
 
-    if (routeShell === "memory") {
-      const initial = !historyInitializedRef.current;
-      historyInitializedRef.current = true;
-      const { [SECTION_TRIP_ENTRY]: tripEntry, ...browserState } = window.history.state || {};
-      const unlandedTripEntry = ownsTripEntry(tripEntry) ? tripEntry : null;
-      const ownArrival = unlandedTripEntry && location.state?.sectionTrip === unlandedTripEntry.key;
-      const state = {
-        ...browserState,
-        ...(ownArrival ? { [SECTION_TRIP_ENTRY]: unlandedTripEntry } : {}),
-        // Retain Next's router tree and any checkout state on first hydration.
-        usr: initial ? browserState.usr ?? null : withoutSupersededSectionTrip(location.state, unlandedTripEntry),
-        __rooLegacy: true,
-      };
-      // Navbar section links may already have pushed their browser entry.
-      if (!initial && navigationType === "PUSH" && currentUrl !== nextUrl && !unlandedTripEntry) {
-        window.history.pushState(state, "", nextUrl);
-      } else {
-        window.history.replaceState(state, "", nextUrl);
-      }
-    } else if (currentUrl !== nextUrl) {
-      window.history.replaceState(window.history.state, "", nextUrl);
+    const initial = !historyInitializedRef.current;
+    historyInitializedRef.current = true;
+    const { [SECTION_TRIP_ENTRY]: tripEntry, ...browserState } = window.history.state || {};
+    const unlandedTripEntry = ownsTripEntry(tripEntry) ? tripEntry : null;
+    const ownArrival = unlandedTripEntry && location.state?.sectionTrip === unlandedTripEntry.key;
+    const state = {
+      ...browserState,
+      ...(ownArrival ? { [SECTION_TRIP_ENTRY]: unlandedTripEntry } : {}),
+      // Retain Next's router tree and any checkout state on first hydration.
+      usr: initial ? browserState.usr ?? null : withoutSupersededSectionTrip(location.state, unlandedTripEntry),
+      __rooLegacy: true,
+    };
+    // Navbar section links may already have pushed their browser entry.
+    if (!initial && navigationType === "PUSH" && currentUrl !== nextUrl && !unlandedTripEntry) {
+      window.history.pushState(state, "", nextUrl);
+    } else {
+      window.history.replaceState(state, "", nextUrl);
     }
-  }, [location.pathname, location.search, location.hash, location.key, location.state, navigationType, routeShell]);
+  }, [location.pathname, location.search, location.hash, location.key, location.state, navigationType]);
 
   useEffect(() => {
     const routeKey = location.pathname + location.search;
@@ -607,7 +601,7 @@ export function AppContent({
   );
 
   return (
-    <SectionNavigationProvider routeShell={routeShell}>
+    <SectionNavigationProvider>
       {routeJsonLd && location.pathname === initialRoutePath ? <JsonLd data={routeJsonLd} /> : null}
       <DeferredTelemetry />
       <SalesTelemetry />
@@ -655,13 +649,5 @@ export function AppContent({
       {isFlowRoute && (initialBookingModalComponent ? flowModal : <Suspense fallback={<RouteWaiting />}>{flowModal}</Suspense>)}
       <PerfDebugRuntime />
     </SectionNavigationProvider>
-  );
-}
-
-export default function App() {
-  return (
-    <Router>
-      <AppContent routeShell="browser" />
-    </Router>
   );
 }

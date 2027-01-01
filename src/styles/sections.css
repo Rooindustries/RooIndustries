@@ -72,7 +72,6 @@
   display: none;
 }
 
-html.perf-reduced-effects-mode .ri-reviews-viewport,
 .ri-reviews-viewport:focus-visible {
   -webkit-mask-image: none;
   mask-image: none;

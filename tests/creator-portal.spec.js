@@ -121,6 +121,19 @@ test.describe("desktop portal flows", () => {
     await configure(baseURL, { settings: { creatorReadUnavailable: false } });
     await page.getByRole("button", { name: "Retry", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Welcome, Synthetic Creator" })).toBeVisible();
+    await expect(page.getByText("Total earned", { exact: true }).locator("..")).toContainText("$21.50");
+  });
+
+  test("payouts are requested while the account is still loading", async ({ page, context, baseURL }) => {
+    await signIn(context, baseURL);
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    await page.route("**/api/ref/getData*", async (route) => { await held; await route.continue(); });
+    const payouts = page.waitForRequest("**/api/ref/payouts");
+    await page.goto("/referrals/dashboard");
+    await payouts;
+    release();
+    await expect(page.getByText("Total earned", { exact: true }).locator("..")).toContainText("$21.50");
   });
 
   test("failed logout retains session and retries cleanly", async ({ page, context, baseURL }) => {

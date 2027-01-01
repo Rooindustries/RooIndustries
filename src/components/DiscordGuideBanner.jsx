@@ -4,28 +4,17 @@ import { reportRequestError } from "../lib/clientRequest";
 import { getPublicContent } from "../lib/publicContentClient";
 import { usePublicContent } from "../next/PublicContentContext";
 
-const DEFAULT_BANNER = {
-  text: "Free FPS tuning guide in Discord",
-  mobileText: "Free guide in Discord",
-  link: "https://discord.com/invite/qs5HKNyazD",
-};
+const DEFAULT_LINK = "https://discord.com/invite/qs5HKNyazD";
 
 export default function DiscordGuideBanner({ hidden = false }) {
   const serverLink = usePublicContent().discordBanner?.link || "";
-  const [banner, setBanner] = useState(
-    serverLink ? { ...DEFAULT_BANNER, link: serverLink } : DEFAULT_BANNER
-  );
+  const [link, setLink] = useState(serverLink || DEFAULT_LINK);
 
   useEffect(() => {
     let mounted = true;
     getPublicContent("discord-banner")
       .then((data) => {
-        if (!mounted || !data) return;
-        setBanner((prev) => ({
-          text: DEFAULT_BANNER.text,
-          mobileText: DEFAULT_BANNER.mobileText,
-          link: data.link || prev.link,
-        }));
+        if (mounted && data?.link) setLink(data.link);
       })
       .catch(reportRequestError);
     return () => {
@@ -43,7 +32,7 @@ export default function DiscordGuideBanner({ hidden = false }) {
       aria-hidden={hidden ? "true" : undefined}
     >
       <a
-        href={banner.link || DEFAULT_BANNER.link}
+        href={link}
         target="_blank"
         rel="noopener noreferrer"
         className={`ri-discord-guide-link group flex w-full items-center justify-center gap-2 px-4 py-2.5 sm:py-3 text-sm sm:text-base font-semibold text-info-text transition hover:bg-surface-hover-accent hover:text-[color:var(--color-link-hover)] ${
@@ -53,10 +42,10 @@ export default function DiscordGuideBanner({ hidden = false }) {
       >
         <FaDiscord className="text-base sm:text-lg" aria-hidden="true" />
         <span className="hidden sm:inline">
-          {banner.text || DEFAULT_BANNER.text}
+          Free FPS tuning guide in Discord
         </span>
         <span className="sm:hidden">
-          {banner.mobileText || banner.text || DEFAULT_BANNER.mobileText}
+          Free guide in Discord
         </span>
       </a>
     </div>

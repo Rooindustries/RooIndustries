@@ -6,7 +6,6 @@ export default function RefForgot() {
   const nav = useNavigate();
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
-  const [toast, setToast] = useState(null);
   const [formError, setFormError] = useState("");
   const [acknowledgedEmail, setAcknowledgedEmail] = useState("");
   const submittedEmailRef = useRef("");
@@ -17,12 +16,6 @@ export default function RefForgot() {
     if (acknowledged) statusRef.current?.scrollIntoView({ block: "nearest" });
   }, [acknowledged]);
 
-  function showToast(type, message) {
-    const next = { type, message };
-    setToast(next);
-    setTimeout(() => setToast((current) => (current === next ? null : current)), 3000);
-  }
-
   async function handleSubmit(e) {
     e.preventDefault();
     setFormError("");
@@ -32,7 +25,6 @@ export default function RefForgot() {
     submittedEmailRef.current = submittedEmail;
     setLoading(true);
     setAcknowledgedEmail("");
-    setToast(null);
 
     try {
       const res = await fetch("/api/ref/forgot", {
@@ -133,20 +125,6 @@ export default function RefForgot() {
           Back to Login
         </button>
       </form>
-
-      {toast && (
-        <div
-          role={toast.type === "error" ? "alert" : "status"}
-          aria-atomic="true"
-          className={`fixed bottom-6 left-1/2 -translate-x-1/2 px-5 py-3 rounded-xl text-black text-sm font-semibold shadow-lg transition-all ${
-            toast.type === "success"
-              ? "bg-success shadow-success-soft"
-              : "bg-danger shadow-danger-soft"
-          }`}
-        >
-          {toast.message}
-        </div>
-      )}
     </section>
   );
 }

@@ -169,7 +169,6 @@ export default function RefDashboard() {
   const [authNotice] = useState(() => resolveAuthNotice(location.search));
 
   useEffect(() => {
-    if (!creator) return undefined;
     let active = true;
     const loadPayouts = async () => {
       const signal = requestDeadline();
@@ -197,7 +196,7 @@ export default function RefDashboard() {
     };
     loadPayouts();
     return () => { active = false; };
-  }, [creator, payoutReload]);
+  }, [payoutReload]);
 
   function showToast(type, message) {
     const next = { type, message };
@@ -310,7 +309,7 @@ export default function RefDashboard() {
       <section className="pt-32 px-6 max-w-xl mx-auto text-ink">
         <h1 className="section-title section-title-compact">Creator dashboard</h1>
         <p role="alert" className="mt-4 text-danger-text">{accountError}</p>
-        <button onClick={retry} className="mt-6 rounded-xl bg-accent-strong px-6 py-3 font-semibold text-accent-contrast">
+        <button onClick={() => { retry(); setPayoutReload((n) => n + 1); }} className="mt-6 rounded-xl bg-accent-strong px-6 py-3 font-semibold text-accent-contrast">
           Retry
         </button>
       </section>

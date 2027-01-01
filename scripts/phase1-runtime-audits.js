@@ -12,7 +12,6 @@ if (!BASE_URL) {
   process.exit(1);
 }
 const auditDir = path.join(process.cwd(), "audit");
-const visualDir = path.join(auditDir, "visual");
 const readOnlyTarget = process.env.TOOLING_API_ROUTES !== "1";
 
 const run = (cmd) => {
@@ -198,140 +197,6 @@ const browserMatrix = async (skippedBrowsers = []) => {
     writeFile("phase1-browser-device-matrix.csv", `${rows.join("\n")}\n`);
   }
   if (failed) throw new Error("Browser matrix checks failed");
-};
-
-const visualParity = async () => {
-  fs.mkdirSync(visualDir, { recursive: true });
-  const browser = await chromium.launch({ headless: false });
-  const targets = ["/", "/reviews", "/tools", "/booking", "/payment"];
-  const viewports = [
-    { name: "desktop", width: 1536, height: 960 },
-    { name: "mobile", width: 390, height: 844 },
-  ];
-
-  const captures = [];
-  for (const vp of viewports) {
-    const context = await browser.newContext({
-      serviceWorkers: "block",
-      viewport: { width: vp.width, height: vp.height },
-    });
-    await (await import("./lib/test-target-safety.mjs")).guardBrowserContext(context, [BASE_URL]);
-    const page = await context.newPage();
-    for (const route of targets) {
-      await page.goto(`${BASE_URL}${route}`, {
-        waitUntil: "domcontentloaded",
-        timeout: 60000,
-      });
-      await page.waitForTimeout(250);
-      const name = `${vp.name}-${route.replace(/\//g, "_") || "home"}.png`;
-      const shotPath = path.join(visualDir, name);
-      await page.screenshot({ path: shotPath, fullPage: true });
-      captures.push({ viewport: vp.name, route, file: shotPath });
-    }
-    await context.close();
-  }
-  await browser.close();
-
-  const lines = [
-    "# Phase 1 Visual Parity Report",
-    "",
-    `- Generated: ${new Date().toISOString()}`,
-    "- Baseline diff mode: visual captures generated (no prior baseline snapshots configured).",
-    "",
-    "## Captures",
-    "",
-  ];
-  captures.forEach((item) =>
-    lines.push(`- ${item.viewport} ${item.route}: ${item.file}`)
-  );
-
-  writeFile("phase1-visual-parity-report.md", `${lines.join("\n")}\n`);
-};
-
-const stressResults = async () => {
-  const browser = await chromium.launch({ headless: false });
-  const context = await browser.newContext({
-    serviceWorkers: "block",
-    viewport: { width: 1536, height: 960 },
-  });
-  await (await import("./lib/test-target-safety.mjs")).guardBrowserContext(context, [BASE_URL]);
-  const page = await context.newPage();
-  const cdp = await context.newCDPSession(page);
-
-  const scenarios = [
-    { name: "normal", cpuRate: 1, download: -1, upload: -1, latency: 0 },
-    {
-      name: "constrained",
-      cpuRate: 4,
-      download: (1.6 * 1024 * 1024) / 8,
-      upload: (750 * 1024) / 8,
-      latency: 120,
-    },
-  ];
-  const origins = ["/benchmarks", "/reviews", "/meet-the-team"];
-  const rows = [];
-
-  for (const scenario of scenarios) {
-    await cdp.send("Emulation.setCPUThrottlingRate", {
-      rate: scenario.cpuRate,
-    });
-    await cdp.send("Network.enable");
-    await cdp.send("Network.emulateNetworkConditions", {
-      offline: false,
-      downloadThroughput: scenario.download,
-      uploadThroughput: scenario.upload,
-      latency: scenario.latency,
-      connectionType: scenario.name === "normal" ? "wifi" : "cellular3g",
-    });
-
-    for (const origin of origins) {
-      await page.goto(`${BASE_URL}${origin}`, {
-        waitUntil: "domcontentloaded",
-        timeout: 60000,
-      });
-      const started = Date.now();
-      await page.getByRole("link", { name: "Packages", exact: true }).first().click();
-
-      let settled = false;
-      while (Date.now() - started <= 4500) {
-        const hash = new URL(page.url()).hash;
-        const top = await page.evaluate(() => {
-          const el = document.querySelector("#packages");
-          if (!el) return null;
-          return Math.abs(Math.round(el.getBoundingClientRect().top));
-        });
-        if (hash === "#packages" && top !== null && top <= 160) {
-          settled = true;
-          break;
-        }
-        await page.waitForTimeout(50);
-      }
-
-      rows.push({
-        scenario: scenario.name,
-        origin,
-        settled,
-        durationMs: Date.now() - started,
-      });
-    }
-  }
-
-  await context.close();
-  await browser.close();
-
-  const lines = [
-    "# Phase 1 Stress Results",
-    "",
-    `- Generated: ${new Date().toISOString()}`,
-    "",
-    "| Scenario | Origin | Settled | Duration (ms) |",
-    "|---|---|---|---|",
-    ...rows.map(
-      (r) => `| ${r.scenario} | ${r.origin} | ${r.settled} | ${r.durationMs} |`
-    ),
-  ];
-
-  writeFile("phase1-stress-results.md", `${lines.join("\n")}\n`);
 };
 
 const a11yCritical = async () => {
@@ -552,8 +417,6 @@ async function runAll() {
     seo: captureSeoReport,
     css: captureCssIntegrity,
     "browser-matrix": () => browserMatrix(values["skip-browser"]),
-    visual: visualParity,
-    stress: stressResults,
     a11y: a11yCritical,
     business: businessSmoke,
   };
