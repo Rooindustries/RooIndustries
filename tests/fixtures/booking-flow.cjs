@@ -107,7 +107,7 @@ const test = base.extend({
         const nextHold = {
           ok: true, holdId: existing?.holdId || `fixture-hold-${state.holdCount}`, holdToken: `fixture-token-${state.holdCount}`,
           expiresAt: new Date(Date.now() + state.holdMs).toISOString(),
-          startTimeUTC: body.startTimeUTC,
+          startTimeUTC: body.startTimeUTC, ...(existing ? { refreshed: true } : {}),
         };
         for (const [slot, previous] of state.holds) {
           if (previous.holdId === body.previousHoldId && previous.holdToken === body.previousHoldToken) {

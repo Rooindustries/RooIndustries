@@ -1000,12 +1000,12 @@ export default function BookingForm() {
           const paySync = Boolean(
             pay?.code &&
             String(pay.packageTitle || "").trim() === getDraftKey(draftForPkg.selectedPackage || selectedPackage) &&
-            (!pay.slotHoldId || (pay.slotHoldId === storedHold?.holdId && pay.slotHoldToken === storedHold?.holdToken))
+            (!pay.slotHoldId || pay.slotHoldId === storedHold?.holdId)
           );
           const referralCode = paySync ? stripReservedCode(pay.referralCode) : draftRef;
           const couponCode = paySync ? stripReservedCode(pay.couponCode) : draftCoupon;
           const draftDismissed = stripReservedCode(cc?.dismissedReferralCode);
-          const reapplied = paySync && pay.slotHoldId && referralCode && referralCode.toLowerCase() === draftDismissed.toLowerCase();
+          const reapplied = paySync && pay.slotHoldToken && pay.slotHoldToken === storedHold?.holdToken && referralCode && referralCode.toLowerCase() === draftDismissed.toLowerCase();
           const dismissedCode = reapplied ? "" : draftDismissed || (paySync && !referralCode ? draftRef : "");
           setDismissedReferralCode(dismissedCode);
           if (referralCode || couponCode) setRestoredCodeCandidates({ referralCode, couponCode, dismissedCode });
@@ -1761,7 +1761,7 @@ export default function BookingForm() {
       };
       const checkout = readStoredCheckoutBooking();
       if (
-        previousHoldToken && newHold.holdId === previousHoldId && checkout?.slotHoldId === previousHoldId &&
+        data.refreshed === true && previousHoldToken && newHold.holdId === previousHoldId && checkout?.slotHoldId === previousHoldId &&
         checkout.slotHoldToken === previousHoldToken && checkout.packageTitle === selectedPackage.title
       ) {
         recordHoldNonceRotation({ slotHoldId: newHold.holdId, fromNonce: previousHoldToken, toNonce: newHold.holdToken });
