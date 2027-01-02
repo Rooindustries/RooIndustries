@@ -26,6 +26,7 @@ import { stripRefFromSearch, writeLinkReferralToSession } from "../lib/arrivalSn
 import { normalizeLinkReferral } from "../lib/refShape.js";
 import { markReservationTerminal, reservationScopeKey } from "../lib/reservationScope";
 import {
+  isPaymentSuperseded,
   areSameLineageScopeKeys, buildBookingFromUnresolvedSession, clearDodoNavQuery,
   clearStoredPaymentSessionState, extractPaymentLockId, isPaymentLockReleased,
   mergeLineageCheckout, parseCheckoutFingerprint,
@@ -813,6 +814,7 @@ export default function Payment({ hideFooter = false }) {
     }, { fallback: "" });
 
   const navigateToConfirmation = (kind, responseBody, operation, activeSessionOverride = null) => {
+    if (!operation.current() && isPaymentSuperseded(activeSessionOverride?.paymentAccessToken, responseBody)) return;
     trackConfirmedPurchase(responseBody.analyticsReceipt);
     return showConfirmation(kind, responseBody, operation, activeSessionOverride);
   };

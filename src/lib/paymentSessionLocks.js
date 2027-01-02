@@ -5,6 +5,7 @@ import {
   areSameLineageScopeKeys, clearStoredPaymentSessionState, extractPaymentLockId,
   isPaymentLockReleased, readStoredPaymentSessionState, writeStoredPaymentSessionState,
 } from "./checkoutSessionGuard";
+export { isAffirmativeTerminalRelease, isCompletedBooking, isPaymentSuperseded, recordPaymentReply } from "./checkoutSessionGuard";
 import { areSameLineageNonces, readScopeMap, recordHoldNonceRotation, reservationScopeKey, walkHoldRotations } from "./reservationScope";
 
 const WATERMARK_KEY = "roo_payment_session_watermarks", RELEASED_KEY = "roo_released_payment_locks", ROTATION_KEY = "roo_hold_rotations";
@@ -83,15 +84,6 @@ export const allocatePaymentSessionSeq = () => {
   );
   nextSessionSeq = maxSeen + 1;
   return nextSessionSeq;
-};
-
-export const isAffirmativeTerminalRelease = (http200, data = {}) => {
-  if (http200 !== true || data?.cleanupPending === true || data?.manualReviewRequired === true) return false;
-  const st = String(data?.status || "").trim().toLowerCase();
-  if (data?.cancelled === true || st === "failed" || st === "abandoned" || st === "refunded") {
-    return data?.terminalOutcomeComplete === true;
-  }
-  return (st === "booked" || st === "email_partial") && data?.terminalOutcomeComplete !== false;
 };
 
 export const commitPaymentSessionState = (session, { seq = 0, scopeKey = "" } = {}) => {

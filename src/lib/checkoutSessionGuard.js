@@ -140,3 +140,30 @@ export const buildBookingFromUnresolvedSession = (session) => {
     slotHoldExpiresAt: fp.originalOrderId ? "" : String(ref?.slotHoldExpiresAt || ref?.expiresAt || session?.sessionExpiresAt || "").trim(),
   };
 };
+
+export const isCompletedBooking = (data) =>
+  ["booked", "email_partial"].includes(String(data?.status || "").trim().toLowerCase()) && data?.cleanupPending !== true && data?.manualReviewRequired !== true;
+
+export const isAffirmativeTerminalRelease = (http200, data = {}) => {
+  if (http200 !== true || data?.cleanupPending === true || data?.manualReviewRequired === true) return false;
+  const st = String(data?.status || "").trim().toLowerCase();
+  if (data?.cancelled === true || st === "failed" || st === "abandoned" || st === "refunded") {
+    return data?.terminalOutcomeComplete === true;
+  }
+  return (st === "booked" || st === "email_partial") && data?.terminalOutcomeComplete !== false;
+};
+
+const finalResults = new Map();
+const resultKey = (token, data) => extractPaymentLockId(token) || String(data?.bookingId || "").trim();
+
+export const recordPaymentReply = ({ token, data, httpStatus, late }) => {
+  const key = resultKey(token, data), completed = isCompletedBooking(data);
+  if (!key || (late && completed && finalResults.has(key))) return;
+  const refunded = String(data?.status || "").trim().toLowerCase() === "refunded";
+  if (completed || refunded || isAffirmativeTerminalRelease([200, 409].includes(httpStatus), data)) finalResults.set(key, data);
+};
+
+export const isPaymentSuperseded = (token, data) => {
+  const result = finalResults.get(resultKey(token, data));
+  return Boolean(result) && result !== data;
+};

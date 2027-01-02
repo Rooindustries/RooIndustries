@@ -9,8 +9,8 @@ import {
 import { CHECKOUT_BOOKING_STORAGE_KEY, persistBookingPackageSelection } from "./checkoutStorage";
 import {
   allocatePaymentSessionSeq, canWriteRefreshedHold, commitPaymentSessionState,
-  doesLiveHoldMatchLineage, isAffirmativeTerminalRelease, readLiveSlotHold,
-  releasePaymentSessionLock, STORAGE_SAVE_CHANGE_ONLY_ERROR, STORAGE_SAVE_ERROR,
+  doesLiveHoldMatchLineage, isAffirmativeTerminalRelease, isCompletedBooking, readLiveSlotHold,
+  recordPaymentReply, releasePaymentSessionLock, STORAGE_SAVE_CHANGE_ONLY_ERROR, STORAGE_SAVE_ERROR,
   verifyProviderLaunchPayload,
 } from "./paymentSessionLocks";
 import { areSameLineageNonces, markReservationTerminal, recordHoldNonceRotation, reservationScopeKey } from "./reservationScope";
@@ -262,8 +262,10 @@ export async function runLegacyDodoStatusCheck({
     const { response, data } = await fetchJson("/api/payment/status", {
       method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: "{}",
     });
-    if (!operation.current()) return;
     const st = String(data?.status || "").trim().toLowerCase();
+    const late = !operation.current();
+    recordPaymentReply({ token, data, httpStatus: response.status, late });
+    if (late && !(response.ok && isCompletedBooking(data))) return;
     if (response.ok && data?.manualReviewRequired === true) onManualReview(data.recoveryReason);
     else if (response.ok && data?.cleanupPending === true) onCleanupPending?.(data?.recoveryReason || CLEANUP_PENDING_MSG, data);
     else if (response.ok && (st === "booked" || st === "email_partial")) await onBooked(data, operation, activeSession);
@@ -353,7 +355,7 @@ export async function runFreeBookingCheckout(c) {
     if (!data.bookingId || (status !== "booked" && status !== "email_partial")) {
       throw new Error(data.error || "Could not save your free booking.");
     }
-    await c.showConfirmation("free", data, operation);
+    await c.showConfirmation("free", data, operation, session);
   } catch (err) {
     if (!operation.current()) return;
     console.error("Free booking failed");
@@ -517,9 +519,8 @@ export const runRazorpayCheckoutFlow = async (c) => {
       key: verified.key, amount: verified.amount, currency: verified.currency, name: "Roo Industries", description: `${c.packageTitle} booking`, order_id: verified.orderId,
       method: { card: true, netbanking: true, upi: true, wallet: true }, theme: { color: "#0ea5e9" },
       handler: async (response) => {
-        if (!operation.current()) return;
         try {
-          await c.finalizeSessionCheckout({ operation, activeSession: rzpSession, paymentAccessToken: String(paymentAccessToken || c.paymentSession?.paymentAccessToken || "").trim(), providerData: { razorpayOrderId: response.razorpay_order_id, razorpayPaymentId: response.razorpay_payment_id, razorpaySignature: response.razorpay_signature } });
+          await c.finalizeSessionCheckout({ operation, captured: true, scopeKey: rzpSession.scopeKey, activeSession: rzpSession, paymentAccessToken: String(paymentAccessToken || c.paymentSession?.paymentAccessToken || "").trim(), providerData: { razorpayOrderId: response.razorpay_order_id, razorpayPaymentId: response.razorpay_payment_id, razorpaySignature: response.razorpay_signature } });
         } catch { if (operation.current()) { console.error("Razorpay booking finalization failed"); c.showBanner("error", "Payment succeeded but something went wrong saving your booking. Please contact support."); } }
       },
       modal: { ondismiss: () => { if (operation.current()) c.showBanner("info", "Checkout closed. Your payment session is still reserved for this method."); } },

@@ -187,3 +187,18 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     });
   });
 }
+
+test("closing payment during free confirmation still opens its receipt and keeps a newer reservation", async ({ page, flow }) => {
+  const { requests, release } = await holdConfirmation(page);
+  await openFreePayment(page, flow);
+  await page.getByRole("button", { name: "Confirm Free Booking", exact: true }).click();
+  await expect.poll(() => requests.length).toBe(1);
+  await page.locator("#booking-modal-close").click();
+  await expect(page).not.toHaveURL(/\/payment/);
+  const newer = JSON.stringify({ holdId: "newer-hold", holdToken: "newer-token", startTimeUTC: "2099-01-05T04:30:00.000Z", expiresAt: "2099-01-05T04:45:00.000Z", phase: "active" });
+  await page.evaluate((hold) => sessionStorage.setItem("my_slot_hold", hold), newer);
+  release();
+  await expect(page).toHaveURL((url) => url.pathname === "/thank-you");
+  await expect(page.getByText(bookingId, { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("my_slot_hold"))).toBe(newer);
+});

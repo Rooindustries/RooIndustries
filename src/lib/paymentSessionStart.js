@@ -11,6 +11,7 @@ import {
   allocatePaymentSessionSeq, canWriteRefreshedHold, commitPaymentSessionState,
   doesLiveHoldMatchLineage, fetchPaymentJson, isAffirmativeTerminalRelease,
   persistDetachedStartResult, quoteExceedsAcceptedCeiling, readLiveSlotHold,
+  recordPaymentReply,
 } from "./paymentSessionLocks";
 import { runResumePaymentSession } from "./paymentSessionResume";
 import { markReservationTerminal, recordHoldNonceRotation, reservationScopeKey } from "./reservationScope";
@@ -66,12 +67,17 @@ export async function runNewPaymentStart(ctx) {
   if (response.ok && data?.ok) {
     await countCheckoutStartOnce(data, provider, () => trackCheckoutSessionStarted({ packageTitle: bookingData.packageTitle, price: data.quote?.netAmount, provider, moment }));
   }
+  recordPaymentReply({ token: data?.paymentAccessToken, data, httpStatus: response.status, late: !paymentMountedRef.current });
   if (!paymentMountedRef.current) {
-    if ((booked && data?.cleanupPending !== true && data?.manualReviewRequired !== true) || isAffirmativeTerminalRelease(response.ok, data)) {
-      markReservationTerminal(startScope, responseStatus);
-    }
+    if (booked || isAffirmativeTerminalRelease(response.ok, data)) markReservationTerminal(startScope, responseStatus);
     if (response.ok && data?.ok && provider !== "free") {
       persistDetachedStartResult({ booking: bookingData, data, provider, fingerprint: checkoutFingerprint, scopeKey: startScope, seq: startSeq, initialHoldId, initialHoldNonce, readStoredCheckout, writeStoredCheckout });
+    }
+    if (booked) {
+      await showConfirmation(provider === "free" ? "free" : "paid", data, operation, {
+        provider, fingerprint: checkoutFingerprint, scopeKey: startScope, sessionHoldId: initialHoldId || fallbackHoldId,
+        sessionHoldNonce: initialHoldNonce, paymentAccessToken: str(data.paymentAccessToken),
+      });
     }
     return { terminal: true, stale: true };
   }

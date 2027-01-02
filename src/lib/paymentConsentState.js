@@ -1,5 +1,5 @@
 import { normalizeCurrencyCode, toMoney } from "./checkoutCodes";
-import { areSameLineageScopeKeys, mergeLineageCheckout, syncHistoryCheckoutBooking } from "./checkoutSessionGuard";
+import { areSameLineageScopeKeys, isPaymentSuperseded, mergeLineageCheckout, syncHistoryCheckoutBooking } from "./checkoutSessionGuard";
 
 const finiteNonNeg = (v) => {
   if (v === null || v === undefined || v === "") return null;
@@ -298,15 +298,17 @@ export const createPaymentConsentActions = (c) => {
       ]),
     ]);
     const outcomeMod = await m.loadTerminalOutcome();
-    if (!operation.current()) return;
+    const late = !operation.current();
+    const token = activeSessionOverride ? activeSessionOverride.paymentAccessToken : operation.token;
+    if (late && (!responseBody?.bookingId || isPaymentSuperseded(token, responseBody))) return;
     if (kind === "paid") {
-      c.clearPaymentSession("", operation.token);
+      c.clearPaymentSession("", operation.token || resolvedSession?.paymentAccessToken);
       operation.token = "";
     }
     const state = outcomeMod.createConfirmationNavigationState({
       responseBody, baseState: getModalFlowState(), scopeKey: c.currentScopeKeyRef.current,
       holdExpiryHandledRef, writeStoredCheckout: c.writeStoredCheckout,
-      activeSession: kind === "paid" ? resolvedSession : null,
+      activeSession: kind === "paid" || late ? resolvedSession : null,
       readStoredCheckout: c.readStoredCheckout,
     });
     c.navigate(kind === "paid" ? "/payment-success" : "/thank-you", { state, replace: true });
