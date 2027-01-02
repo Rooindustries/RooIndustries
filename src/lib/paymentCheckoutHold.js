@@ -2,8 +2,7 @@ import { fetchJsonWithTimeout } from "./clientRequest";
 import { extractTokenNonce } from "./checkoutConfirmation";
 import { CODE_VALIDATION_UNAVAILABLE_MESSAGE, formatCouponValue, sanitizeCouponForCheckout, sanitizeReferralForCheckout } from "./checkoutCodes";
 import { areSameLineageScopeKeys, clearDodoNavQuery, isNonResumablePaymentData, mergeLineageCheckout, ownsSessionHold, stripDodoReturnFromHistory, syncCheckoutRef, syncHistoryCheckoutBooking } from "./checkoutSessionGuard";
-import { isPaymentSuperseded, recordPaymentReply } from "./confirmationReceipt";
-import { fetchPaymentJson, isAffirmativeTerminalRelease, isCompletedBooking, STORAGE_SAVE_CHANGE_ONLY_ERROR, STORAGE_SAVE_ERROR, verifyProviderLaunchPayload } from "./paymentSessionLocks";
+import { fetchPaymentJson, isAffirmativeTerminalRelease, isCompletedBooking, isPaymentSuperseded, recordPaymentReply, STORAGE_SAVE_CHANGE_ONLY_ERROR, STORAGE_SAVE_ERROR, verifyProviderLaunchPayload } from "./paymentSessionLocks";
 import { areSameLineageNonces, markReservationTerminal, recordHoldNonceRotation, reservationScopeKey } from "./reservationScope";
 
 export async function runPreApplyCheckoutCodes(c) {

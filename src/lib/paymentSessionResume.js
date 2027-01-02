@@ -2,11 +2,10 @@ import {
   buildBookingFromUnresolvedSession, extractPaymentLockId, isNonResumablePaymentData,
   readStoredPaymentSessionState, stripDodoReturnFromHistory,
 } from "./checkoutSessionGuard";
-import { isPaymentSuperseded, recordPaymentReply } from "./confirmationReceipt";
 import {
   allocatePaymentSessionSeq, commitPaymentSessionState, fetchPaymentJson,
-  isAffirmativeTerminalRelease, isCompletedBooking, quoteExceedsAcceptedCeiling, readLiveSlotHold,
-  releasePaymentSessionLock, verifyProviderLaunchPayload,
+  isAffirmativeTerminalRelease, isCompletedBooking, isPaymentSuperseded, quoteExceedsAcceptedCeiling,
+  readLiveSlotHold, recordPaymentReply, releasePaymentSessionLock, verifyProviderLaunchPayload,
 } from "./paymentSessionLocks";
 import { markReservationTerminal, reservationScopeKey } from "./reservationScope";
 

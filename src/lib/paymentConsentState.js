@@ -1,6 +1,5 @@
 import { normalizeCurrencyCode, toMoney } from "./checkoutCodes";
-import { areSameLineageScopeKeys, mergeLineageCheckout, syncHistoryCheckoutBooking } from "./checkoutSessionGuard";
-import { isPaymentSuperseded } from "./confirmationReceipt";
+import { areSameLineageScopeKeys, isPaymentSuperseded, mergeLineageCheckout, syncHistoryCheckoutBooking } from "./checkoutSessionGuard";
 
 const finiteNonNeg = (v) => {
   if (v === null || v === undefined || v === "") return null;

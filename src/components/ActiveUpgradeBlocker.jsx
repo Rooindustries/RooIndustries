@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatCheckoutAmount, normalizeCurrencyCode } from "../lib/checkoutCodes";
-import { recordPaymentReply } from "../lib/confirmationReceipt";
-import { allocatePaymentSessionSeq, fetchPaymentJson, isAffirmativeTerminalRelease, releasePaymentSessionLock } from "../lib/paymentSessionLocks";
+import { allocatePaymentSessionSeq, fetchPaymentJson, isAffirmativeTerminalRelease, recordPaymentReply, releasePaymentSessionLock } from "../lib/paymentSessionLocks";
 import { markReservationTerminal, reservationScopeKey } from "../lib/reservationScope";
 
 export default function ActiveUpgradeBlocker({

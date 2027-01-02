@@ -1,4 +1,4 @@
-import { clearBookingConfirmation, isPaymentSuperseded } from "../lib/confirmationReceipt";
+import { clearBookingConfirmation } from "../lib/confirmationReceipt";
 import { writeBrowserStorage } from "../lib/browserStorage";
 import React, { lazy, Suspense, useState, useMemo, useEffect, useRef } from "react";
 import { useLocation, Link, useNavigate } from "react-router-dom";
@@ -26,6 +26,7 @@ import { stripRefFromSearch, writeLinkReferralToSession } from "../lib/arrivalSn
 import { normalizeLinkReferral } from "../lib/refShape.js";
 import { markReservationTerminal, reservationScopeKey } from "../lib/reservationScope";
 import {
+  isPaymentSuperseded,
   areSameLineageScopeKeys, buildBookingFromUnresolvedSession, clearDodoNavQuery,
   clearStoredPaymentSessionState, extractPaymentLockId, isPaymentLockReleased,
   mergeLineageCheckout, parseCheckoutFingerprint,

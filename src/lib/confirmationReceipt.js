@@ -1,6 +1,4 @@
 import { asBookingSummary } from "./bookingSummary";
-import { extractPaymentLockId } from "./checkoutSessionGuard";
-import { isAffirmativeTerminalRelease, isCompletedBooking } from "./paymentSessionLocks";
 import { useHydrating } from "./useHydrating";
 import { useLocation } from "react-router-dom";
 import { writeBrowserStorage } from "./browserStorage";
@@ -33,21 +31,6 @@ const readConfirmationReceipt = (state, hydrated) => {
 export const useConfirmationReceipt = () => {
   const location = useLocation();
   return readConfirmationReceipt(location.state, !useHydrating());
-};
-
-const finalResults = new Map();
-const resultKey = (token, data) => extractPaymentLockId(token) || String(data?.bookingId || "").trim();
-
-export const recordPaymentReply = ({ token, data, httpStatus, late }) => {
-  const key = resultKey(token, data), completed = isCompletedBooking(data);
-  if (!key || (late && completed && finalResults.has(key))) return;
-  const refunded = String(data?.status || "").trim().toLowerCase() === "refunded";
-  if (completed || refunded || isAffirmativeTerminalRelease([200, 409].includes(httpStatus), data)) finalResults.set(key, data);
-};
-
-export const isPaymentSuperseded = (token, data) => {
-  const result = finalResults.get(resultKey(token, data));
-  return Boolean(result) && result !== data;
 };
 
 const summaryPrefix = "booking_confirmation_summary:";

@@ -1,5 +1,5 @@
 import { removeBrowserStorage, writeBrowserStorage } from "./browserStorage";
-import { clearBookingConfirmation, createBookingConfirmation, recordPaymentReply } from "./confirmationReceipt";
+import { clearBookingConfirmation, createBookingConfirmation } from "./confirmationReceipt";
 import { extractTokenNonce } from "./checkoutConfirmation";
 import {
   buildBookingFromUnresolvedSession, clearDodoNavQuery, mergeLineageCheckout,
@@ -10,7 +10,7 @@ import { CHECKOUT_BOOKING_STORAGE_KEY, persistBookingPackageSelection } from "./
 import {
   allocatePaymentSessionSeq, canWriteRefreshedHold, commitPaymentSessionState,
   doesLiveHoldMatchLineage, isAffirmativeTerminalRelease, isCompletedBooking, readLiveSlotHold,
-  releasePaymentSessionLock, STORAGE_SAVE_CHANGE_ONLY_ERROR, STORAGE_SAVE_ERROR,
+  recordPaymentReply, releasePaymentSessionLock, STORAGE_SAVE_CHANGE_ONLY_ERROR, STORAGE_SAVE_ERROR,
   verifyProviderLaunchPayload,
 } from "./paymentSessionLocks";
 import { areSameLineageNonces, markReservationTerminal, recordHoldNonceRotation, reservationScopeKey } from "./reservationScope";

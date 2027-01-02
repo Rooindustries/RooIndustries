@@ -7,11 +7,11 @@ import {
   mergeLineageCheckout, readStoredPaymentSessionState,
   stripDodoReturnFromHistory, syncHistoryCheckoutBooking,
 } from "./checkoutSessionGuard";
-import { recordPaymentReply } from "./confirmationReceipt";
 import {
   allocatePaymentSessionSeq, canWriteRefreshedHold, commitPaymentSessionState,
   doesLiveHoldMatchLineage, fetchPaymentJson, isAffirmativeTerminalRelease,
   persistDetachedStartResult, quoteExceedsAcceptedCeiling, readLiveSlotHold,
+  recordPaymentReply,
 } from "./paymentSessionLocks";
 import { runResumePaymentSession } from "./paymentSessionResume";
 import { markReservationTerminal, recordHoldNonceRotation, reservationScopeKey } from "./reservationScope";
